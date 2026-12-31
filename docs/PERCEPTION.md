@@ -3319,3 +3319,52 @@ it, a round top judged from a render:
 **Not reached:** a script that never meets the refusal, 19 of 30 chests among them, and
 a detailed train carriage, which met it in none of 6. Haiku 5.5 drew the loaf right
 without it.
+
+## 53. Draw the outline where it stands: `extrude` on a plane
+
+`extrude` drew every outline flat and pushed it up z, so a gusset, a runner or a pocket
+in a side wall was drawn lying down and then turned into place, and small models turned
+it the wrong way. `on` names the plane instead: `extrude(outline, 6, { on: "YZ" })`.
+
+Four spellings were compared on 13 parts given by coordinates, written in one go and
+judged by the volume shared with the right part (2026-12-31):
+
+| the reference shows | GPT-6 Luna | Haiku 5.5 | Sonnet 5.6 |
+|---|---|---|---|
+| `.rotate()` after, as before | 39/78 | 64/65 | 65/65 |
+| `.in(frame().facing("front"))` | 26/78 | 64/65 | 65/65 |
+| `{ on: "front" }` | 39/78 | 65/65 | 65/65 |
+| `{ on: "XZ" }` | 58/78 | 63/65 | 65/65 |
+| the same, in the entry as it stands | 56/78 | 37/39 | 39/39 |
+
+Then Luna worked through the server, reading what it chose, on five parts whose slice
+stands upright:
+
+| | right on the first build | right at the end |
+|---|---|---|
+| before | 4/40 | 10/40 |
+| with `on`, in its entry only | 7/20 | 10/20 |
+| and in the contents and the refusal | 19/40 | 28/40 |
+
+- **Name the axes, not the side.** "front" says where you look from and leaves which way
+  x runs to be worked out; `"XZ"` is the two axes the outline is written in.
+- **A small model reads the contents and starts.** Luna opened `extrude`'s entry in 65
+  of 180 runs, so the planes stand in the signature itself, and the signature in the
+  contents.
+- **A wrong spelling said the right thing.** Luna writes `{ y: 0, z: 40 }` for a corner,
+  which names the plane. That is still refused, with the outline rewritten as pairs and
+  its `on`.
+- **The larger models gain only length.** Haiku 5.5 and Sonnet 5.6 place the slice right
+  either way, and write about 35 % and 15 % fewer tokens.
+- **A sentence cut for length was carrying weight.** Without "the outline places it in X
+  and Y" Luna moved a flat plate a second time, 1 right of 6 where it had been 6.
+
+An option `extrude` does not know, `{ axis: "x" }`, is still ignored, so a saved part
+builds as it did. The reply's `notes` now say so and give the plane it meant. A value of
+`on` that is no plane is refused: `on` was ignored before too, and none of 325 answers
+written then had it.
+
+**Not reached:** the solid is centred on its plane, so a raised arrow or a pocket set at
+the face can come out half buried. A slice that also leans back is still turned by hand
+after it is drawn, and was right in 7 of 16: the rest leaned forward, lay flat or lost a
+corner.

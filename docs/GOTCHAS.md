@@ -630,7 +630,7 @@ end once, width by height, with a real arc, and extrude it along the length:
 
 ```js
 const endView = [[-20, 0], [20, 0], [21, 28], { through: [0, 42] }, [-21, 28]];
-return extrude(endView, 90).rotate("x", 90).rotate("z", 90); // lies along x, stands on z = 0
+return extrude(endView, 90, { on: "YZ" }); // drawn in y and z, so it lies along x and stands on z = 0
 ```
 
 That is 90 × 42 × 42 mm in 6 faces, its top one arc. Four ruled sections of the same

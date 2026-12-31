@@ -697,11 +697,12 @@ of the retainer each removes — not a plan, a list to pick from knowingly:
   arithmetic: `.at(R_DISC, PLATE_L, H_DISC / 2)`.
 - **A shop vocabulary, not a kernel one** — `slot`, `pocket`, `boss`, `rib`,
   `counterbore`, `keyway`, each one thing a machinist says.
-- **A plane to work on.** `extrude` takes a 2D outline; siting it is 3D
-  arithmetic. It goes up z only, so a part that lies along x is built standing and
-  turned twice, `.rotate("x", 90).rotate("z", 90)`. Haiku 4.5 left 10 of 12 lying
-  parts on end that way, and 3 of 15 with `sweep`, whose path is the direction;
-  Haiku 5.5 forgot the turn once.
+- **A plane to work on — LANDED.** An outline was drawn flat, extruded
+  up z and turned into place, two rotations for a part that lies along x. Now
+  `extrude(outline, 90, { on: "YZ" })` draws it where it stands: `"XZ"`, `"YZ"`, or a
+  frame for a slope or a part's face. Why it is spelled that way, and what it did
+  for models: [PERCEPTION.md](PERCEPTION.md) §53. `ngon`, `surfaceExtrude`, `text` and
+  `svgPath` take the same `on`, and one file reads it: `app/src/dsl/drawing-plane.ts`.
 
 Not asked for: a constraint solver — see OP_ROADMAP, "What is deliberately not on
 this list". The gap is not that dimensions cannot be related, it is that the

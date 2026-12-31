@@ -31,6 +31,7 @@ pub mod close_up;
 #[cfg(not(target_os = "emscripten"))]
 pub mod disk_cache;
 pub mod docs;
+mod docs_most_read;
 pub(crate) mod dsl_sources {
     include!(concat!(env!("OUT_DIR"), "/dsl_sources.rs"));
 }

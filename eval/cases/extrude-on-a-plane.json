@@ -1,0 +1,9 @@
+{
+  "name": "extrude-on-a-plane",
+  "script": "eval/scripts/extrude-on-a-plane.js",
+  "why": "The plane an outline is drawn on. The slices meet the block at a face and overlap nothing, so the volume is closed form: block 1000, y-z slice ½·40·30·4 = 2400, x-z slice ½·60·20·4 = 2400, the one on top ½·4·4·3 = 24, together 5824 mm³. The slices are uneven and reach one way only, so a mirrored plane shows in the size: 70 along x (-5 to 65), 50 along y (-10 to 40), 30 up.",
+  "brep": {
+    "size": [70.0, 50.0, 30.0],
+    "volume_mm3": 5824.0
+  }
+}

@@ -67,7 +67,7 @@ const drumPrisms = DRUM_STEPS.flatMap((_, i) => [drumPrism(i, 1), drumPrism(i, -
 
 // Brass: a rib between panels, shaped to the prisms it carries, and a ring where two tiers meet.
 const RIB_THICK = 14;
-const upright = (outline) => extrude(outline, RIB_THICK * SCALE).at(0, 0, (-RIB_THICK * SCALE) / 2).rotate("x", 90);
+const upright = (outline) => extrude(outline, RIB_THICK * SCALE, { on: "XZ" }).at(0, (RIB_THICK * SCALE) / 2, 0);
 const upperRib = upright([
   ...scaled([[848, 505], [972, 505]]),
   { spline: scaled([[974, 575], [950, 680], [896, 815], [812, 972], [724, 1147], [636, 1280]]) },
@@ -103,8 +103,8 @@ const footSide = (offset) => [0, 0.25, 0.5, 0.75, 1].map((share) => [footCentre(
 const footInner = scaled(footSide(-FOOT_WIDTH / 2));
 const footOuter = scaled(footSide(FOOT_WIDTH / 2).reverse());
 const sideCurve = (points, along) => [points[0], { spline: points.slice(1, -1), start: along, end: along }, points.at(-1)];
-const foot = extrude([...sideCurve(footInner, [0, -1]), ...sideCurve(footOuter, [0, 1])], FOOT_THICK * SCALE)
-  .at(0, 0, (-FOOT_THICK * SCALE) / 2).rotate("x", 90);
+const foot = extrude([...sideCurve(footInner, [0, -1]), ...sideCurve(footOuter, [0, 1])], FOOT_THICK * SCALE, { on: "XZ" })
+  .at(0, (FOOT_THICK * SCALE) / 2, 0);
 const floatCover = revolve([
   ...scaled([[0, FEET_BOTTOM - 360], [470, FEET_BOTTOM - 360]]),
   { at: [470 * SCALE, (FEET_BOTTOM - 330) * SCALE], round: 0.7 }, { at: [452 * SCALE, (FEET_BOTTOM - 330) * SCALE], round: 0.7 },

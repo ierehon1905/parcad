@@ -1,4 +1,9 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
+
+// backend.ts reads the window once, as it loads, for every test file after it: this is the desktop's, as in engine.test.ts.
+const page = globalThis as { window?: unknown; location?: unknown };
+page.location = { search: "", hash: "", origin: "tauri://localhost" };
+page.window = Object.assign(Object.create(globalThis), { __TAURI_INTERNALS__: {} });
 
 let fetched: string[] = [];
 let answer: (path: string) => Promise<string | null> = async (path) => `picture of ${path}`;
@@ -34,6 +39,14 @@ beforeEach(() => {
   stop = arriving.watch();
 });
 afterEach(() => stop());
+afterAll(() => {
+  S.projects.value = undefined as never;
+  S.openPath.value = undefined;
+  S.drawnPath.value = undefined;
+  S.viewportRef.current = undefined;
+  delete page.window;
+  delete page.location;
+});
 
 test("a part that takes long shows its picture, and loses it once drawn", async () => {
   S.openPath.value = "engine";
