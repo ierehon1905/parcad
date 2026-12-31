@@ -942,3 +942,10 @@ polyline sampling or micron-rounded geometric hashing (Core v2 Phase 1A):
   normals and wire tangents at the edge's arc-length midpoint (with pcurve fast
   path, plane fast path, projection fallback, and parameter fallback if
   degenerate).
+
+## `near` and `far` are nothing in every build (`build.rs`)
+
+`<windows.h>` defines both words as empty macros, and OCCT includes it on Windows. A
+field called `near` in `unify.hxx` compiled everywhere else and stopped the Windows
+app of 0.0.105. `build.rs` now defines them empty on every platform, so the same slip
+fails at the first build.

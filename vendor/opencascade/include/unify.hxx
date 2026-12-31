@@ -168,7 +168,7 @@ class ParcadUnify {
     TopoDS_Shape face;
     int shell = 0;
     std::vector<int> corners;
-    bool near = false;
+    bool beside_mixed = false;
   };
 
   // A corner is new when the faces meeting at it did not all come out of one
@@ -187,7 +187,7 @@ class ParcadUnify {
       const int* from = settled_.Seek(at.face);
       const int of = from != nullptr ? *from : kMixed;
       // A face with no corner, such as a whole torus, meets nothing it could merge with unless it is new.
-      if (at.corners.empty()) at.near = of == kMixed;
+      if (at.corners.empty()) at.beside_mixed = of == kMixed;
       for (const int c : at.corners) group[c] = group[c] == 0 || group[c] == of ? of : kMixed;
     }
     for (NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>::Iterator f(settled_); f.More(); f.Next()) {
@@ -203,8 +203,8 @@ class ParcadUnify {
     TopoDS_Shell shell;
     int in = -1;
     for (FaceAt& at : faces_) {
-      for (const int c : at.corners) at.near = at.near || group[c] == kMixed;
-      if (!at.near) continue;
+      for (const int c : at.corners) at.beside_mixed = at.beside_mixed || group[c] == kMixed;
+      if (!at.beside_mixed) continue;
       near_++;
       if (at.shell != in) {
         if (in >= 0) builder.Add(around, shell);
@@ -286,7 +286,7 @@ class ParcadUnify {
     ShapeSet gone;
     bool any = false;
     for (const FaceAt& at : faces_) {
-      if (!at.near) continue;
+      if (!at.beside_mixed) continue;
       for (TopExp_Explorer e(at.face, TopAbs_EDGE); e.More(); e.Next()) {
         const TopoDS_Edge edge = TopoDS::Edge(e.Current().Oriented(TopAbs_FORWARD));
         bool inside = false;
@@ -319,7 +319,7 @@ class ParcadUnify {
     ShapeSet placed;
     for (const FaceAt& at : faces_) {
       TopoDS_Shell& shell = shells[at.shell];
-      if (at.near) {
+      if (at.beside_mixed) {
         changed[at.shell] = true;
         const NCollection_List<TopoDS_Shape>& images = history_->Modified(at.face);
         if (images.IsEmpty()) {
@@ -370,11 +370,11 @@ class ParcadUnify {
       if (!corner_is_new_[c]) kept.Add(corners_(c));
     }
     for (const FaceAt& at : faces_) {
-      if (!at.near) continue;
+      if (!at.beside_mixed) continue;
       for (TopExp_Explorer e(at.face, TopAbs_EDGE); e.More(); e.Next()) ours.Add(e.Current());
     }
     for (const FaceAt& at : faces_) {
-      if (at.near) continue;
+      if (at.beside_mixed) continue;
       for (TopExp_Explorer e(at.face, TopAbs_EDGE); e.More(); e.Next()) {
         if (ours.Contains(e.Current())) kept.Add(e.Current());
       }

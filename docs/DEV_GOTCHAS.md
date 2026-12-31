@@ -524,6 +524,10 @@ put them ahead of the built kernel's libraries, and run the patch's shapes on bo
 showed the same class of failure, not the same shape, so the corpus on GitHub still
 decides: `gh workflow run release.yml --ref <branch>` publishes nothing.
 
+Wait for every job of it, the slowest too, before a tag. 0.0.105 was tagged when the Linux
+corpus was green: the browser's kernel then failed a case over which words a refusal says
+first, and Windows, an hour in, failed to compile.
+
 ### A planar wall meshed two ways
 
 `re-entrant-loft`'s five side walls are planar B-spline patches. BRepMesh's

@@ -3,6 +3,9 @@ fn main() {
         .cpp(true)
         // OCCT 8.0 requires C++17; see vendor/opencascade-sys/build.rs.
         .std("c++17")
+        // <windows.h> makes both words nothing: named so everywhere, a field called `near` fails on a Mac too.
+        .define("near", "")
+        .define("far", "")
         .include(occt_sys::occt_include_path())
         .include(".")
         .compile("parcad_opencascade_history");
