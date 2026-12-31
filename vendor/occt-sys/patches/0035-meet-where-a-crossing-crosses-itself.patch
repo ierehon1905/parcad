@@ -15,7 +15,9 @@ What it changes
   second fundamental forms says whether arcs cross there and in which directions. The
   lines are cut and ended on the exact point, and an arc nobody walked is walked, past
   the seam if it goes on there. Surfaces that touch and part, or touch along a line, are
-  left as they were. IntImp_ZerParFunc refuses a parameter that has run away.
+  left as they were. IntImp_ZerParFunc refuses a parameter that has run away. Which arc a
+  line comes in on is read off its points clear of the crossing: one that lies on it is
+  1e-17 mm away, in a direction that is rounding.
 
   A closed line that crosses the seams of both surfaces is walked a piece at a time, and
   the piece between two seams that lie close together was never walked: a mound on a
@@ -28,13 +30,17 @@ Measured
   and poles laid five ways, a third of them turned about their middle: 419 of 420, where
   155 were. Sizes that differ by 1e-9 to 0.1: 168 of 168, unchanged from 1e-5 up. Of the
   two left, one has tips that overlap by 0.001 mm3 and no walk starts there, and one has
-  every arc and is lost by the builder. A mound on a hill, one squashed sphere on another
-  with their seams within a millimetre: 120 of 120, where 108 were.
+  every arc and is lost by the builder. Turned about their middle, a pole on a pole: 400
+  of 400. A mound on a hill, one squashed sphere on another with their seams within a
+  millimetre: 120 of 120, where 108 were.
+
+  The same with -ffp-contract=off, which is how x86-64 counts. While the way a line comes
+  in was read off its nearest point, four pairs more were lost there and none on a Mac.
 
 Upstream status: not yet reported.
 
---- a/src/ModelingAlgorithms/TKGeomAlgo/IntImp/IntImp_ZerParFunc.gxx	2026-12-30 17:21:03
-+++ b/src/ModelingAlgorithms/TKGeomAlgo/IntImp/IntImp_ZerParFunc.gxx	2026-12-30 17:22:53
+--- a/src/ModelingAlgorithms/TKGeomAlgo/IntImp/IntImp_ZerParFunc.gxx	2026-12-30 18:21:03
++++ b/src/ModelingAlgorithms/TKGeomAlgo/IntImp/IntImp_ZerParFunc.gxx	2026-12-30 18:22:53
 @@ -162,6 +162,13 @@
  
  bool IntImp_ZerParFunc::Values(const math_Vector& X, math_Vector& F, math_Matrix& D)
@@ -49,8 +55,8 @@ Upstream status: not yet reported.
  
    switch (chxIso)
    {
---- a/src/ModelingAlgorithms/TKGeomAlgo/IntPatch/IntPatch_Intersection.cxx	2026-12-30 17:10:42
-+++ b/src/ModelingAlgorithms/TKGeomAlgo/IntPatch/IntPatch_Intersection.cxx	2026-12-30 21:56:01
+--- a/src/ModelingAlgorithms/TKGeomAlgo/IntPatch/IntPatch_Intersection.cxx	2026-12-30 18:10:42
++++ b/src/ModelingAlgorithms/TKGeomAlgo/IntPatch/IntPatch_Intersection.cxx	2026-12-31 01:14:13
 @@ -12,6 +12,7 @@
  // Alternatively, this file may be used under the terms of Open CASCADE
  // commercial license or contractual agreement.
@@ -74,7 +80,7 @@ Upstream status: not yet reported.
  
  #include <ProjLib_ProjectOnPlane.hxx>
  #include <Geom_Plane.hxx>
-@@ -1655,7 +1663,1079 @@
+@@ -1655,7 +1663,1094 @@
  }
  
  //=================================================================================================
@@ -711,9 +717,7 @@ Upstream status: not yet reported.
 +          anIndex = c;
 +        }
 +      }
-+      // A line that ends on the seam is whole: the way on to the crossing is another line.
-+      if (anIndex < 0
-+          || (isEnd && IsAcrossSeam(anIndex, BranchOf(anIndex, thePnts(i).Value()), thePnts(i))))
++      if (anIndex < 0)
 +      {
 +        continue;
 +      }
@@ -721,7 +725,24 @@ Upstream status: not yet reported.
 +      // Points this near are placed by a nearly singular system, so the exact one replaces them.
 +      const double aClear  = 0.005 / myCrossings(anIndex).Bend;
 +      const double aLength = std::max(aDistance(0, aP), aDistance(aNb - 1, aP));
-+      const gp_Vec anAlong(thePnts(std::max(i - 1, 0)).Value(), thePnts(std::min(i + 1, aNb - 1)).Value());
++      // Where the line comes from and goes: a point on the crossing itself has only noise for a direction.
++      int aFrom = i, aTo = i;
++      while (aFrom > 0 && aDistance(aFrom, aP) < aClear)
++      {
++        --aFrom;
++      }
++      while (aTo < aNb - 1 && aDistance(aTo, aP) < aClear)
++      {
++        ++aTo;
++      }
++      // A line that ends on the seam is whole: the way on to the crossing is another line.
++      const IntSurf_PntOn2S& anInner = thePnts(i == 0 ? aTo : aFrom);
++      if (isEnd && IsAcrossSeam(anIndex, BranchOf(anIndex, anInner.Value()), anInner))
++      {
++        continue;
++      }
++      const gp_Vec anAlong(i == 0 ? aP : thePnts(std::min(aFrom, i - 1)).Value(),
++                           i == aNb - 1 ? aP : thePnts(std::max(aTo, i + 1)).Value());
 +      Cut          aCut{i, i, anIndex};
 +      auto         aSpread = [&](const double theClear) {
 +        aCut = Cut{i, i, anIndex};
@@ -1154,7 +1175,7 @@ Upstream status: not yet reported.
  void IntPatch_Intersection::ParamParamPerfom(const occ::handle<Adaptor3d_Surface>&   theS1,
                                               const occ::handle<Adaptor3d_TopolTool>& theD1,
                                               const occ::handle<Adaptor3d_Surface>&   theS2,
-@@ -1763,13 +2843,20 @@
+@@ -1763,13 +2858,20 @@
        }
      }
  
