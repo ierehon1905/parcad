@@ -419,10 +419,9 @@ pub(in crate::backend) fn lower_loft(node: &parcad_core::graph::Node, id: NodeId
         let after = shape.bounds_optimal().unwrap_or_else(|| bbox(&shape));
         let bulge = (lo - after.0).max(after.1 - hi).max_element().max(0.0);
         if bulge > SLIP_TOLERANCE_MM {
-            bail!(
-                "node {id} ({label}) lofts a {} that bulges {bulge:.2} mm outside its sections' own extent. Add an intermediate section where it bulges, or drop `smooth` for ruled walls, which cannot leave the sections' hull",
-                if *smooth { "smooth surface" } else { "wall" },
-            );
+            let surface = if *smooth { "smooth surface" } else { "wall" };
+            let fix = if *smooth { parcad_core::loft_advice::bulging_loft_fix(sections, &resolved) } else { "Add an intermediate section where it bulges".to_string() };
+            bail!("node {id} ({label}) lofts a {surface} that bulges {bulge:.2} mm outside its sections' own extent. {fix}");
         }
     }
 

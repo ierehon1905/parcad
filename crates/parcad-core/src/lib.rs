@@ -21,6 +21,7 @@ pub mod font;
 pub mod frame_ref;
 pub mod graph;
 pub mod group;
+pub mod loft_advice;
 pub mod loft_walls;
 pub mod measure;
 pub mod mechanism;

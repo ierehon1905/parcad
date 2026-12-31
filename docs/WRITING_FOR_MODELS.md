@@ -89,6 +89,14 @@ evidence for parcad.
   too old" from a type error took refusals per trial from 1,5,1 / 3,3,3 to 1
   in every trial; `edges` on every treatment took an authoring case for
   `.expect()` from 5/6 to 6/6 with the count read off the first reply.
+- **Advice in the reference is not heard; a refusal is obeyed, wrong advice included.**
+  2026-12-31, a loaf lofted from slices up Z: the same sentence about
+  choosing a call moved 0 to 2 of 6 haiku trials from the reference, the tool
+  descriptions or the opening instructions, and 8 of 8 from the request. The refusal
+  that said "or drop `smooth`" was followed in 25 of 25. Reworded in words it moved half;
+  with the finished call worked out from the script's own numbers, 15 of 15, and 11 of
+  those had the round top asked for. Offered where it did not apply, it spoiled a boat,
+  so measure whether it applies.
 - **A case at its ceiling measures nothing, and says so.** Three of the
   batch's cases were 6/6 before the change — haiku already read "invalid
   redefinition of parameter name" beside a line pointer as a name collision,
