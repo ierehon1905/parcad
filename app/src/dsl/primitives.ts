@@ -202,15 +202,15 @@ export interface ExtrudeRegion {
 }
 
 /**
- * A closed outline in XY (a `SectionEntry[]` list, or `{ outer, holes }`) with
- * a thickness along Z, centred on the origin in Z.
+ * A closed outline in XY, or `{ outer, holes }`, with a thickness along Z. It is
+ * centred on the origin in Z; the outline places it in X and Y.
  *
  * - `on` is the plane the outline is drawn on, so nothing is turned afterwards:
  *   `"XZ"` is seen from the front, x to the right and z up, its thickness along y;
  *   `"YZ"` is seen from the right, y to the right and z up, its thickness along x;
  *   a frame is any other, a slope or a part's face: `{ on: lid.face("top") }`.
  *   The solid is centred on that plane, half each side.
- * - `holes` lie strictly inside `outer`, apart from each other.
+ * - `holes` lie strictly inside `outer`, apart.
  * - `draft` leans the walls in by that many degrees going up, for a convex
  *   polygon with no `holes`; fillet after.
  *
@@ -235,9 +235,9 @@ export function extrude(
 ): Shape {
   const unread = unknownKeys(options as Record<string, unknown>, ["draft", "on"], (key, value) =>
     ["plane", "from", "side", "view"].includes(key)
-      ? spelled("on", value)
-      : ["axis", "along", "direction"].includes(key) && typeof value === "string"
-        ? spelled("on", PLANE_ACROSS[value] ?? "YZ")
+      ? spelled("on", planeMeant(value) ?? value)
+      : ["axis", "along", "direction"].includes(key)
+        ? spelled("on", planeAcross(value))
         : undefined,
   );
   if (unread) throw new Error(`extrude's options object ${unread}; its keys are \`on\`, the plane the outline is drawn on, and \`draft\`.`);
@@ -273,7 +273,7 @@ export function extrude(
   } else {
     outer = profile as SectionEntry[];
   }
-  for (const outline of [outer, ...holes]) refuseNamedPoints(outline);
+  for (const outline of [outer, ...holes]) refuseNamedPoints(outline, options.on);
   const drawn = checkSection(outer, "an extrude outline", "extrude([[-5, -5], [5, -5], [5, 5], [-5, 5]], 2)");
   const drawnHoles = holes.map((hole, i) => {
     if (Array.isArray(hole) && hole.length === 2 && hole.every((n) => typeof n === "number")) {
@@ -317,33 +317,61 @@ const PLANE_FRAMES = {
   XZ: () => frame().facing("front"),
   YZ: () => frame().facing("right"),
 };
+type PlaneName = keyof typeof PLANE_FRAMES;
 
-/** A point written `{ y: 0, z: 40 }` names the plane it is drawn on, so the refusal gives that plane back. */
-function refuseNamedPoints(outline: unknown): void {
-  if (!Array.isArray(outline)) return;
-  const axesOf = (entry: unknown) => (isObject(entry) ? Object.keys(entry).sort().join("") : "");
-  const axes = axesOf(outline.find((entry) => ["xy", "xz", "yz"].includes(axesOf(entry))));
-  if (axes === "") return;
-  const [across, up] = axes;
-  const rewritten = outline.map((entry) => (axesOf(entry) === axes ? [entry[across], entry[up]] : entry));
-  const plane = axes.toUpperCase();
-  const fix = axes === "xy" ? "" : ` with { on: "${plane}" }, which draws the outline in ${across} and ${up}, so nothing is turned afterwards`;
-  throw new Error(`an extrude outline's point is a pair, [${across}, ${up}]. Write ${JSON.stringify(rewritten)}${fix}.`);
+/** Other spellings of a plane. CAD languages give the side words different planes, so they are answered, not read. */
+const PLANES_MEANT = new Map<string, PlaneName>([
+  ...["xy", "yx", "top", "bottom"].map((name) => [name, "XY"] as const),
+  ...["xz", "zx", "front", "back"].map((name) => [name, "XZ"] as const),
+  ...["yz", "zy", "left", "right"].map((name) => [name, "YZ"] as const),
+]);
+
+function planeMeant(value: unknown): PlaneName | undefined {
+  return typeof value === "string" ? PLANES_MEANT.get(value.toLowerCase()) : undefined;
 }
 
 /** The plane square to an axis: an outline drawn on it is extruded along that axis. */
-const PLANE_ACROSS: Record<string, string> = { x: "YZ", y: "XZ", z: "XY" };
+function planeAcross(axis: unknown): PlaneName | undefined {
+  const across = new Map<string, PlaneName>([["x", "YZ"], ["y", "XZ"], ["z", "XY"]]);
+  return typeof axis === "string" ? across.get(axis.toLowerCase().replace(/^[+-]/, "")) : undefined;
+}
 
-/** The plane a side is seen on. Other CAD languages give these words other planes, so they are answered, not read. */
-const PLANE_OF_SIDE: Record<string, string> = { top: "XY", bottom: "XY", front: "XZ", back: "XZ", left: "YZ", right: "YZ", ZX: "XZ", ZY: "YZ", YX: "XY" };
+/** A point written `{ y: 0, z: 40 }` names the plane it is drawn on, so the refusal gives that plane back. */
+function refuseNamedPoints(outline: unknown, on: "XY" | "XZ" | "YZ" | Frame | undefined): void {
+  const found = new Set<string>();
+  let writable = true;
+  const paired = (value: unknown): unknown => {
+    if (typeof value === "function") writable = false;
+    if (Array.isArray(value)) return value.map(paired);
+    if (!isObject(value)) return value;
+    const axes = Object.keys(value).sort().join("");
+    if (["xy", "xz", "yz"].includes(axes)) {
+      found.add(axes);
+      return [value[axes[0]], value[axes[1]]];
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, paired(inner)]));
+  };
+  const rewritten = paired(outline);
+  const [axes, another] = found;
+  if (axes === undefined) return;
+  const pair = `[${axes[0]}, ${axes[1]}]`;
+  const plane = axes.toUpperCase();
+  const write = writable && another === undefined ? `Write ${JSON.stringify(rewritten)}` : `Write each point as ${pair}`;
+  const where =
+    on instanceof Frame
+      ? ", in the frame's own x and y"
+      : plane === (on ?? "XY")
+        ? ""
+        : ` with { on: "${plane}" }, which draws the outline in ${axes[0]} and ${axes[1]}, so nothing is turned afterwards`;
+  throw new Error(`an extrude outline's point is a pair, ${pair}. ${write}${where}.`);
+}
 
 function drawingPlane(on: "XY" | "XZ" | "YZ" | Frame): Frame {
   if (on instanceof Frame) return on;
   if (typeof on === "string" && Object.hasOwn(PLANE_FRAMES, on)) return PLANE_FRAMES[on]();
-  const meant = typeof on === "string" ? (PLANE_OF_SIDE[on] ?? PLANE_OF_SIDE[on.toUpperCase()] ?? on.toUpperCase()) : "";
-  const fix = Object.hasOwn(PLANE_FRAMES, meant) ? ` Write { on: "${meant}" }.` : "";
+  const meant = planeMeant(on);
   throw new Error(
-    `extrude's \`on\` is the plane the outline is drawn on: "XY", "XZ" (x right, z up), "YZ" (y right, z up), or a frame such as part.face("top"); got ${describeArgument(on)}.${fix}`,
+    `extrude's \`on\` is the plane the outline is drawn on: "XY", "XZ" (x right, z up), "YZ" (y right, z up), or a frame such as part.face("top"); got ${describeArgument(on)}.${meant ? ` Write { on: "${meant}" }.` : ""}`,
   );
 }
 
