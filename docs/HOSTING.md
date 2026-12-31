@@ -925,6 +925,8 @@ with no account, and is asked to sign in when they want the file.
   and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
   naming the sign-in, which Claude answers with a Connect card. Its documentation promises the
   same call again; on 2026-12-30 claude.ai waited for the person to write one more message.
+  The 401 names the scope `mid-chat` too, by which the edge sends a new account straight back to
+  its chat, past the first requests it offers everybody else.
   A model asked to keep the part calls `my_parts`, which sends no script, and `open_project`
   after the sign-in.
 - **What does not.** `list_projects`, and in every other tool a name without a key, are answered in words.

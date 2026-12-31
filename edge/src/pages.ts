@@ -71,6 +71,9 @@ button.back{height:48px;margin:0;font-size:13px}
 select{min-width:0;font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
 @media(max-width:560px){select{font-size:16px;max-width:55%}}
 .bad{color:var(--bad)}
+.opening{display:flex;align-items:center;gap:10px;margin:20px 0 0}
+.opening::before{content:"";width:14px;height:14px;border:1.5px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:turn .8s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
 .small{font-size:13px;margin:18px 0 0}
 a{color:var(--accent);text-underline-offset:3px}
 :lang(ko){word-break:keep-all}
@@ -216,35 +219,35 @@ ${startOver(back, "Sign in with another address")}`,
 export const FIRST_REQUESTS = ["twisted-planter", "screw-top-jar", "knurled-knob"] as const;
 
 /** The AI app a sign-in was for: what people call it, and where a copied request goes. */
-interface App {
+export interface App {
   /** Null for an app we do not know. */
   name: string | null;
   /** The request goes in a new chat of it. */
   chats: boolean;
-  /** An address that opens a new chat with what follows it typed in, for an app that has one. */
-  typed?: string;
+  /** Where a new chat of it opens; `typed` when what follows the address is typed in, or else the person pastes it. */
+  opens?: { chat: string; typed: boolean };
 }
+
+/** Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content. */
+const CLAUDE = { name: "Claude", chats: true, opens: { chat: "https://claude.ai/new", typed: false } } satisfies App;
 
 /** Null for ParCAD web, where nobody has a chat. */
 export function appOf(clientId: string): App | null {
   if (clientId.startsWith("https://parcad.dev/")) return null;
   if (clientId.startsWith("https://claude.ai/")) {
-    // Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content.
-    return clientId.includes("claude-code")
-      ? { name: "Claude Code", chats: false }
-      : { name: "Claude", chats: true };
+    return clientId.includes("claude-code") ? { name: "Claude Code", chats: false } : CLAUDE;
   }
   if (clientId.startsWith("https://chatgpt.com/")) {
     return clientId.includes("codex")
       ? { name: "Codex", chats: false }
-      : { name: "ChatGPT", chats: true, typed: "https://chatgpt.com/?q=" };
+      : { name: "ChatGPT", chats: true, opens: { chat: "https://chatgpt.com/?q=", typed: true } };
   }
   return { name: null, chats: false };
 }
 
 /** A new account's one stop on the way back to its app: something to ask for first. Going back is what finishes the connection. */
 export function welcome(token: string, app: App, language: Language = ENGLISH): string {
-  return app.typed && app.name ? opensAChat(token, app.name, app.typed, language) : copiesARequest(token, app, language);
+  return app.opens && app.name ? opensAChat(token, app.name, app.opens, language) : copiesARequest(token, app, language);
 }
 
 const wayBack = (token: string) => `<form method="post" action="/welcome"><input type="hidden" name="t" value="${escape(token)}">`;
@@ -262,7 +265,17 @@ const picturedPart = (first: First, { tag, first: { requests } }: Language) => {
   return `<img src="/first/${first}.webp" alt="" width="200" height="200"><span>${withItsUnit(shown)}</span>`;
 };
 
-function opensAChat(token: string, name: string, chat: string, language: Language): string {
+/** Puts `text` on the clipboard within a press; false where the browser will not. */
+const COPY = `const copy = (text) => {
+  const held = document.body.appendChild(document.createElement("textarea"));
+  held.value = text;
+  held.select();
+  const copied = document.execCommand("copy");
+  held.remove();
+  return copied;
+};`;
+
+function opensAChat(token: string, name: string, { chat, typed }: NonNullable<App["opens"]>, language: Language): string {
   const say = language.words;
   const requests = FIRST_REQUESTS.map(
     (first) => `<button class="ask" type="submit" name="a" value="${first}" data-ask="${asked(first, language)}">${picturedPart(first, language)}</button>`,
@@ -271,16 +284,39 @@ function opensAChat(token: string, name: string, chat: string, language: Languag
     say.youreIn,
     `<h1>${say.makeWhat}</h1>
 ${wayBack(token)}
-<p>${filled(say.tapOpens, { app: escape(name) })}</p>
+<p>${filled(typed ? say.tapOpens : say.tapCopiesAndOpens, { app: escape(name) })}</p>
 <div class="asks">${requests}</div>
-<button class="quiet" type="submit">${say.ownIdea}</button></form>
+<button class="quiet own" type="submit">${say.ownIdea}</button></form>
 <script>
-const chat = ${JSON.stringify(chat)};
+${typed ? `const chat = ${JSON.stringify(chat)};
 for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => {
   window.open(chat + encodeURIComponent(ask.dataset.ask), "_blank", "noopener");
-});
+});` : `${COPY}
+// This page goes back and finishes the connection, while the chat waits for it in a page of its own.
+const opened = (copied) => window.open("/chat?t=${escape(token)}" + (copied ? "&copied" : ""), "_blank", "noopener");
+for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => opened(copy(ask.dataset.ask)));
+document.querySelector(".own").addEventListener("click", () => opened(false));`}
 </script>`,
     true,
+    language.tag,
+  );
+}
+
+/** On screen for the second or two in which Claude finishes connecting; nothing on it to press, since it leaves by itself. */
+export function openingAChat(copied: boolean, language: Language = ENGLISH): string {
+  const say = language.words;
+  const named = { app: CLAUDE.name };
+  return page(
+    filled(say.opening, named),
+    `${copied ? `<h1>${say.requestCopied}</h1><p>${filled(say.pasteAndSend, named)}</p>` : ""}
+<p class="opening" role="status">${filled(say.opening, named)}</p>
+<script type="module">
+const ready = async () => (await fetch("/chat/ready" + location.search)).status !== 202;
+const until = performance.now() + 10_000;
+while (performance.now() < until && !(await ready().catch(() => false))) await new Promise((next) => setTimeout(next, 300));
+location.replace(${JSON.stringify(CLAUDE.opens.chat)});
+</script>`,
+    false,
     language.tag,
   );
 }
@@ -301,14 +337,7 @@ ${wayBack(token)}<input type="hidden" name="a" value="">
 <h2 class="step"><b>2</b>${paste}</h2>
 <button class="primary back" type="submit">${app.name ? filled(say.backTo, named) : say.backToYours}</button></form>
 <script>
-const copy = (text) => {
-  const held = document.body.appendChild(document.createElement("textarea"));
-  held.value = text;
-  held.select();
-  const copied = document.execCommand("copy");
-  held.remove();
-  return copied;
-};
+${COPY}
 const asks = [...document.querySelectorAll(".ask")];
 for (const ask of asks) ask.addEventListener("click", () => {
   const copied = copy(ask.dataset.ask);

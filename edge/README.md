@@ -26,6 +26,20 @@ and forwards their requests to `parcad serve --hosted` behind it.
   first requests are read from its file. The notice, the terms, the reviewer's form,
   a refusal by Google, GitHub or ChatGPT and what only an operator or a client's
   author meets are in English.
+- **After the first sign-in.** A new account is offered three first requests on
+  the way back to its app (`welcome` in `src/pages.ts`); a returning one goes
+  straight back. Going back is what finishes the connection, so the chat opens
+  in a second tab.
+  - ChatGPT opens a chat with the request typed in.
+  - Claude heads a request from a link with a red warning, so there it is
+    copied. `/chat` opens beside it and waits for Claude to fetch its tokens
+    before it goes to a new chat (`src/connected.ts`): a chat opened earlier
+    has no ParCAD in it.
+  - That is for claude.ai in a browser, which `Sec-Fetch-Site` tells from
+    Claude's apps. A person from an app copies the request and goes back.
+  - A guest who signs in from the middle of a chat goes straight back to it:
+    their refusal names the scope `mid-chat`, and Claude asks for the scopes a
+    refusal names.
 - **The invite switch.** `INVITE_ONLY=1` turns sign-up into a list, for a box
   under load or abuse. An address is then listed in `ALLOW_EMAILS` or as
   `allow:<address>` in the `ACCOUNTS` namespace, and any other address gets
@@ -215,8 +229,9 @@ question it answers in mind, and check it is within what `/privacy` says.
 
 The totals are in the D1 database `parcad-counts`, kept in the EU. A deployment of
 your own makes one with `bun x wrangler d1 create parcad-counts --jurisdiction eu`,
-puts its id in `wrangler.toml`, and makes the table with `bun x wrangler d1
-migrations apply COUNTS --env production --remote`. Deploy the edge before the
+puts its id in `wrangler.toml`, and makes the tables with `bun x wrangler d1
+migrations apply COUNTS --env production --remote`, run again before each deploy
+that brings a file in `migrations/`. Deploy the edge before the
 site. Without the binding a report is answered and dropped.
 
 ## A notice to account holders
