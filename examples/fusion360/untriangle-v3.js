@@ -61,13 +61,7 @@ const innerTop = slide(innerEnd, BAR / 2);
 const arriving = [tip, outerEnd, innerEnd, innerCut];
 const leaving = [innerCut, innerTop, [INSET, BAR / 2], [INSET, -BAR / 2]];
 
-// extrude() runs along +Z, so each quad is written on (y, z) and swung to run
-// through the thickness instead.
-const prism = (quad) =>
-  extrude(
-    quad.map(([y, z]) => [-z, y]),
-    BAR,
-  ).rotate("y", 90);
+const prism = (quad) => extrude(quad, BAR, { on: "YZ" });
 
 const corner = union(prism(arriving), prism(leaving)).at(0, -SIDE / 2, -AXIS_RADIUS);
 

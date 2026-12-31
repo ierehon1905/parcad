@@ -1,5 +1,6 @@
 import { isObject, spelled, unknownKeys } from "../selectors";
-import { Frame, boxFaces, capFaces, capHull, extrudeFaces, frame, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
+import { type Frame, boxFaces, capFaces, capHull, extrudeFaces, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
+import { drawnOn, noteStrayKeys, refuseNamedPoints } from "./drawing-plane";
 import { Group, refuseGroupAsSolid } from "./group";
 import { askHole, drawnAsHole, roundPrimitive, sizeHole } from "./holes";
 import { checkSection, revolve, type SectionEntry, type SectionPoint } from "./section";
@@ -233,15 +234,7 @@ export function extrude(
   height: number,
   options: { on?: "XY" | "XZ" | "YZ" | Frame; draft?: number } = {},
 ): Shape {
-  const unread = unknownKeys(options as Record<string, unknown>, ["draft", "on"], (key, value) =>
-    ["plane", "from", "side", "view"].includes(key)
-      ? spelled("on", planeMeant(value) ?? value)
-      : ["axis", "along", "direction"].includes(key)
-        ? spelled("on", planeAcross(value))
-        : undefined,
-  );
-  if (unread) throw new Error(`extrude's options object ${unread}; its keys are \`on\`, the plane the outline is drawn on, and \`draft\`.`);
-  const plane = options.on === undefined ? undefined : drawingPlane(options.on);
+  noteStrayKeys(options, ["on", "draft"], "extrude");
   let outer: SectionEntry[];
   let holes: SectionEntry[][] = [];
   if (isObject(profile) && !(profile instanceof Shape)) {
@@ -273,7 +266,7 @@ export function extrude(
   } else {
     outer = profile as SectionEntry[];
   }
-  for (const outline of [outer, ...holes]) refuseNamedPoints(outline, options.on);
+  for (const outline of [outer, ...holes]) refuseNamedPoints(outline, options.on, "an extrude outline");
   const drawn = checkSection(outer, "an extrude outline", "extrude([[-5, -5], [5, -5], [5, 5], [-5, 5]], 2)");
   const drawnHoles = holes.map((hole, i) => {
     if (Array.isArray(hole) && hole.length === 2 && hole.every((n) => typeof n === "number")) {
@@ -309,83 +302,22 @@ export function extrude(
     faces,
     hull,
   );
-  return plane ? solid.in(plane) : solid;
-}
-
-const PLANE_FRAMES = {
-  XY: () => frame(),
-  XZ: () => frame().facing("front"),
-  YZ: () => frame().facing("right"),
-};
-type PlaneName = keyof typeof PLANE_FRAMES;
-
-/** Other spellings of a plane. CAD languages give the side words different planes, so they are answered, not read. */
-const PLANES_MEANT = new Map<string, PlaneName>([
-  ...["xy", "yx", "top", "bottom"].map((name) => [name, "XY"] as const),
-  ...["xz", "zx", "front", "back"].map((name) => [name, "XZ"] as const),
-  ...["yz", "zy", "left", "right"].map((name) => [name, "YZ"] as const),
-]);
-
-function planeMeant(value: unknown): PlaneName | undefined {
-  return typeof value === "string" ? PLANES_MEANT.get(value.toLowerCase()) : undefined;
-}
-
-/** The plane square to an axis: an outline drawn on it is extruded along that axis. */
-function planeAcross(axis: unknown): PlaneName | undefined {
-  const across = new Map<string, PlaneName>([["x", "YZ"], ["y", "XZ"], ["z", "XY"]]);
-  return typeof axis === "string" ? across.get(axis.toLowerCase().replace(/^[+-]/, "")) : undefined;
-}
-
-/** A point written `{ y: 0, z: 40 }` names the plane it is drawn on, so the refusal gives that plane back. */
-function refuseNamedPoints(outline: unknown, on: "XY" | "XZ" | "YZ" | Frame | undefined): void {
-  const found = new Set<string>();
-  let writable = true;
-  const paired = (value: unknown): unknown => {
-    if (typeof value === "function") writable = false;
-    if (Array.isArray(value)) return value.map(paired);
-    if (!isObject(value)) return value;
-    const axes = Object.keys(value).sort().join("");
-    if (["xy", "xz", "yz"].includes(axes)) {
-      found.add(axes);
-      return [value[axes[0]], value[axes[1]]];
-    }
-    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, paired(inner)]));
-  };
-  const rewritten = paired(outline);
-  const [axes, another] = found;
-  if (axes === undefined) return;
-  const pair = `[${axes[0]}, ${axes[1]}]`;
-  const plane = axes.toUpperCase();
-  const write = writable && another === undefined ? `Write ${JSON.stringify(rewritten)}` : `Write each point as ${pair}`;
-  const where =
-    on instanceof Frame
-      ? ", in the frame's own x and y"
-      : plane === (on ?? "XY")
-        ? ""
-        : ` with { on: "${plane}" }, which draws the outline in ${axes[0]} and ${axes[1]}, so nothing is turned afterwards`;
-  throw new Error(`an extrude outline's point is a pair, ${pair}. ${write}${where}.`);
-}
-
-function drawingPlane(on: "XY" | "XZ" | "YZ" | Frame): Frame {
-  if (on instanceof Frame) return on;
-  if (typeof on === "string" && Object.hasOwn(PLANE_FRAMES, on)) return PLANE_FRAMES[on]();
-  const meant = planeMeant(on);
-  throw new Error(
-    `extrude's \`on\` is the plane the outline is drawn on: "XY", "XZ" (x right, z up), "YZ" (y right, z up), or a frame such as part.face("top"); got ${describeArgument(on)}.${meant ? ` Write { on: "${meant}" }.` : ""}`,
-  );
+  return drawnOn(solid, options.on, "extrude");
 }
 
 /**
  * A regular polygon prism along Z, first corner on +X: hex stock, a square
  * drive. `size` is across the corners unless `{ across: "flats" }`, which is
- * how hex bar and spanners are sized.
+ * how hex bar and spanners are sized. `on` is the plane it is drawn on, as in
+ * `extrude`: a hex along y is `ngon(6, 10, 30, { on: "XZ" })`.
  */
 export function ngon(
   sides: number,
   size: number,
   height: number,
-  options: { across?: "corners" | "flats"; draft?: number } = {},
+  options: { across?: "corners" | "flats"; on?: "XY" | "XZ" | "YZ" | Frame; draft?: number } = {},
 ): Shape {
+  noteStrayKeys(options, ["across", "on", "draft"], "ngon");
   if (!Number.isInteger(sides) || sides < 3) {
     throw new Error(`ngon needs at least 3 whole sides; got ${sides}`);
   }
@@ -401,7 +333,7 @@ export function ngon(
     const a = (i / sides) * Math.PI * 2;
     return [Math.cos(a) * radius, Math.sin(a) * radius];
   });
-  return extrude(profile, height, { draft: options.draft });
+  return extrude(profile, height, { on: options.on, draft: options.draft });
 }
 
 /**

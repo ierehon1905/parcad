@@ -3359,8 +3359,8 @@ stands upright:
 - **A sentence cut for length was carrying weight.** Without "the outline places it in X
   and Y" Luna moved a flat plate a second time, 1 right of 6 where it had been 6.
 
-An option `extrude` does not know is now refused. `{ axis: "x" }` used to be ignored, and
-the part stood on end with nothing said.
+An option `extrude` does not know, `{ axis: "x" }`, is still ignored, so a saved part
+builds as it did. The reply's `notes` now say so and give the plane it meant.
 
 **Not reached:** the solid is centred on its plane, so a raised arrow or a pocket set at
 the face can come out half buried. A slice that also leans back is still turned by hand

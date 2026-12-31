@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { build, extrude, frame } from "./dsl";
+import { __parcadTakeNotes, box, build, extrude, frame, ngon, surfaceExtrude, svgPath, text } from "./dsl";
 
 describe("the plane an outline is drawn on", () => {
   const slice: [number, number][] = [[0, 0], [50, 0], [0, 40]];
@@ -11,18 +11,50 @@ describe("the plane an outline is drawn on", () => {
     expect(build(extrude(slice, 6, { on: "XY" }))).toEqual(build(extrude(slice, 6).in(frame())));
   });
 
-  test("a side, a turned name and a stray option are answered with the plane they mean", () => {
+  test("everything drawn on a plane takes the same planes", () => {
+    const lid = box(40, 30, 4).face("top");
+    const makers = [
+      (on?: unknown) => ngon(6, 20, 10, { on } as never),
+      (on?: unknown) => surfaceExtrude(slice, 6, { on } as never),
+      (on?: unknown) => text("A", 6, 1, { on } as never),
+      (on?: unknown) => svgPath("M0 0H9V9H0Z", 2, { on } as never),
+    ];
+    for (const made of makers) {
+      expect(build(made("XZ"))).toEqual(build(made().in(frame().facing("front"))));
+      expect(build(made("YZ"))).toEqual(build(made().in(frame().facing("right"))));
+      expect(build(made(lid))).toEqual(build(made().in(lid)));
+      expect(() => made("front")).toThrow('"XZ"');
+    }
+  });
+
+  test("a side and a turned name are answered with the plane they mean", () => {
     const on = (value: unknown) => () => extrude(slice, 6, { on: value } as never);
     expect(on("front")).toThrow('Write { on: "XZ" }');
     expect(on("left")).toThrow('Write { on: "YZ" }');
     expect(on("zx")).toThrow('Write { on: "XZ" }');
     expect(on([1, 0, 0])).toThrow("got [1,0,0]");
-    expect(() => extrude(slice, 6, { plane: "XZ" } as never)).toThrow('no key "plane" (write on: "XZ" instead)');
-    expect(() => extrude(slice, 6, { axis: "x" } as never)).toThrow('no key "axis" (write on: "YZ" instead)');
-    expect(() => extrude(slice, 6, { view: "front" } as never)).toThrow('(write on: "XZ" instead)');
-    expect(() => extrude(slice, 6, { direction: "-Y" } as never)).toThrow('(write on: "XZ" instead)');
-    expect(() => extrude(slice, 6, { along: "length" } as never)).toThrow('no key "along" (write on instead)');
-    expect(() => extrude(slice, 6, { depth: 3 } as never)).toThrow('no key "depth"');
+  });
+
+  test("a stray option builds as it always did, and the notes give the one it meant", () => {
+    const noted = (options: object) => {
+      __parcadTakeNotes();
+      expect(build(extrude(slice, 6, options as never))).toEqual(build(extrude(slice, 6)));
+      return __parcadTakeNotes().values.map(({ label, value }) => `${label}: ${value}`);
+    };
+    const [said] = noted({ plane: "XZ" });
+    expect(said).toBe('ignored, and may be refused later: extrude\'s options object has no key "plane" (write on: "XZ" instead); its keys are `on` and `draft`.');
+    expect(noted({ axis: "x" })[0]).toContain('no key "axis" (write on: "YZ" instead)');
+    expect(noted({ view: "front" })[0]).toContain('(write on: "XZ" instead)');
+    expect(noted({ direction: "-Y" })[0]).toContain('(write on: "XZ" instead)');
+    expect(noted({ along: "length" })[0]).toContain('no key "along" (write on instead)');
+    expect(noted({ depth: 3 })[0]).toContain('no key "depth"');
+    expect(noted({ draft: 0 })).toEqual([]);
+  });
+
+  test("the same stray option is noted once however many shapes carry it", () => {
+    __parcadTakeNotes();
+    for (let i = 0; i < 5; i += 1) ngon(6, 20 + i, 10, { plane: "XZ" } as never);
+    expect(__parcadTakeNotes().values.length).toBe(1);
   });
 
   test("points named by their axes are given back as pairs on that plane", () => {
