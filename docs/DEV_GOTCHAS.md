@@ -509,6 +509,21 @@ OpenCASCADE through `PARCAD_OCCT_PREBUILT`.
 
 ## The kernel
 
+### A kernel patch right on a Mac was wrong on the server
+
+Clang on Apple silicon fuses `a * b + c` into one rounding (`-ffp-contract=on`); the
+x86-64 the server runs on has two. Patch 0035 passed 1300 shapes and the corpus on a Mac,
+and GitHub refused 0.0.103 over `union-crossed-ellipsoids`: a walked line ended 1e-17 mm
+from a pole, and the direction read off that point was rounding, lucky on one machine and
+not on the other.
+
+Before a push, try a patch on the server's arithmetic, on the Mac: compile the toolkits it
+touches and those they evaluate through (`TKMath`, `TKG2d`, `TKG3d`, `TKGeomBase`, `TKBRep`,
+`TKGeomAlgo`, `TKTopAlgo`, `TKBO`, `TKPrim`) with `-ffp-contract=off`, about 2.5 minutes,
+put them ahead of the built kernel's libraries, and run the patch's shapes on both. It
+showed the same class of failure, not the same shape, so the corpus on GitHub still
+decides: `gh workflow run release.yml --ref <branch>` publishes nothing.
+
 ### A planar wall meshed two ways
 
 `re-entrant-loft`'s five side walls are planar B-spline patches. BRepMesh's

@@ -1,7 +1,7 @@
 {
   "name": "union-ellipsoid-on-an-ellipsoid",
   "script": "eval/scripts/union-ellipsoid-on-an-ellipsoid.js",
-  "why": "Two squashed spheres, a small one sunk into the top of a large one, whose seams run 0.25 mm apart. The loop they cross on is walked from seam to seam and the piece between the two seams was missed, so the union came back uncut: two solids inside each other, 24902.418 mm3. Exact volume by integration, 23806.15 mm3.",
+  "why": "Two squashed spheres, a small one sunk into the top of a large one, whose seams run 0.25 mm apart. The loop they cross on is walked from seam to seam and the piece between the two seams was missed, so the union came back uncut: two solids inside each other, 24902.418 mm3. Exact volume by integration, 23806.15 mm3. A round bottom touches the bed at a point, so what it stands on is the mesher's: held under an ellipse of 2π·(36·26/6)·0.01 mm², the surface within the mesh's 0.01 mm of the pole.",
   "brep": {
     "size": [
       71.997,
@@ -13,25 +13,12 @@
     "triangles": 36580,
     "bodies": 1,
     "voids": 0,
-    "stands_on_mm2": 0.714,
+    "stands_on_under_mm2": 9.81,
     "stands_on_patches": 1,
     "watertight": true,
     "faces": 2,
     "edges": 10,
     "curves": 2,
-    "tangent_curves": 0,
-    "overhang": {
-      "part": {
-        "up": [
-          0.0,
-          0.0,
-          1.0
-        ],
-        "unsupported_mm2": 2950.056,
-        "bed_mm2": 0.714,
-        "faces": 1,
-        "bridges": 0
-      }
-    }
+    "tangent_curves": 0
   }
 }

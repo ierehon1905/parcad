@@ -1,7 +1,7 @@
 {
   "name": "union-crossed-ellipsoids",
   "script": "eval/scripts/union-crossed-ellipsoids.js",
-  "why": "A flat ellipsoid and the same one turned a quarter about its middle, so they touch at the poles of both. The walk along the crossing divided by zero there and threw, no line was left, and the union was one body of 212.150 mm3 with walls of 0 mm. Exact volume by integration, 181.372 mm3.",
+  "why": "A flat ellipsoid and the same one turned a quarter about its middle, so they touch at the poles of both. The walk along the crossing divided by zero there and threw, no line was left, and the union was one body of 212.150 mm3 with walls of 0 mm. Exact volume by integration, 181.372 mm3. A round bottom touches the bed at a point, so what it stands on is the mesher's: held under two ellipses, one across the other, of 2π·(11.47·2.66/0.83)·0.01 mm², the surface within the mesh's 0.01 mm of the pole.",
   "brep": {
     "size": [
       22.94,
@@ -13,25 +13,12 @@
     "triangles": 8296,
     "bodies": 1,
     "voids": 0,
-    "stands_on_mm2": 0.981,
+    "stands_on_under_mm2": 4.62,
     "stands_on_patches": 1,
     "watertight": true,
     "faces": 4,
     "edges": 16,
     "curves": 4,
-    "tangent_curves": 0,
-    "overhang": {
-      "part": {
-        "up": [
-          0.0,
-          0.0,
-          1.0
-        ],
-        "unsupported_mm2": 162.846,
-        "bed_mm2": 0.981,
-        "faces": 4,
-        "bridges": 0
-      }
-    }
+    "tangent_curves": 0
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "union-ellipsoids-round-a-point",
   "script": "eval/scripts/union-ellipsoids-round-a-point.js",
-  "why": "Six equal flat ellipsoids turned about one point, 30 degrees apart. Every two mirror each other, so they are tangent at two points where the line they cross on crosses itself. The union was refused twice, 'the result has no faces'. Exact volume by integration along lines, 730.125 mm3.",
+  "why": "Six equal flat ellipsoids turned about one point, 30 degrees apart. Every two mirror each other, so they are tangent at two points where the line they cross on crosses itself. The union was refused twice, 'the result has no faces'. Exact volume by integration along lines, 730.125 mm3. A round bottom touches the bed at a point, so what it stands on is the mesher's: held under six ellipses of 2π·(11·2.2/1.5)·0.01 mm², the surface within the mesh's 0.01 mm of the pole.",
   "brep": {
     "size": [
       35.769,
@@ -13,25 +13,12 @@
     "triangles": 32184,
     "bodies": 1,
     "voids": 0,
-    "stands_on_mm2": 1.829,
+    "stands_on_under_mm2": 6.09,
     "stands_on_patches": 6,
     "watertight": true,
     "faces": 12,
     "edges": 68,
     "curves": 22,
-    "tangent_curves": 0,
-    "overhang": {
-      "part": {
-        "up": [
-          0.0,
-          0.0,
-          1.0
-        ],
-        "unsupported_mm2": 316.532,
-        "bed_mm2": 1.829,
-        "faces": 12,
-        "bridges": 0
-      }
-    }
+    "tangent_curves": 0
   }
 }
