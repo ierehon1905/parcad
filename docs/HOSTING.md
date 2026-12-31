@@ -258,8 +258,10 @@ shared among `--builds` — 2.25 GB in the box's 10 GB container — and its `oo
 (`parcad_occt::WorkerLimits`). `--worker-memory-mb N|off` or
 `PARCAD_WORKER_MEMORY_MB` overrides it. A worker that runs out answers "ran
 out of the N MB of memory this server gives one build", naming the fix,
-rather than the crash text about dimensions. Linux enforces the cap; macOS
-neither takes nor enforces it.
+rather than the crash text about dimensions. It ends at the first allocation
+that fails (`resident::end_at_the_cap`): the kernel's algorithms catch a
+failure and carry on, and a part would come back without what there was no memory
+for. Linux enforces the cap; macOS neither takes nor enforces it.
 
 ## Storage
 

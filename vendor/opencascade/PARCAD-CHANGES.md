@@ -949,3 +949,10 @@ polyline sampling or micron-rounded geometric hashing (Core v2 Phase 1A):
 field called `near` in `unify.hxx` compiled everywhere else and stopped the Windows
 app of 0.0.105. `build.rs` now defines them empty on every platform, so the same slip
 fails at the first build.
+
+## Ending the process when memory runs out (`memory.rs`, `include/memory.hxx`)
+
+`memory::end_when_memory_runs_out()` sets a `std::new_handler` that says so on stderr and
+aborts. OCCT patch 0051 has the kernel's own allocations ask it too. A worker under a
+memory cap sets it, because algorithms that catch `Standard_Failure` would
+otherwise return a part without what they had no memory for.

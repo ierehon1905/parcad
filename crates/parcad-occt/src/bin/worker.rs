@@ -21,6 +21,7 @@ use std::io::{BufRead, Read};
 
 fn main() {
     resident::share_pools();
+    resident::end_at_the_cap();
     let mut cache = BuildCache::default();
     if let Some(reply_path) = std::env::args().nth(1) {
         let mut input = Vec::new();

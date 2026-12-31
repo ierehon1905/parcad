@@ -34,6 +34,8 @@ mod alone;
 pub mod arriving;
 mod builds;
 mod door;
+#[cfg(all(test, target_os = "linux"))]
+mod past_the_cap_tests;
 pub use builds::patience_of_a_window;
 mod card;
 pub use card::{card, card_of_kept, link_pictures};

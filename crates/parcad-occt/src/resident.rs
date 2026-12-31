@@ -35,11 +35,25 @@ fn held_kb_trimming_over(threshold_kb: u64) -> Option<u64> {
 pub fn share_pools() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe {
-        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        let read = libc::getrlimit(libc::RLIMIT_DATA, &mut limit) == 0;
-        let cap = (read && limit.rlim_cur != libc::RLIM_INFINITY).then_some(limit.rlim_cur);
-        libc::mallopt(libc::M_ARENA_MAX, pools(crate::threads::at_once(), cap) as libc::c_int);
+        libc::mallopt(libc::M_ARENA_MAX, pools(crate::threads::at_once(), cap()) as libc::c_int);
     }
+}
+
+/// Under a memory cap, end this process at the first allocation that fails,
+/// in words the host reads as `OcctError::OutOfMemory`.
+pub fn end_at_the_cap() {
+    #[cfg(target_os = "linux")]
+    if cap().is_some() {
+        opencascade::memory::end_when_memory_runs_out();
+    }
+}
+
+/// The memory this process may map, in bytes, where the host set a cap.
+#[cfg(target_os = "linux")]
+fn cap() -> Option<u64> {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    let read = unsafe { libc::getrlimit(libc::RLIMIT_DATA, &mut limit) } == 0;
+    (read && limit.rlim_cur != libc::RLIM_INFINITY).then_some(limit.rlim_cur)
 }
 
 /// Pools for threads on `cores` under a cap of `cap_bytes`: one a core, since

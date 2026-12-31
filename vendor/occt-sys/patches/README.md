@@ -279,3 +279,8 @@ dropping it.
   point ask `BRepBndLib::Add` for the box of the geometry, where they took that of the
   triangles of a shape that had been drawn. Header inside the patch, with the measurements;
   not yet reported upstream.
+- `0051-say-so-when-memory-runs-out.patch` — `Standard::AllocateOptimal` and
+  `AllocateAligned` throw `Standard_OutOfMemory` where they returned null to callers that
+  never look, and all of `Standard`'s allocations first ask the handler of
+  `std::set_new_handler`, as `operator new` does. Header inside the patch, with the
+  measurements; not yet reported upstream.
