@@ -95,7 +95,7 @@ fn of(outcome: Outcome, message: &str) -> Option<&'static str> {
         return Some(cause);
     }
     let said = in_our_words(message);
-    if said.starts_with("check ") && !matches!(cause, "timeout" | "kernel_crashed") {
+    if said.starts_with("check ") && !matches!(cause, "timeout" | "kernel_crashed" | "out_of_memory") {
         return Some(named(said).unwrap_or("check_syntax"));
     }
     match cause {

@@ -49,7 +49,7 @@ pub(crate) fn judged(source: &service::Resolved, timeout_s: Option<f64>) -> Resu
             Ok(service::Door::of(&evaluated))
         }
         // A part that does not build as it opens is saved as the broken file it is; one out of time is not known to be.
-        Err(e) if !e.contains("and was stopped") => return Ok(broken(e, Some(doc))),
+        Err(e) if crate::mcp::error_data(&e)["kind"] != "timeout" => return Ok(broken(e, Some(doc))),
         Err(e) => Err(e),
     };
     let swept = variants::sweep(source, declared, &variants::Which::Every, within)?;

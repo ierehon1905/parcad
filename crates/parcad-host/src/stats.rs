@@ -113,7 +113,7 @@ impl Outcome {
     fn ended(self) -> &'static str {
         match self {
             Outcome::Answered => "answered",
-            Outcome::Failed { kind: "timeout" | "kernel_crashed" | "other", .. } => "broke",
+            Outcome::Failed { kind: "timeout" | "kernel_crashed" | "out_of_memory" | "other", .. } => "broke",
             Outcome::Failed { .. } => "failed",
             Outcome::Limited(_) => "limited",
         }
@@ -626,7 +626,7 @@ mod tests {
     fn a_call_ends_one_of_four_ways() {
         let failed = |kind| Outcome::Failed { kind, cause: "x" }.ended();
         assert_eq!(["script", "invalid_request", "refused", "api"].map(failed), ["failed"; 4]);
-        assert_eq!(["timeout", "kernel_crashed", "other"].map(failed), ["broke"; 3]);
+        assert_eq!(["timeout", "kernel_crashed", "out_of_memory", "other"].map(failed), ["broke"; 4]);
         assert_eq!((Outcome::Answered.ended(), Outcome::Limited("same_call").ended()), ("answered", "limited"));
     }
 

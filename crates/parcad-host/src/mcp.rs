@@ -3541,6 +3541,7 @@ pub(crate) fn outcome_of(replied: &Result<rmcp::model::CallToolResponse, ErrorDa
         Some("script") => "script",
         Some("timeout") => "timeout",
         Some("kernel_crashed") => "kernel_crashed",
+        Some("out_of_memory") => "out_of_memory",
         Some("refused") => "refused",
         Some("invalid_request") => "invalid_request",
         _ => "other",
@@ -3574,10 +3575,10 @@ pub(crate) fn shut_by_door(cause: &str) -> bool {
 
 /// What went wrong, finer than the kind: a word from a closed set, read from
 /// a refusal this host wrote, so nothing a caller wrote reaches the totals.
-/// A script's own error, a timeout and a crash are their kind already; a
+/// A script's own error, a timeout, a crash and memory run out are their kind already; a
 /// refusal of ours that matches none of these is `unclassified`.
 fn cause_of(kind: &'static str, message: &str) -> &'static str {
-    if matches!(kind, "script" | "timeout" | "kernel_crashed") {
+    if matches!(kind, "script" | "timeout" | "kernel_crashed" | "out_of_memory") {
         return kind;
     }
     if message.starts_with("failed to deserialize parameters:") {
@@ -3678,6 +3679,9 @@ pub(crate) fn error_data(message: &str) -> serde_json::Value {
     };
     let kind = if message.starts_with("the script") || message.starts_with("building the intent graph") {
         "script"
+    } else if message.contains("kernel ran out of the ") {
+        // Before a timeout, whose last words it shares: more time builds none of it.
+        "out_of_memory"
     } else if message.contains("and was stopped") {
         "timeout"
     } else if message.contains("kernel crashed") || message.contains("was killed") {

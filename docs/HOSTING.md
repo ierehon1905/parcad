@@ -558,7 +558,7 @@ the service works, and nothing that names anyone
   60 times by one account in 10 minutes, or 1,000 for `watch_part`, whose every
   wait is a call. It counts our page's calls too, which are in no total of calls, and
   once more for each 10 minutes it goes on;
-- failures by kind (`script`, `timeout`, `kernel_crashed`, `refused`,
+- failures by kind (`script`, `timeout`, `kernel_crashed`, `out_of_memory`, `refused`,
   `invalid_request`, `other`), and the same failures by tool and cause: a
   word from the closed set in `mcp::cause_of` (`arguments`, `check_syntax`, `edit_not_found`,
   `print_check`, `not_judged`, `not_found`, `selector`, `look`,
@@ -664,7 +664,7 @@ A message names no account, address or part, because the counters name none.
 | `site` | yes | parcad.dev or its `/app/` the same | the last run of `web.yml` |
 | `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_email` is the mail service, `failed_server` our own page throwing: `edge/src/signin.ts` |
 | `mail` | no | Cloudflare would not send 2 sign-in codes in an hour, and Resend was given them: it takes 100 a day | Cloudflare → Email Sending: the day's quota, the reputation, a suspended account. `edge/src/accounts.ts`, `sendCode` |
-| `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
+| `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed`, `out_of_memory` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
 | `limit.day`, `.month`, `.page`, `.exports`, `.storage` | yes | someone was refused for a day's or month's build time, the page's, a day's exports or storage; over when that limit is whole again | `loops` and `page_build_ms` first: ours or theirs? A person who truly builds that much wants a higher limit |
 | `loop` | yes | `loops` grew | a tool of `PAGE_TOOLS`: `app/src/viewer/`, what made the page ask again. Any other: what the reply told the model, "What a small model does with one" above |
 | `errors` | yes | 60 % of at least 20 calls in an hour ended in `failed` or `broke`, in one client or in all. An ordinary day has 2 to 13 % | `failed_by_tool` for the cause, then what the last release changed |

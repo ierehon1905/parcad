@@ -105,6 +105,13 @@ mod tests {
         assert_eq!(stopped("a step added later"), "other");
     }
 
+    /// It ends in a timeout's words, and a model told "timeout" asks for more time.
+    #[test]
+    fn memory_run_out_is_no_timeout() {
+        let refusal = parcad_occt::OcctError::OutOfMemory { stage: "union node 3 (line 13)".into(), cap_mb: 2304 }.to_string();
+        assert_eq!((&error_data(&refusal)["kind"], &error_data(&refusal)["node"]), (&"out_of_memory".into(), &3.into()), "{refusal}");
+    }
+
     /// Eight builds of one day were counted under "other", which names nothing to look at. Read from the kernel's
     /// source, so a stage added there without a node or a phase fails here.
     #[test]

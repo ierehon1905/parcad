@@ -252,10 +252,10 @@ fn judge(ready: &Ready, budget: Duration) -> Standing {
 }
 
 /// Whether a failed build says something of the part: the kernel refused or
-/// died on it. A clock that ran out, a full host and a missing kernel do not,
+/// died on it, or it takes more memory than a build gets. A clock that ran out, a full host and a missing kernel do not,
 /// and the variant is then not judged.
 fn of_the_part(refusal: &str) -> bool {
-    matches!(crate::mcp::error_data(refusal)["kind"].as_str(), Some("refused" | "kernel_crashed" | "script"))
+    matches!(crate::mcp::error_data(refusal)["kind"].as_str(), Some("refused" | "kernel_crashed" | "out_of_memory" | "script"))
 }
 
 fn how_far(measuring: &[parcad_evaluation::Pending], all_there_is: bool) -> String {
