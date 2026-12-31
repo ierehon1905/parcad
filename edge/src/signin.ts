@@ -18,12 +18,19 @@ import { checkAccessCode, fingerprint, offered, reviewerAccount } from "./access
 import { accountFor, allowed, BadAddress, checkCode, looksLikeEmail, normal, pendingCode, sendCode, sendRefusal, sendsMail } from "./accounts";
 import { type Env, perBrowser, testSignIn } from "./env";
 import { assistantOffer, untouched } from "./forward";
+import { hasConnected, pageId } from "./connected";
 import { count, countSignIn, holdReturn, wayOn } from "./counts";
-import { accessCode, appOf, enterCode, inviteOnly, privacy, problem, signedInAlready, signIn, terms, welcome } from "./pages";
+import { accessCode, type App, appOf, enterCode, inviteOnly, openingAChat, privacy, problem, signedInAlready, signIn, terms, welcome } from "./pages";
 import { NoAddress, type Provider, authorizeUrl, configured, isProvider, verifiedEmail } from "./providers";
 import { languageOf } from "./words";
 
 const HOST_PATHS = new Set(["/", "/api/health", "/favicon.ico", "/favicon.svg", "/favicon-32.png", "/apple-touch-icon.png"]);
+
+/** The scope a guest's refusal names beside `mcp`, so that whoever signs in from the middle of a chat goes straight back to it. */
+export const MID_CHAT = "mid-chat";
+
+/** Said in the address of the sign-in's first page when a site opened it in this browser, where a chat of it can open too. */
+const FROM_SITE = "from-site";
 
 /** What a sign-in carries through its way in; `back` is the page it started on. */
 type Upstream =
@@ -58,6 +65,8 @@ async function showSignIn(request: Request, env: Env): Promise<Response> {
   const described = await env.OAUTH_PROVIDER.describeConsent(auth);
   const consent = await env.OAUTH_PROVIDER.beginConsent(auth);
   const url = new URL(request.url);
+  // An app outside the browser opens this page from no site at all, and wants its person back rather than a chat here.
+  if (request.headers.get("sec-fetch-site") === "cross-site") url.searchParams.set(FROM_SITE, "1");
   const page = signIn({
     handle: consent.handle,
     back: url.pathname + url.search,
@@ -195,26 +204,42 @@ async function finish(request: Request, env: Env, way: string): Promise<Response
   }
   if (!(await allowed(env, email))) return html(inviteOnly(email, data.back), 403, resumed.headers);
   const { account, created } = await accountFor(env, email);
+  const app = created ? firstStop(resumed.request, data.back) : null;
+  const token = pageId();
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
     request: resumed.request,
     userId: account,
     metadata: {},
     scope: resumed.request.scope,
     // A page shows its user which account is open; an AI client is never given the address (the privacy notice says so).
-    props: perBrowser(env, resumed.request.clientId) ? { account, email } : { account },
+    props: { account, ...(perBrowser(env, resumed.request.clientId) ? { email } : {}), ...(app?.opens?.typed === false ? { waiting: token } : {}) },
     // The default ends the account's earlier sign-ins through this client: right for an app that keeps one token, and a sign-out of the laptop by the phone for a page.
     revokeExistingGrants: !perBrowser(env, resumed.request.clientId),
   });
   await countSignIn(env, data.way, "done");
   if (!created) return redirect(redirectTo, resumed.headers);
   await count(env, `signup:${way}`);
-  const app = appOf(resumed.request.clientId);
-  // Where a first part comes before the account, Claude asks for the sign-in in the middle of a chat: straight back to it.
-  if (!app || (env.GUESTS === "1" && app.name === "Claude")) return redirect(redirectTo, resumed.headers);
+  if (!app) return redirect(redirectTo, resumed.headers);
   // A new account is offered a first request on the way back; the pick is counted and not kept with the account.
   const headers = new Headers(resumed.headers);
   for (const [name, value] of Object.entries(UNFRAMED)) headers.set(name, value);
-  return html(welcome(await holdReturn(env, redirectTo), app, language), 200, headers);
+  await holdReturn(env, token, redirectTo);
+  return html(welcome(token, app, language), 200, headers);
+}
+
+/** The app a new account is offered a first request for; null when there is no chat to take it to, or the person came from one. */
+function firstStop({ clientId, scope }: AuthRequest, back: string): App | null {
+  const app = appOf(clientId);
+  if (!app || scope.includes(MID_CHAT)) return null;
+  // Pasting is on the way to a chat that opens here; for an app outside this browser it is a step of its own.
+  const here = app.opens?.typed || new URLSearchParams(back.split("?")[1]).has(FROM_SITE);
+  return here ? app : { ...app, opens: undefined };
+}
+
+/** The page a chat opens from once its app has connected, and what that page asks meanwhile. */
+async function chatPage(request: Request, env: Env, url: URL): Promise<Response> {
+  if (url.pathname === "/chat") return html(openingAChat(url.searchParams.has("copied"), languageOf(request)), 200, new Headers(UNFRAMED));
+  return new Response(null, { status: (await hasConnected(env, url.searchParams.get("t") ?? "")) ? 204 : 202, headers: { "cache-control": "no-store" } });
 }
 
 /** The first request a new account picked, counted; then on to the client the sign-in was for. */
@@ -251,6 +276,7 @@ export async function pages(request: Request, env: Env): Promise<Response> {
     if (path === "/authorize" && request.method === "POST") return await startSignIn(request, env);
     const callback = /^\/callback\/(google|github|chatgpt|email|test)$/.exec(path);
     if (callback && request.method === "GET") return await finish(request, env, callback[1]);
+    if (["/chat", "/chat/ready"].includes(path) && request.method === "GET") return await chatPage(request, env, url);
     // A page opened before this version was deployed posts to /heard.
     if (["/welcome", "/heard"].includes(path) && request.method === "POST") return await pickedFirst(request, env);
   } catch (error) {

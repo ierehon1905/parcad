@@ -22,6 +22,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { fingerprint } from "./access";
 import { checked, CHECKED_PATH } from "./checked";
+import { connected } from "./connected";
 import { COUNT_PATH } from "./counted";
 import type { Env } from "./env";
 import { carrying, type Telling, toDeveloper } from "./feedback";
@@ -29,7 +30,7 @@ import { asAccount, assistantRoute, asVisitor, isStaticToken, toAssistant, untou
 import { countPage } from "./page-counts";
 import { toSpare } from "./reach";
 import { isShared, sharedPart } from "./reports";
-import { pages } from "./signin";
+import { MID_CHAT, pages } from "./signin";
 
 /** Long, because claude.ai often fails to refresh (anthropics/claude-ai-mcp #228); a grant is revoked by deleting it. */
 const ACCESS_TOKEN_S = 7 * 86_400;
@@ -39,11 +40,13 @@ const REFRESH_TOKEN_S = 30 * 86_400;
  * What a grant carries: the account, the code's fingerprint when the access
  * code signed it in, and the address for a client that shows its user who is
  * signed in (`BROWSER_CLIENTS`). No other client is given the address.
+ * `waiting` is the page that opens a chat once the client has its token, and is gone from the grant by then.
  */
 interface Props {
   account: string;
   access?: string;
   email?: string;
+  waiting?: string;
 }
 
 /** Who a token signs in, for the page that holds it: ParCAD web shows this beside its account entry. */
@@ -86,6 +89,12 @@ function provider(env: Env): OAuthProvider<Env> {
       clientIdMetadataDocumentEnabled: true,
       accessTokenTTL: ACCESS_TOKEN_S,
       refreshTokenTTL: REFRESH_TOKEN_S,
+      tokenExchangeCallback: async ({ props, env }) => {
+        const { waiting, ...kept } = props as Props;
+        if (waiting === undefined) return;
+        await connected(env, waiting);
+        return { newProps: kept };
+      },
     });
     built = { host: env.PUBLIC_HOST, provider };
   }
@@ -103,6 +112,15 @@ function explained(response: Response): Response {
     "www-authenticate",
     `${challenge}, error_description="this server did not issue that token, or it has expired or been revoked: sign in again from your MCP client"`,
   );
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** A guest's refusal, whose sign-in is asked for under a scope that says it starts in the middle of a chat: Claude asks for the scopes a challenge names. */
+function midChat(response: Response): Response {
+  const challenge = response.headers.get("www-authenticate");
+  if (response.status !== 401 || !challenge) return response;
+  const headers = new Headers(response.headers);
+  headers.set("www-authenticate", challenge.replace('scope="mcp"', `scope="mcp ${MID_CHAT}"`));
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
@@ -142,6 +160,7 @@ export default {
       // client signs in from.
       const visit = await asVisitor(request.clone(), env, guest);
       if (visit.status !== 401) return visit;
+      if (guest) return midChat(await provider(env).fetch(request, env, ctx));
     }
     return explained(await provider(env).fetch(request, env, ctx));
   },

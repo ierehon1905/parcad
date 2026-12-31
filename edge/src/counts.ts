@@ -36,11 +36,9 @@ export async function countSignIn(env: Env, way: Provider | "email" | "test" | "
   await adding(env, "sign_in", `${ended}_${way}`, now)?.run().catch(() => undefined);
 }
 
-/** Holds a finished sign-in's way back to its client; the token the page posts back. */
-export async function holdReturn(env: Env, redirectTo: string): Promise<string> {
-  const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+/** Holds a finished sign-in's way back to its client, for the page that posts `token` back. */
+export async function holdReturn(env: Env, token: string, redirectTo: string): Promise<void> {
   await env.ACCOUNTS.put(`heard-next:${token}`, redirectTo, { expirationTtl: HELD_S });
-  return token;
 }
 
 /** Counts the request picked and gives back the way to the client, once; null for a token that has run out. */

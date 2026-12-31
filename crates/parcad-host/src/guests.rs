@@ -289,6 +289,9 @@ pub(crate) fn name_as_kept(tenant: &Arc<Tenant>, tool: &str, arguments: &mut Map
 /// by the name it had.
 const BROUGHT_IN: &str = ".claimed";
 
+/// One part is brought in at a time in this process, which the folder's lock alone does not give on Windows.
+static BRINGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// What the account in scope calls the part a guest knew as `named`, which is moved into it the first time.
 fn brought_in(named: &str) -> Option<String> {
     let (plain, key) = keyed(named)?;
@@ -305,7 +308,7 @@ fn brought_in(named: &str) -> Option<String> {
     }
     let waiting = account.guests.as_ref()?.join(TenantId::guest(key).as_str());
     // The model and the page both call right after a sign-in, and the second finds what the first has done.
-    let _held = crate::folder_lock::hold(&waiting);
+    let _held = (BRINGING.lock().unwrap_or_else(|e| e.into_inner()), crate::folder_lock::hold(&waiting));
     if let Some(name) = known() {
         return Some(name);
     }
@@ -688,7 +691,7 @@ mod tests {
         let (old, _) = host.saves("bracket", "return box(1,1,1);");
         let (new, _) = host.saves("bracket", "return box(1,1,1);");
         let yesterday = std::time::SystemTime::now() - LIFETIME - Duration::from_secs(60);
-        std::fs::File::open(&old.root).unwrap().set_modified(yesterday).unwrap();
+        crate::storage::set_modified(&old.root, yesterday).unwrap();
         sweep(host.guests().folder());
         assert_eq!((old.root.exists(), new.root.exists()), (false, true));
     }

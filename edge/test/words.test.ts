@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 
 import { codeMail } from "../src/mail";
-import { appOf, enterCode, signIn, welcome } from "../src/pages";
+import { appOf, enterCode, openingAChat, signIn, welcome } from "../src/pages";
 import { ENGLISH, LANGUAGES, languageOf } from "../src/words";
 
 const read = (list?: string) => languageOf(new Request("https://mcp.parcad.dev/authorize", { headers: list === undefined ? {} : { "accept-language": list } })).tag;
@@ -48,13 +48,14 @@ test("a page is in one language, and says which", () => {
       signIn(CHOICES, language),
       enterCode("s", "a@b.test", "/authorize?x=1", language, words.wrongCode),
       ...["https://claude.ai/x", "https://chatgpt.com/x", "someone-elses"].map((client) => welcome("t", appOf(client)!, language)),
+      openingAChat(true, language),
     ];
     for (const page of pages) {
       expect(page).toContain(`<html lang="${tag}">`);
       expect(page, tag).not.toMatch(/\{\w+\}<|\]\(\//);
     }
     expect(pages[2]).toContain(first.requests["screw-top-jar"].slice(1));
-    if (language !== ENGLISH) expect(pages.join("")).not.toMatch(/Sign in|Cancel<|Copy<|Back to|Paste it/);
+    if (language !== ENGLISH) expect(pages.join("")).not.toMatch(/Sign in|Cancel<|Copy<|Back to|Paste it|Opening/);
   }
 });
 

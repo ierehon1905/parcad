@@ -26,8 +26,8 @@ id = "set-at-deploy-oauth"
 binding = "ACCOUNTS"
 id = "set-at-deploy-accounts"
 
-# What people do on parcad.dev, by the day, and nothing else (src/page-counts.ts). Apart from the
-# accounts, so that strangers' page loads spend nothing a sign-in needs.
+# What people do on parcad.dev, by the day (src/page-counts.ts), and which open pages wait for an app to
+# connect (src/connected.ts). Apart from the accounts, so that strangers' page loads spend nothing a sign-in needs.
 [[d1_databases]]
 binding = "COUNTS"
 database_name = "parcad-counts"

@@ -30,6 +30,7 @@ function page(title: string, body: string, wide = false, lang = "en"): string {
 body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding:16px}
 main{width:100%;max-width:380px;background:var(--panel);border:1px solid var(--line);padding:28px}
 main.wide{max-width:640px}
+h1,main.wide p{text-wrap:balance}
 h2{font-size:15px;font-weight:500;margin:24px 0 6px}
 ul{margin:0 0 16px;padding-left:18px;color:var(--dim)}
 li{margin:0 0 6px}
@@ -55,15 +56,14 @@ input:focus,button:focus-visible{outline:1px solid var(--accent);outline-offset:
 .or{display:flex;align-items:center;gap:10px;color:var(--dim);font:11.5px var(--mono);letter-spacing:.05em;text-transform:uppercase;margin:22px 0 12px}
 .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
 .asks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 12px}
-button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:14px/1.45 var(--sans);background:var(--field)}
+button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:15px/1.45 var(--sans);background:var(--field)}
 button.ask:hover{border-color:var(--accent);background:var(--field)}
 .ask img{width:100%;height:auto;display:block;margin-bottom:10px}
 .ask span{padding:0 14px}
 @media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{display:grid;grid-template-columns:96px 1fr;align-items:center;padding:0}.ask img{grid-row:1/3;width:96px;margin:0}}
 .step{display:flex;align-items:center;gap:10px;font-size:16px;margin:20px 0 12px}
 .step b{flex:none;display:grid;place-items:center;width:26px;height:26px;background:var(--accent);color:#000;font:13px var(--mono)}
-.ask .said{margin-top:auto;padding:10px 14px 0;font:12.5px var(--mono);color:var(--dim)}
-.ask img+span{margin-bottom:12px}
+.ask .said{margin-top:auto;padding:6px 14px 0;font:12.5px var(--mono);color:var(--dim)}
 .ask[aria-pressed=true]{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
 .ask[aria-pressed=true] .said{color:var(--accent)}
 button.back{height:48px;margin:0;font-size:13px}
@@ -71,6 +71,9 @@ button.back{height:48px;margin:0;font-size:13px}
 select{min-width:0;font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
 @media(max-width:560px){select{font-size:16px;max-width:55%}}
 .bad{color:var(--bad)}
+.opening{display:flex;align-items:center;gap:10px;margin:20px 0 0}
+.opening::before{content:"";width:14px;height:14px;border:1.5px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:turn .8s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
 .small{font-size:13px;margin:18px 0 0}
 a{color:var(--accent);text-underline-offset:3px}
 :lang(ko){word-break:keep-all}
@@ -216,53 +219,57 @@ ${startOver(back, "Sign in with another address")}`,
 export const FIRST_REQUESTS = ["twisted-planter", "screw-top-jar", "knurled-knob"] as const;
 
 /** The AI app a sign-in was for: what people call it, and where a copied request goes. */
-interface App {
+export interface App {
   /** Null for an app we do not know. */
   name: string | null;
   /** The request goes in a new chat of it. */
   chats: boolean;
-  /** An address that opens a new chat with what follows it typed in, for an app that has one. */
-  typed?: string;
+  /** Where a new chat of it opens; `typed` when what follows the address is typed in, or else the person pastes it. */
+  opens?: { chat: string; typed: boolean };
 }
+
+/** Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content. */
+const CLAUDE = { name: "Claude", chats: true, opens: { chat: "https://claude.ai/new", typed: false } } satisfies App;
 
 /** Null for ParCAD web, where nobody has a chat. */
 export function appOf(clientId: string): App | null {
   if (clientId.startsWith("https://parcad.dev/")) return null;
   if (clientId.startsWith("https://claude.ai/")) {
-    // Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content.
-    return clientId.includes("claude-code")
-      ? { name: "Claude Code", chats: false }
-      : { name: "Claude", chats: true };
+    return clientId.includes("claude-code") ? { name: "Claude Code", chats: false } : CLAUDE;
   }
   if (clientId.startsWith("https://chatgpt.com/")) {
     return clientId.includes("codex")
       ? { name: "Codex", chats: false }
-      : { name: "ChatGPT", chats: true, typed: "https://chatgpt.com/?q=" };
+      : { name: "ChatGPT", chats: true, opens: { chat: "https://chatgpt.com/?q=", typed: true } };
   }
   return { name: null, chats: false };
 }
 
 /** A new account's one stop on the way back to its app: something to ask for first. Going back is what finishes the connection. */
 export function welcome(token: string, app: App, language: Language = ENGLISH): string {
-  return app.typed && app.name ? opensAChat(token, app.name, app.typed, language) : copiesARequest(token, app, language);
+  return app.opens && app.name ? opensAChat(token, app.name, app.opens, language) : copiesARequest(token, app, language);
 }
 
 const wayBack = (token: string) => `<form method="post" action="/welcome"><input type="hidden" name="t" value="${escape(token)}">`;
 
 type First = (typeof FIRST_REQUESTS)[number];
 
-/** A size kept on one line: `30 mm`, Russian's `30 мм` and German's `6-mm-Achse`. */
-const withItsUnit = (text: string): string => text.replace(/(\d) (mm|мм)/g, "$1&nbsp;$2").replace(/(\d)-mm/g, "$1&#8209;mm");
-
 const asked = (first: First, { first: { requests, request } }: Language) => escape(filled(request, { 0: requests[first] }));
 
-const picturedPart = (first: First, { tag, first: { requests } }: Language) => {
-  const part = requests[first];
-  const shown = escape(part.charAt(0).toLocaleUpperCase(tag) + part.slice(1));
-  return `<img src="/first/${first}.webp" alt="" width="200" height="200"><span>${withItsUnit(shown)}</span>`;
-};
+/** The part and its name. The whole request, with its sizes, is read where it can be changed: in the chat. */
+const picturedPart = (first: First, { words: say }: Language) => `<img src="/first/${first}.webp" alt="" width="200" height="200"><span>${say[first]}</span>`;
 
-function opensAChat(token: string, name: string, chat: string, language: Language): string {
+/** Puts `text` on the clipboard within a press; false where the browser will not. */
+const COPY = `const copy = (text) => {
+  const held = document.body.appendChild(document.createElement("textarea"));
+  held.value = text;
+  held.select();
+  const copied = document.execCommand("copy");
+  held.remove();
+  return copied;
+};`;
+
+function opensAChat(token: string, name: string, { chat, typed }: NonNullable<App["opens"]>, language: Language): string {
   const say = language.words;
   const requests = FIRST_REQUESTS.map(
     (first) => `<button class="ask" type="submit" name="a" value="${first}" data-ask="${asked(first, language)}">${picturedPart(first, language)}</button>`,
@@ -271,16 +278,39 @@ function opensAChat(token: string, name: string, chat: string, language: Languag
     say.youreIn,
     `<h1>${say.makeWhat}</h1>
 ${wayBack(token)}
-<p>${filled(say.tapOpens, { app: escape(name) })}</p>
+<p>${filled(typed ? say.tapOpens : say.tapCopiesAndOpens, { app: escape(name) })}</p>
 <div class="asks">${requests}</div>
-<button class="quiet" type="submit">${say.ownIdea}</button></form>
+<button class="quiet own" type="submit">${say.ownIdea}</button></form>
 <script>
-const chat = ${JSON.stringify(chat)};
+${typed ? `const chat = ${JSON.stringify(chat)};
 for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => {
   window.open(chat + encodeURIComponent(ask.dataset.ask), "_blank", "noopener");
-});
+});` : `${COPY}
+// This page goes back and finishes the connection, while the chat waits for it in a page of its own.
+const opened = (copied) => window.open("/chat?t=${escape(token)}" + (copied ? "&copied" : ""), "_blank", "noopener");
+for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => opened(copy(ask.dataset.ask)));
+document.querySelector(".own").addEventListener("click", () => opened(false));`}
 </script>`,
     true,
+    language.tag,
+  );
+}
+
+/** On screen for the second or two in which Claude finishes connecting; nothing on it to press, since it leaves by itself. */
+export function openingAChat(copied: boolean, language: Language = ENGLISH): string {
+  const say = language.words;
+  const named = { app: CLAUDE.name };
+  return page(
+    filled(say.opening, named),
+    `${copied ? `<h1>${say.requestCopied}</h1><p>${filled(say.pasteAndSend, named)}</p>` : ""}
+<p class="opening" role="status">${filled(say.opening, named)}</p>
+<script type="module">
+const ready = async () => (await fetch("/chat/ready" + location.search)).status !== 202;
+const until = performance.now() + 10_000;
+while (performance.now() < until && !(await ready().catch(() => false))) await new Promise((next) => setTimeout(next, 300));
+location.replace(${JSON.stringify(CLAUDE.opens.chat)});
+</script>`,
+    false,
     language.tag,
   );
 }
@@ -301,14 +331,7 @@ ${wayBack(token)}<input type="hidden" name="a" value="">
 <h2 class="step"><b>2</b>${paste}</h2>
 <button class="primary back" type="submit">${app.name ? filled(say.backTo, named) : say.backToYours}</button></form>
 <script>
-const copy = (text) => {
-  const held = document.body.appendChild(document.createElement("textarea"));
-  held.value = text;
-  held.select();
-  const copied = document.execCommand("copy");
-  held.remove();
-  return copied;
-};
+${COPY}
 const asks = [...document.querySelectorAll(".ask")];
 for (const ask of asks) ask.addEventListener("click", () => {
   const copied = copy(ask.dataset.ask);
