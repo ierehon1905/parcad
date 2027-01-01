@@ -22,12 +22,12 @@ why: |
   never (8.20 to 8.64, so the widest head stands 0.3 to 0.5 mm proud); Luna had
   none right and was refused "1/4-20". After, two rounds of 8: Haiku 14 SOUND and
   1 LUCKY of 16, the last with all three sizes right in a line this rubric does
-  not read; Luna 14 SOUND of 16. Rebuilt and measured, the holes are what the
-  answers say.
-  The rubric reads three sizes, never the recess for the socket head. Haiku cut it
-  right every time. Luna did 3 times of 16, and 1 of 8 before: it mostly left the
-  recess out, and took `counterbore()`, which is numbers, for a cutter once and its
-  diameter for a radius twice.
+  not read; Luna 14 SOUND of 16.
+  SOUND here is a size named and said, never a hole that goes through. A third
+  round, 8 each, rebuilt and measured: Haiku 8 plates whole. Luna 5 with every
+  hole through and 2 whole: in 3 the cutter for the screw from below was not
+  turned over, so it scraped the face 0.5 mm deep, and the reply's `holes` still
+  gave that scrape as Ø7.14; in 6 it left out the recess for the head.
   A ChatGPT account with the ParCAD app on sends codex to the hosted server
   whatever the config says: run it with `--disable apps`.
   Nothing is saved.
