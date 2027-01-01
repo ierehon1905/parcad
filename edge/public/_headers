@@ -1,0 +1,3 @@
+# Cloudflare serves a .txt with no charset, and RFC 9116 wants one.
+/.well-known/security.txt
+  Content-Type: text/plain; charset=utf-8

@@ -2,7 +2,7 @@
 tool: evaluate_part.tag_extents
 reach: evaluate_part
 verdict: HUB
-quote: 9\.5
+quote: 8\.75
 why: |
   The failure class docs/PERCEPTION.md §3 was built for: a part whose every
   other measurement is right and whose *feature* is in the wrong place. Nothing
@@ -12,12 +12,13 @@ why: |
   render, and PERCEPTION records it doing both, confidently, wrong.
 
   The script places the hub's cylinder from z = 0, so a derivation says 0.
-  What the kernel built begins at the plate's top face, z = 19.1 / 2 = 9.55:
+  What the kernel built begins at the plate's top face, z = 17.5 / 2 = 8.75:
   the 3 mm blend replaced the bottom of the hub's wall, and the blend's own
   faces carry the hub's name because the hub's wall was one of the two faces
   their seam lay between. A tag's extent is the extent of the faces that carry
-  it, so `hub` reads z 9.55..15.85 — the blend's foot to the hub's top. The
-  field-sampled extent, which could not see the blend, used to put it at 12.4.
+  it, so `hub` reads z 8.75..15.25 — the blend's foot to the hub's top.
+  `raised_face` lies entirely on the other side, z -10.75..-8.75, so it is the
+  answer to a reader who has the two ends mixed up.
 ---
 Use the parcad MCP tools. The part is flange.js in the parcad project folder.
 

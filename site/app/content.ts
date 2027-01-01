@@ -221,9 +221,9 @@ return chamferedBase
     "bodies": 1,
     "deflection_mm": 0.01,
     "kind": "solid",
-    "size": [152.395, 152.398, 25.4],
+    "size": [149.995, 149.998, 26.0],
     "voids": 0,
-    "volume_mm3": 296023.409,
+    "volume_mm3": 255309.668,
     "watertight": true
   }
 }`,
@@ -231,7 +231,7 @@ return chamferedBase
     readout: [
       ["Formats", "STEP · 3MF · STL"],
       ["Deflection", "0.01 mm"],
-      ["Volume", "296 023.409 mm³"],
+      ["Volume", "255 309.668 mm³"],
       ["Watertight", "yes"],
     ],
     caption: "An ASME B16.5 slip-on flange. The reply measures the file the kernel just wrote",
@@ -412,7 +412,7 @@ export const EXAMPLES: Example[] = [
   { file: "screw-top-jar", name: "Screw-top jar, M40 × 3", why: "A modelled thread on the neck and in the cap, in three heights that share one cap", stat: "0.25 mm thread clearance" },
   { file: "twisted-planter", name: "Twisted planter", why: "One smooth loft through 25 six-lobed sections, with an even wall and a floor", stat: "2 mm wall" },
   { file: "plate-stand", name: "Stand for eight plates", why: "A redesign of a print whose pegs broke: each peg is a cone blended into the base", stat: "passes the print check" },
-  { file: "flange", name: "ASME B16.5 slip-on flange", why: "A bolt circle, and one cut whose provenance reaches five rims", stat: "296 023.409 mm³" },
+  { file: "flange", name: "ASME B16.5 slip-on flange", why: "A bolt circle, and one cut whose provenance reaches five rims", stat: "255 309.668 mm³" },
   { file: "spur-gears", name: "Spur gear pair, module 2", why: "Involute flanks checked against the formula, meshed at their centre distance", stat: "0.094 mm flank gap" },
   { file: "manifold-block", name: "Hydraulic manifold", why: "Cross-drilled galleries that have to actually intersect", stat: "145 263.889 mm³" },
   { file: "pipe-tee", name: "Socket-weld pipe tee", why: "A saddle intersection curve, blended inside and out", stat: "134 874.458 mm³" },

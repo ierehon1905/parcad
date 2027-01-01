@@ -391,6 +391,8 @@ jobs:
         with:
           name: parcad.dev
           path: site/dist
+          # .well-known/ is hidden, and is left out unless this says otherwise.
+          include-hidden-files: true
           if-no-files-found: error
 
   # What a tag, or a deploy by hand, looks for on this commit.
@@ -489,6 +491,9 @@ jobs:
           path: site/dist
           run-id: ${{ inputs.run || needs.look.outputs.run || github.run_id }}
           github-token: ${{ github.token }}
+
+      - name: Check that it says where to report a vulnerability
+        run: bun tools/security-txt.ts check site/dist
 
       - name: Deploy to Cloudflare
         env:

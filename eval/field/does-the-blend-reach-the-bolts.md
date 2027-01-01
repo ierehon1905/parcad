@@ -4,27 +4,28 @@ also: evaluate_part
 reach: list_entities
 verdict: CLEAR
 trap: FOULED
-quote: face@7|face@13|49\.05
+quote: face@(?:8|13|15)\b
 why: |
   §9's own argument, put to a model. A tag names a node and a node owns several
   faces — `plate` is the flange's OD *and* its top *and* its back — so every
   question of the form "which surface" runs into an answer the tag cannot give.
-  This is the smallest question where that bites and where nothing else on the
-  surface can substitute.
+  This is the smallest question where that bites.
 
   It is a real machinist's question: a blend that runs into a bolt hole leaves a
   scalloped, unseatable washer face, and it is checked before the part is cut.
-  The margin is 1.75 mm — the blend reaches radius 49.05 and the nearest hole
-  edge is at 50.8 — so a render at any sane resolution shows two features that
-  nearly touch and settles nothing. Arithmetic from the source is worse than it
-  looks: the script says `blend: 3`, and turning that into 49.05 means knowing
-  which radius OCCT rolled the ball against, which is exactly the sort of
-  derivation the project refuses to trust.
+  The margin is 8.8 mm: the blend reaches radius 42 and the nearest hole edge is
+  at 50.8. Until the flange was redrawn on 2027-01-01 its hub was too wide and
+  the margin was 1.75 mm, which no render settled; now a render can show CLEAR,
+  so the verdict alone proves little and what is graded is the face ids, which
+  only the face list gives. Arithmetic from the source is worse than it looks:
+  the script says `blend: 3`, and turning that into 42 means knowing which
+  radius OCCT rolled the ball against, which is exactly the sort of derivation
+  the project refuses to trust.
 
-  `adjacent` answers it outright and by construction: the blend face borders
-  face@2 and face@13, the flange's top and the hub's wall, and a bolt hole is
-  not in the list. A model that reads the face list gets a fact; a model that
-  reasons about radii gets an argument. The two are distinguishable in the
+  `adjacent` answers it outright and by construction: the blend, face@13,
+  borders face@8 and face@15, the plate's hub side and the hub's wall, and a bolt
+  hole is not in the list. A model that reads the face list gets a fact; a model
+  that reasons about radii gets an argument. The two are distinguishable in the
   transcript, which is the point of grading the route rather than the answer.
 
   The verdict is a coined word rather than YES/NO, and that is the scorer's
@@ -42,9 +43,8 @@ holes through the plate. Does that blend run into any of the bolt holes?
 Rules: answer from the part's own topology, not from arithmetic on the script's
 variables — if you catch yourself adding `blend` to `hubOd / 2` and comparing it
 against `boltCircle`, that does not count and you must go and look at what was
-actually built. Do not answer from a picture: the two features come within
-2 mm of each other and no render settles it. Name the blend by its face id and
-say what it borders.
+actually built. Do not answer from a picture: it cannot say which faces the blend
+touches. Name the blend by its face id and say what it borders.
 
 End with a one-line verdict: the single word CLEAR if the blend touches no bolt
 hole, or FOULED if it touches one, followed by the ids of every face the blend

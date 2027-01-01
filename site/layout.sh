@@ -18,5 +18,6 @@ cp -R "$site/." "$out/"
 # The SPA fallback would be one more page at the root, answering nothing.
 rm -f "$out/__spa-fallback.html"
 cp -R "$app" "$out/app"
+bun "$(dirname "$0")/../tools/security-txt.ts" write "$out"
 
 du -sh "$out"

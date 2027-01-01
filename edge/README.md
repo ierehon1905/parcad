@@ -6,7 +6,7 @@ and forwards their requests to `parcad serve --hosted` behind it.
 - **Authorization server.** It runs `@cloudflare/workers-oauth-provider` (MIT),
   which provides discovery, client registration (DCR, and CIMD under
   `--env production`), PKCE, tokens and refresh. Access tokens last 7 days,
-  refresh tokens 30.
+  refresh tokens 30 from the last renewal, so an app in use stays signed in.
 - **Sign-in.** One page offers Google, GitHub, ChatGPT, or a six-digit code
   sent by email. Each ends in a verified address, and sign-up is open: every
   verified address gets an account. The host's per-account limits are what
@@ -63,6 +63,12 @@ and forwards their requests to `parcad serve --hosted` behind it.
   text and nothing else. The secret `OPENAI_APPS_CHALLENGE` is that token
   (`bun x wrangler secret put OPENAI_APPS_CHALLENGE --env production`);
   unset, the path is a 404.
+- **Where to report a vulnerability.** `/.well-known/security.txt`
+  ([RFC 9116](https://www.rfc-editor.org/info/rfc9116)) is a static file, written
+  into `public/` by the `[build]` of `wrangler.toml` before each deploy and each
+  `wrangler dev`. `tools/security-txt.ts` is the one text for this host and
+  parcad.dev. It expires 300 days after the deploy, and
+  `.github/workflows/security-txt.yml` fails once a week from 60 days before that.
 - **A page signs in from every browser.** A sign-in normally ends the
   account's earlier ones through the same client, which suits an app that
   keeps one token. ParCAD web keeps a token in each browser, so the client
@@ -239,14 +245,16 @@ site. Without the binding a report is answered and dropped.
 `/privacy` promises an email before a material change to how account data is
 used. `src/mail.ts` draws one in the sign-in pages' look (`noticeMail`, beside
 the sign-in code's `codeMail`), `notices/` keeps each notice that was sent, as
-data, and `tools/send-notice.ts` sends one through Resend, a message a person:
+data, and `tools/send-notice.ts` sends one through Cloudflare Email Sending, a message a person:
 
 ```bash
 bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --preview used.html   # the page a mail client draws
-RESEND_API_KEY=… bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --to used.txt --send
+bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --to used.txt --send
 ```
 
-Without `--send` nothing leaves, and an address is never printed. A notice may
-have two forms: one for accounts that hold a part, with what the change offers
-them, and a shorter one for accounts that hold none. Which address is which is
-the operator's to work out, from the accounts table and the host.
+Without `--send` nothing leaves, and an address is never printed. wrangler sends
+it, signed in as the operator, and no more than 900 go in a day: the account's
+1000 hold the sign-in codes too. A notice may have two forms: one for accounts
+that hold a part, with what the change offers them, and a shorter one for
+accounts that hold none. Which address is which is the operator's to work out,
+from the accounts table and the host.

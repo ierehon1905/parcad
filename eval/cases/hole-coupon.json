@@ -5,21 +5,21 @@
   "brep": {
     "size": [
       92.0,
-      118.8,
-      16.7
+      120.24,
+      16.92
     ],
-    "volume_mm3": 77236.969,
-    "area_mm2": 33777.653,
-    "triangles": 50284,
+    "volume_mm3": 78268.644,
+    "area_mm2": 34169.023,
+    "triangles": 50304,
     "bodies": 1,
     "voids": 0,
-    "stands_on_mm2": 10736.808,
+    "stands_on_mm2": 10869.287,
     "stands_on_patches": 1,
     "watertight": true,
-    "faces": 1139,
-    "edges": 5336,
-    "curves": 2460,
-    "tangent_curves": 75,
+    "faces": 1171,
+    "edges": 5588,
+    "curves": 2602,
+    "tangent_curves": 82,
     "requires": [
       "section-curves",
       "bspline-knots"
@@ -253,75 +253,75 @@
       {
         "hole": "M3 countersink",
         "count": 7,
-        "drawn_mm": 6.0,
-        "nominal_mm": 6.0,
+        "drawn_mm": 6.72,
+        "nominal_mm": 6.72,
         "from": "coupon trial",
         "trials": [
           [
-            6.0,
-            6.0
+            6.72,
+            6.72
           ],
           [
-            6.1,
-            6.1
+            6.82,
+            6.82
           ],
           [
-            6.2,
-            6.2
+            6.92,
+            6.92
           ],
           [
-            6.3,
-            6.3
+            7.02,
+            7.02
           ],
           [
-            6.4,
-            6.4
+            7.12,
+            7.12
           ],
           [
-            6.5,
-            6.5
+            7.22,
+            7.22
           ],
           [
-            6.6,
-            6.6
+            7.32,
+            7.32
           ]
         ]
       },
       {
         "hole": "M3 countersink sideways",
         "count": 7,
-        "drawn_mm": 6.0,
-        "nominal_mm": 6.0,
+        "drawn_mm": 6.72,
+        "nominal_mm": 6.72,
         "from": "coupon trial",
         "sideways": 7,
         "trials": [
           [
-            6.0,
-            6.0
+            6.72,
+            6.72
           ],
           [
-            6.1,
-            6.1
+            6.82,
+            6.82
           ],
           [
-            6.2,
-            6.2
+            6.92,
+            6.92
           ],
           [
-            6.3,
-            6.3
+            7.02,
+            7.02
           ],
           [
-            6.4,
-            6.4
+            7.12,
+            7.12
           ],
           [
-            6.5,
-            6.5
+            7.22,
+            7.22
           ],
           [
-            6.6,
-            6.6
+            7.32,
+            7.32
           ]
         ]
       }
@@ -333,8 +333,8 @@
           0.0,
           1.0
         ],
-        "unsupported_mm2": 384.859,
-        "bed_mm2": 10736.807,
+        "unsupported_mm2": 378.137,
+        "bed_mm2": 10869.287,
         "faces": 35,
         "bridges": 0,
         "teardrop_mm2": 0.0

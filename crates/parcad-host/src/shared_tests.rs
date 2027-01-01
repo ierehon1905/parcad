@@ -285,6 +285,24 @@ fn no_address_leads_anywhere_but_to_a_part_that_is_shared() {
 }
 
 #[test]
+fn a_shared_file_is_saved_under_its_parts_title_in_any_script() {
+    let stand = Stand::new("shared-names");
+    for (project, title, saved) in [
+        ("holder", "Кронштейн M6", "Кронштейн M6.stl"),
+        ("hook", "壁掛け: フック", "壁掛け- フック.stl"),
+        ("clip", "Desk clip", "desk-clip.stl"),
+        ("odd", "?!", "part.stl"),
+    ] {
+        let link = as_build(stand.account(project), || {
+            projects::write(project, PLATE).unwrap();
+            projects::set_title(project, title).unwrap();
+            share_unbuilt(project).unwrap()
+        });
+        assert_eq!(stand.page(&link).file("part.stl").unwrap().filename.as_deref(), Some(saved), "{title}");
+    }
+}
+
+#[test]
 fn an_account_refused_by_the_server_has_no_pages() {
     let stand = Stand::new("shared-revoked");
     let link = as_build(stand.account("banned"), || {

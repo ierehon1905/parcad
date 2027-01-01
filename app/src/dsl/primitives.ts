@@ -162,6 +162,11 @@ export function cone(r1: number, r2: number, h: number): Shape {
  * 90° is the ISO metric countersink and the default here; 82° is the imperial
  * one. The cutter is returned positioned so its wide end sits at z = 0 — cut it
  * where the hole breaks out, `.at(x, y, faceZ)`.
+ *
+ * A size cuts the widest head ISO 10642 allows, `"M4"` Ø8.96 at its sharp edge,
+ * so a hex socket screw sits flush or below the face. Cross-recess and slotted
+ * heads (ISO 7721) are narrower and sit below it, but for M4's, which is wider:
+ * `countersink(9.4)`.
  */
 export function countersink(head: number | string, includedAngle = 90): Shape {
   // A thread designation looks the size up rather than making the caller carry
