@@ -67,9 +67,10 @@ pub fn write_3mf(objects: &[Object], description: Option<&str>) -> Result<Vec<u8
         }
     }
     let mut model = String::new();
+    // A script's names are in any language, and the specification wants `und` where it is not known.
     model.push_str(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <model unit=\"millimeter\" xml:lang=\"en-US\" \
+         <model unit=\"millimeter\" xml:lang=\"und\" \
          xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"",
     );
     if !colors.is_empty() {
@@ -157,6 +158,7 @@ fn decimal(v: f64) -> String {
     format!("{}", if rounded == 0.0 { 0.0 } else { rounded })
 }
 
+/// No character XML 1.0 cannot carry, and no `&#9;` for a tab: either has some reader refuse the whole file (docs/DEV_GOTCHAS.md, "3MF").
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -166,6 +168,8 @@ fn escape(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\t' | '\n' | '\r' => out.push(c),
+            '\0'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => out.push('\u{FFFD}'),
             c => out.push(c),
         }
     }
@@ -273,6 +277,7 @@ mod tests {
                 let name = String::from_utf8(bytes[at + 46..at + 46 + name_len].to_vec()).unwrap();
                 let local = u32_at(at + 42);
                 assert_eq!(u32_at(local), 0x0403_4b50, "local header for {name}");
+                assert_eq!(bytes[local + 4..local + 30], bytes[at + 6..at + 32], "{name}'s two headers say the same");
                 let data_at = local + 30 + u16_at(local + 26) + u16_at(local + 28);
                 let mut data = Vec::new();
                 flate2::read::DeflateDecoder::new(&bytes[data_at..data_at + packed])
@@ -366,6 +371,66 @@ mod tests {
         assert!(!objects[4].contains("pid="), "a body with no colour names none");
         assert!(objects[3].contains("<components><component objectid=\"3\"/><component objectid=\"4\"/><component objectid=\"5\"/></components>"));
         assert!(model.contains("<build><item objectid=\"6\"/><item objectid=\"7\"/></build>"), "the parts are reached through their object only");
+    }
+
+    /// Core specification 3.4, 4 and 4.1; that a mesh faces out is held by the volumes read back above.
+    #[test]
+    fn a_strict_reader_finds_every_reference_and_a_closed_mesh() {
+        let (base, stripe, lid) = (cube(10.0, 0.0), cube(2.0, 0.0), cube(4.0, 20.0));
+        let red = Some([0xff, 0, 0]);
+        let tag = Object {
+            name: "tag",
+            parts: vec![Part { name: "base", mesh: &base, color: red }, Part { name: "stripe", mesh: &stripe, color: Some([0, 0, 0xff]) }],
+            pose: None,
+        };
+        let bytes = write_3mf(&[alone("lid", &lid), tag], Some("a note")).unwrap();
+        let model = String::from_utf8(unzip(&bytes)[2].1.clone()).unwrap();
+
+        let mut groups: Vec<String> = Vec::new();
+        let mut objects: Vec<String> = Vec::new();
+        for tag in model.split('<').skip(1) {
+            let known = |ids: &[String], name: &str| assert!(ids.contains(&attr(tag, name)), "<{tag} comes before what it names");
+            match tag.split([' ', '>']).next().unwrap() {
+                "m:colorgroup" => groups.push(attr(tag, "id")),
+                "object" => {
+                    if tag.contains(" pid=") {
+                        known(&groups, "pid");
+                    }
+                    objects.push(attr(tag, "id"));
+                }
+                "component" | "item" => known(&objects, "objectid"),
+                _ => {}
+            }
+        }
+        let ids: std::collections::HashSet<&String> = groups.iter().chain(&objects).collect();
+        assert_eq!((ids.len(), groups.len(), objects.len()), (6, 2, 4));
+
+        for object in model.split("<object ").skip(1) {
+            if object.contains("<components>") {
+                assert!(!object.contains("pid="), "{object}");
+                continue;
+            }
+            let edges: Vec<[String; 2]> = object
+                .split("<triangle ")
+                .skip(1)
+                .flat_map(|t| [["v1", "v2"], ["v2", "v3"], ["v3", "v1"]].map(|ends| ends.map(|v| attr(t, v))))
+                .collect();
+            assert_eq!(edges.len(), 36);
+            for [a, b] in &edges {
+                let runs = |from: &String, to: &String| edges.iter().filter(|[p, q]| p == from && q == to).count();
+                assert_eq!((runs(a, b), runs(b, a)), (1, 1), "the edge from {a} to {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_in_any_script_and_with_any_character_leaves_the_file_readable() {
+        let a = cube(3.0, 0.0);
+        let bytes = write_3mf(&[alone("Крышка 蓋 🙂\tM3\n\u{7}\u{ffff}", &a)], Some("bell \u{7}")).unwrap();
+        let model = String::from_utf8(unzip(&bytes)[2].1.clone()).unwrap();
+        assert!(model.contains("name=\"Крышка 蓋 🙂\tM3\n\u{fffd}\u{fffd}\""), "{model}");
+        assert!(model.contains("<metadata name=\"Description\">bell \u{fffd}</metadata>"), "{model}");
+        assert!(model.contains(" xml:lang=\"und\""), "no one said which language the names are in");
     }
 
     #[test]

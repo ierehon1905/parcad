@@ -2820,6 +2820,40 @@ turned thin edge up. `measure_wall_thickness` reports the edge as before.
   themselves, binary, a sixth of the bytes and the same triangles on screen and
   in the slicer.
 
+### A 3MF as the 3MF Consortium's own library reads it
+
+Measured 2027-01-02 with lib3mf 2.5.0 in strict mode: 31 files, sixteen of them
+examples, up to 469 316 triangles. Names, colours, sizes and volumes read back as
+built, and every mesh closed. What it taught:
+
+- **No numeric character reference in the model.** `&#9;`, `&#10;` and `&#xA;` are
+  legal XML, and lib3mf refuses the file: "XML contains an invalid escape
+  character". A bare tab or line end is read by everyone, as itself or a space.
+- **A control character in a name passes lib3mf and fails everyone else**: expat,
+  which the slicers use, and libxml2 refuse the file. Hence the U+FFFD in `escape`.
+- **Strict reading lets real faults through.** A hole in a mesh, a triangle turned
+  over and a `pid` on an object of components all pass with no warning. Ask each
+  mesh `IsManifoldAndOriented()`. This is why `threemf.rs`'s tests hold the rules
+  and no check runs lib3mf.
+
+Read a file with it again after a change to what `threemf.rs` writes: the wheel is
+2 MB on PyPI, BSD, and stays out of the repository.
+
+```python
+model = lib3mf.get_wrapper().CreateModel()
+reader = model.QueryReader("3mf")
+reader.SetStrictModeActive(True)
+reader.ReadFromFile("part.3mf")   # raises on a refusal
+print([reader.GetWarning(i) for i in range(reader.GetWarningCount())])
+meshes = model.GetMeshObjects()
+while meshes.MoveNext():
+    print(meshes.GetCurrentMeshObject().IsManifoldAndOriented())
+```
+
+The specification's own schema, appendix B.1, needs three repairs before `xmllint`
+takes it: `maxOccurs="2147483647"` to `unbounded`, a local `xml.xsd`, and in the
+materials extension the space in `type=" ST_Numbers"`.
+
 ## MCP and its clients
 
 ### One malformed tool schema hides the entire MCP surface
