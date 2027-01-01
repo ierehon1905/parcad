@@ -1,7 +1,8 @@
-// Sends a notice (notices/*.ts) to account holders through Resend, one message a person, in the look of src/mail.ts.
+// Sends a notice (notices/*.ts) to account holders through Cloudflare Email Sending, one message a person, in the look of
+// src/mail.ts. wrangler sends it as whoever it is signed in as (`bun x wrangler login`), so there is no key to give.
 //
 //   bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --preview used.html     the page a client would draw
-//   RESEND_API_KEY=… bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --to addresses.txt --send
+//   bun tools/send-notice.ts notices/2026-12-08-assistant.ts used --to addresses.txt --send
 //
 // Without --send nothing leaves. An address is never printed: a failure is written, with its reason, beside the list.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,7 +24,9 @@ if (!notice) {
   process.exit(2);
 }
 const HOST = "https://mcp.parcad.dev";
-const FROM = "ParCAD <privacy@parcad.dev>";
+const FROM = "privacy@parcad.dev";
+/** The account may send 1000 messages a day, the sign-in codes among them: what a notice may take of that. */
+const A_DAY = 900;
 const mail = noticeMail(notice, HOST);
 
 const preview = flag("--preview");
@@ -35,22 +38,20 @@ if (list) {
   if (!flags.includes("--send")) {
     console.log(`"${mail.subject}" would go to ${addresses.length} addresses from ${FROM}. Add --send to send it.`);
   } else {
-    const key = process.env.RESEND_API_KEY;
-    if (!key) {
-      console.error("RESEND_API_KEY is not set: a key with sending access for parcad.dev, from resend.com/api-keys");
+    if (addresses.length > A_DAY) {
+      console.error(`${addresses.length} addresses are more than the ${A_DAY} a day that leave room for sign-in codes. Split the list and send a part a day.`);
       process.exit(1);
     }
     let sent = 0;
     for (const to of addresses) {
-      const reply = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: FROM, to, reply_to: "privacy@parcad.dev", ...mail }),
-      });
-      if (reply.ok) sent += 1;
-      else appendFileSync(`${list}.failed`, `${to}\t${reply.status} ${(await reply.text()).slice(0, 200)}\n`);
-      // Resend takes two requests a second.
-      await new Promise((done) => setTimeout(done, 600));
+      const run = Bun.spawnSync(
+        ["bun", "x", "wrangler", "email", "sending", "send", `--from=${FROM}`, "--from-name=ParCAD", `--to=${to}`, `--subject=${mail.subject}`, `--text=${mail.text}`, `--html=${mail.html}`],
+        { cwd: `${import.meta.dir}/..`, stdin: "ignore" },
+      );
+      const said = `${run.stdout}${run.stderr}`;
+      // wrangler ends well on an address that bounced, and only says so.
+      if (run.exitCode === 0 && !said.includes("Permanently bounced")) sent += 1;
+      else appendFileSync(`${list}.failed`, `${to}\t${/email\.sending\.error\S*/.exec(said)?.[0] ?? said.replace(/\s+/g, " ").trim().slice(-300)}\n`);
     }
     console.log(`"${mail.subject}": sent ${sent} of ${addresses.length}${sent < addresses.length ? `; the rest are in ${list}.failed` : ""}`);
   }
