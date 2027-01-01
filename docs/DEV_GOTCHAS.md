@@ -2415,6 +2415,33 @@ B-spline within 0.00001 mm first.
 Still refused on some faces: a row of three or more arcs meeting in sharp cusps,
 and a `{ fit }` line. A `{ spline }` through the same points builds.
 
+### A STEP file with faces missing
+
+A tray whose pocket is the `inset` of an outline with a Bezier in it exported 8 of its 17
+faces, and the writer said done: the outside alone, read back as 6296 mm³ of 3634. An
+inset of a Bezier or a spline is a `Geom_OffsetCurve`, `GeomToStep_MakeCurve` had no
+branch for one, and a face with an edge it cannot write is skipped without a word. STL
+and 3MF come from the mesh and were whole. An inset of arcs, lines or one closed curve
+never makes an offset curve, which is why no case saw it.
+
+Patch 0052 writes the offset curve as a B-spline within 1e-7 mm. STEP has an entity for an
+offset curve, but ISO 10303-511 does not let one bound a face. And `Shape::write_step`
+now asks the writer for an entity for every face of the part and writes no file when one
+lacks it, so the next kind it cannot write is a refusal. A case with `step_reads_back`
+writes its STEP, reads it back and compares faces and volume, and `parcad-eval --step`
+asks that of every case. Two parts of 423 fail it, both the same in 0.0.107 and neither
+diagnosed: `dome-pointed-at-its-top` has its four faces in the file and the reader brings
+back none, and `union-ellipsoids-round-a-point` comes back with all twelve faces and
+122 mm³ of its 730, where the line two ellipsoids cross on crosses itself.
+
+### An outward offset that leaves a hole out
+
+`BRepOffsetAPI_MakeOffset` stepped outward round a pocket behind a narrow neck returns the
+outer loop and says nothing of the pocket, and each point of that loop is the right
+distance away. `InsetReport::dropped_mm` steps the outline's own points and looks for them
+on the wire built. It found a second fault at once: the nearest point of a closed curve
+was looked for on one side of its seam, so a sound offset read 0.27 mm out just before it.
+
 ### A round piece was stepped in with a spline
 
 `dropIn` refused about one rounded ring in three, "went from 2174.263 to 0.000

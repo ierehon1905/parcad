@@ -965,3 +965,22 @@ its walls alone are a few faces where the body is hundreds. It gives nothing
 where `IsDone()` is false or the kernel throws, and nothing where it warns
 `BOPAlgo_AlertIntersectionOfPairOfShapesFailed`: the section is then "done" and
 lacks the edge of the pair of faces it could not cross.
+
+## A STEP file holds every face or is not written (`step.rs`, `include/step.hxx`)
+
+`Shape::write_step` asks the writer's own record for an entity for each face of the shape
+and returns `Error::StepLeftFacesOut`, with how many it lacks and the middle of one,
+before the file is written. The writer returns `IFSelect_RetDone` for a shape it made
+nothing of some faces of.
+
+## An inset that left a loop out is measured (`ParcadInsetMeasure`)
+
+`BRepOffsetAPI_MakeOffset` stepped outward round a pocket behind a narrow neck returns
+the outer loop alone, with no word of the hole the pocket should leave, and every point
+of it is the asked distance away. `InsetReport::dropped_mm` steps points of the outline
+along their normals and says how far the furthest is from the wire built, leaving out
+those another stretch is nearer to and those under an extended corner.
+
+The nearest point of a closed curve is looked for on both sides of its seam
+(`parcad_nearest_of_samples`): asked on one side alone, a point 0.02 mm from a scaled
+circle just before its start read as 0.27 mm away.

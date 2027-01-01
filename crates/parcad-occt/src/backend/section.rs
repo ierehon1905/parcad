@@ -313,7 +313,12 @@ pub(in crate::backend) enum InsetRefusal {
 /// to build; where the kernel is wrong, it says so and where.
 pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, place: &impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
     use opencascade::curve::InsetOutcome;
-    let (way, by) = if distance < 0.0 { ("outward", -distance) } else { ("inward", distance) };
+    let (way, by, step) = if distance < 0.0 { ("outward", -distance, "outset") } else { ("inward", distance, "inset") };
+    let room = if distance < 0.0 {
+        "A hollow or a valley narrower than twice the step closes up, so widen the outline there or step it less"
+    } else {
+        "A wall thicker than the narrowest lobe or valley of the outline is half that lobe's width, so widen the outline there or thin the wall"
+    };
     note(&format!("stepping the {what} {way} by {by} mm"));
     let in_section = |p: DVec3| -> String {
         let [x, y] = in_section_plane(&[p], place)[0];
@@ -333,7 +338,8 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
             InsetOutcome::NotBuilt => return Err(InsetRefusal::NotBuilt),
         };
         note(&format!(
-            "inset of {d} mm: {} poles, {:.4} mm short at {}, {:.4} mm over at {}, valley to {:.3} mm at {}, {:.2} of {:.2} mm²",
+            "{step} of {} mm: {} poles, {:.4} mm short at {}, {:.4} mm over at {}, valley to {:.3} mm at {}, {:.2} of {:.2} mm²",
+            d.abs(),
             report.poles,
             report.short_mm,
             in_section(report.short_at),
@@ -346,7 +352,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
         ));
         if report.short_mm > SLIP_TOLERANCE_MM {
             return Err(InsetRefusal::TooNarrow(format!(
-                "the inset comes within {:.3} mm of the outline at {}, where the wall was to be {} mm",
+                "the {step} comes within {:.3} mm of the outline at {}, where the wall was to be {} mm",
                 d.abs() - report.short_mm,
                 in_section(report.short_at),
                 d.abs()
@@ -354,11 +360,17 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
         }
         if report.excess_mm > SLIP_TOLERANCE_MM {
             return Err(InsetRefusal::Defect(format!(
-                "the kernel's inset lies {:.3} mm from the outline at {}, {:.3} mm beyond the {} mm asked, and the outline has no inward corner there to explain it",
+                "the kernel's {step} lies {:.3} mm from the outline at {}, {:.3} mm beyond the {} mm asked, and the outline has no {way} corner there to explain it",
                 d.abs() + report.excess_mm,
                 in_section(report.excess_at),
                 report.excess_mm,
                 d.abs()
+            )));
+        }
+        if report.dropped_mm > SLIP_TOLERANCE_MM {
+            return Err(InsetRefusal::TooNarrow(format!(
+                "a neck of the outline closes and leaves a second loop behind it, at {}",
+                in_section(report.dropped_at)
             )));
         }
         if (report.area_mm2 >= report.outline_area_mm2) != (distance < 0.0) {
@@ -379,11 +391,11 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
             match attempt(mid) {
                 Ok(_) => lo = mid,
                 Err(InsetRefusal::TooNarrow(why) | InsetRefusal::Defect(why)) => {
-                    note(&format!("inset of {mid:.4} mm refused: {why}"));
+                    note(&format!("{step} of {:.4} mm refused: {why}", mid.abs()));
                     hi = mid;
                 }
                 Err(InsetRefusal::NotBuilt) => {
-                    note(&format!("inset of {mid:.4} mm refused: the offset builder could not step the outline inward"));
+                    note(&format!("{step} of {:.4} mm refused: the offset builder could not step the outline {way}", mid.abs()));
                     hi = mid;
                 }
             }
@@ -404,21 +416,21 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                     _ => "no edges".to_string(),
                 }
             };
-            note(&format!("outline {}; inset {}", describe(outline), describe(&wire)));
+            note(&format!("outline {}; {step} {}", describe(outline), describe(&wire)));
             Ok(wire)
         }
         Err(InsetRefusal::TooNarrow(reason)) => {
-            note(&format!("inset of {distance} mm refused: {reason}"));
+            note(&format!("{step} of {by} mm refused: {reason}"));
             let most = match builds_up_to() {
                 Some(most) => format!("the most this outline takes is about {most:.2} mm"),
-                None => "no smaller inset built either".to_string(),
+                None => format!("no smaller {step} built either"),
             };
             bail!(
-                "the {what} cannot be stepped {way} by {by} mm: {reason}; {most}. A wall thicker than the narrowest lobe or valley of the outline is half that lobe's width, so widen the outline there or thin the wall"
+                "the {what} cannot be stepped {way} by {by} mm: {reason}; {most}. {room}"
             )
         }
         Err(InsetRefusal::NotBuilt) => {
-            note(&format!("inset of {distance} mm refused: the offset builder could not step the outline inward"));
+            note(&format!("{step} of {by} mm refused: the offset builder could not step the outline {way}"));
             let smaller = match builds_up_to() {
                 Some(most) => format!("it builds up to about {most:.2} mm"),
                 None => "nor at any smaller distance".to_string(),
@@ -428,9 +440,9 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
             )
         }
         Err(InsetRefusal::Defect(reason)) => {
-            note(&format!("inset of {distance} mm refused: {reason}"));
+            note(&format!("{step} of {by} mm refused: {reason}"));
             bail!(
-                "the {what} cannot be stepped {way} by {by} mm: {reason}. This is the kernel's inset being wrong rather than the outline being too narrow, so no smaller distance is offered; simplifying the outline near that point (one curve in place of two that join tangent) is the one change known to help"
+                "the {what} cannot be stepped {way} by {by} mm: {reason}. This is the kernel's {step} being wrong rather than the outline being too narrow, so no smaller distance is offered; simplifying the outline near that point (one curve in place of two that join tangent) is the one change known to help"
             )
         }
     }

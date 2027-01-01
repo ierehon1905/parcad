@@ -1,0 +1,128 @@
+Write an offset curve to STEP as a B-spline.
+
+What it fixes
+  GeomToStep_MakeCurve knew no Geom_OffsetCurve and gave no result, in 3D and in the plane of
+  a face. The writer then left out every face with such an edge or such a wall, warned only in
+  its own list of messages, and returned IFSelect_RetDone: the solid in the file was open, and
+  read back with another volume. BRepOffsetAPI_MakeOffset gives these curves for the offset of
+  a Bezier or B-spline edge, so a tray with a pocket of even wall was enough.
+  An offset curve is now written as a B-spline in the same parameter, within
+  Precision::Confusion() of it, and a trimmed one is approximated over its own range. Where no
+  B-spline comes that close there is still no result. STEP has OFFSET_CURVE_3D, but ISO
+  10303-511, which says what may bound a face, leaves offset curves out.
+
+How it was measured
+  Trays 8 mm deep, the pocket 2 mm inside an outline of two lines and two curves, written and
+  read back. Before: 8 of 17 faces and 6296.20 mm3 of 3634.04 with cubic Beziers, 8 of 13 and
+  5878.09 of 3464.91 with interpolated splines. After: every face, 3634.0435 and 3464.9088.
+  eval/cases/step-tray-of-curves.json holds it.
+
+Upstream status: not yet reported.
+
+--- a/src/DataExchange/TKDESTEP/GeomToStep/GeomToStep_MakeCurve.cxx	2027-01-01 20:47:48
++++ b/src/DataExchange/TKDESTEP/GeomToStep/GeomToStep_MakeCurve.cxx	2027-01-01 20:48:27
+@@ -22,13 +22,17 @@
+ #include <Geom2d_Ellipse.hxx>
+ #include <Geom2d_Line.hxx>
+ #include <Geom2dConvert.hxx>
++#include <Geom2dConvert_ApproxCurve.hxx>
++#include <Geom2d_OffsetCurve.hxx>
+ #include <Geom_BezierCurve.hxx>
+ #include <Geom_BoundedCurve.hxx>
+ #include <Geom_BSplineCurve.hxx>
+ #include <Geom_Conic.hxx>
+ #include <Geom_Curve.hxx>
+ #include <Geom_Line.hxx>
++#include <Geom_OffsetCurve.hxx>
+ #include <Geom_TrimmedCurve.hxx>
++#include <GeomConvert_ApproxCurve.hxx>
+ #include <GeomToStep_MakeBoundedCurve.hxx>
+ #include <GeomToStep_MakeConic.hxx>
+ #include <GeomToStep_MakeCurve.hxx>
+@@ -43,7 +47,35 @@
+ #include <StepGeom_Curve.hxx>
+ #include <StepGeom_Line.hxx>
+ #include <Geom2d_TrimmedCurve.hxx>
++#include <Precision.hxx>
+ 
++#include <utility>
++
++namespace
++{
++//! An offset curve as the B-spline to write for it, in the same parameter. Offset curves are
++//! outside ISO 10303-511, which says what may bound a face, so few programs read one there.
++//! Null where no B-spline comes within Precision::Confusion() of the curve.
++template <class ApproxType, class CurveType>
++auto offsetAsBSpline(const occ::handle<CurveType>& theCurve)
++{
++  decltype(std::declval<const ApproxType&>().Curve()) aBSpline;
++  if (!Precision::IsInfinite(theCurve->FirstParameter())
++      && !Precision::IsInfinite(theCurve->LastParameter()))
++  {
++    const GeomAbs_Shape aSmooth = theCurve->IsCN(2)   ? GeomAbs_C2
++                                  : theCurve->IsCN(1) ? GeomAbs_C1
++                                                      : GeomAbs_C0;
++    const ApproxType    anApprox(theCurve, Precision::Confusion(), aSmooth, 1000, 9);
++    if (anApprox.HasResult() && anApprox.MaxError() <= Precision::Confusion())
++    {
++      aBSpline = anApprox.Curve();
++    }
++  }
++  return aBSpline;
++}
++} // namespace
++
+ //=============================================================================
+ // Creation d' une Curve de prostep a partir d' une Curve de Geom
+ //=============================================================================
+@@ -68,8 +100,17 @@
+     occ::handle<Geom_TrimmedCurve> T = occ::down_cast<Geom_TrimmedCurve>(C);
+     occ::handle<Geom_Curve>        B = T->BasisCurve();
+     //    TANT PIS, on passe la courbe de base ...
+-    if (B->IsKind(STANDARD_TYPE(Geom_BSplineCurve)))
++    if (B->IsKind(STANDARD_TYPE(Geom_OffsetCurve)))
+     {
++      B = offsetAsBSpline<GeomConvert_ApproxCurve>(C);
++      if (B.IsNull())
++      {
++        done = false;
++        return;
++      }
++    }
++    else if (B->IsKind(STANDARD_TYPE(Geom_BSplineCurve)))
++    {
+       occ::handle<Geom_BSplineCurve> BS = occ::down_cast<Geom_BSplineCurve>(B->Copy());
+       BS->Segment(T->FirstParameter(), T->LastParameter());
+       B = BS;
+@@ -97,6 +138,15 @@
+     GeomToStep_MakeBoundedCurve    MkBoundedC(L, theLocalFactors);
+     theCurve = MkBoundedC.Value();
+   }
++  else if (C->IsKind(STANDARD_TYPE(Geom_OffsetCurve)))
++  {
++    const occ::handle<Geom_BoundedCurve> aBSpline = offsetAsBSpline<GeomConvert_ApproxCurve>(C);
++    done                                          = !aBSpline.IsNull();
++    if (done)
++    {
++      theCurve = GeomToStep_MakeBoundedCurve(aBSpline, theLocalFactors).Value();
++    }
++  }
+   else
+   {
+     done = false;
+@@ -189,6 +239,15 @@
+                                 theLocalFactors);
+     theCurve = aMaker.Value();
+   }
++  else if (C->IsKind(STANDARD_TYPE(Geom2d_OffsetCurve)))
++  {
++    const occ::handle<Geom2d_BoundedCurve> aBSpline = offsetAsBSpline<Geom2dConvert_ApproxCurve>(C);
++    done                                            = !aBSpline.IsNull();
++    if (done)
++    {
++      theCurve = GeomToStep_MakeBoundedCurve(aBSpline, theLocalFactors).Value();
++    }
++  }
+   else
+   {
+     done = false;

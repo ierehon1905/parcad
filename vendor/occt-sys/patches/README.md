@@ -284,3 +284,7 @@ dropping it.
   never look, and all of `Standard`'s allocations first ask the handler of
   `std::set_new_handler`, as `operator new` does. Header inside the patch, with the
   measurements; not yet reported upstream.
+- `0052-write-an-offset-curve-as-a-b-spline.patch` — `GeomToStep_MakeCurve` writes an
+  offset curve as a B-spline within 1e-7 mm of it, where it had no branch for one and the
+  writer left out every face that stood on it. Header inside the patch, with the
+  measurements; not yet reported upstream.

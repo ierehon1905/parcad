@@ -83,6 +83,7 @@ pub const FEATURES: &[&str] = &[
     "select-body",
     "hole-sections",
     "widest-gap",
+    "outset-sections",
 ];
 
 /// The version of parcad reading the graph.

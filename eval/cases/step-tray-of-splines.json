@@ -1,0 +1,29 @@
+{
+  "name": "step-tray-of-splines",
+  "script": "eval/scripts/step-tray-of-splines.js",
+  "why": "A tray drawn with two splines, hollowed by an inset of 2 mm: 15 faces, and a STEP file that reads back with all of them. Before vendor patch 0052 the file held the outside alone.",
+  "brep": {
+    "size": [
+      50.0,
+      24.037,
+      10.0
+    ],
+    "volume_mm3": 3664.475,
+    "area_mm2": 3914.353,
+    "triangles": 1168,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 885.02,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 15,
+    "edges": 72,
+    "curves": 28,
+    "tangent_curves": 0,
+    "requires": [
+      "section-curves",
+      "inset-sections"
+    ],
+    "step_reads_back": true
+  }
+}

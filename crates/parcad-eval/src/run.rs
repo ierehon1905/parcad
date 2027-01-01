@@ -105,7 +105,7 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
         };
     };
     // The figures the reply reports: the B-rep's, or the mesh's where it says so.
-    let (mass, _) =
+    let (mass, from_mesh) =
         parcad_occt::protocol::mass_or(s.mass.as_ref(), parcad_core::measure::mass_properties(&tess.vertices, &tess.triangles));
     let size = bounds.size();
     let (tags, unlocated_tags) = locate_tags(&s);
@@ -139,6 +139,7 @@ pub fn run_brep(doc: &Doc, sized: &[parcad_evaluation::SizedHole], timeout: std:
         thickened_mm: s.thickened_mm.map(|w| [w.min, w.max]),
         offset_mm: s.offset_mm.map(|w| [w.min, w.max]),
         volume_mm3: mass.volume_mm3,
+        volume_from_mesh: from_mesh,
         area_mm2: mass.area_mm2,
         triangles: stats.triangles,
         watertight: stats.watertight,
@@ -233,6 +234,35 @@ fn expect_of(f: &parcad_occt::BodyFit, loosest: &[LoosestGap]) -> BetweenExpect 
         loosest_mm: parcad_evaluation::loosest_fit(loosest, &f.a, &f.b).map(|gap| gap.mm),
         press_fit: f.press_fit.as_ref().map(crate::case::PressFitExpect::of),
     }
+}
+
+/// The part written as STEP and read back, held to the built part's faces
+/// and volume. See `Expect::step_reads_back`.
+pub fn step_read_back(doc: &Doc, timeout: std::time::Duration, built: &Observed) -> Vec<Mismatch> {
+    /// How far a file's volume may be from the part's, as a share of it: the
+    /// writer holds a curve it has to convert to 1e-7 mm.
+    const SAME_VOLUME: f64 = 1e-5;
+    let path = std::env::temp_dir().join(format!("parcad-eval-{}-{:p}.step", std::process::id(), built));
+    let opts = parcad_occt::Options { timeout, step_path: Some(path.clone()), ..Default::default() };
+    let read = parcad_occt::evaluate(doc, &opts).and_then(|_| parcad_occt::probe_step(&path, &parcad_occt::Options { timeout, ..Default::default() }));
+    let _ = std::fs::remove_file(&path);
+    let fail = |detail: String| vec![Mismatch { field: "step_reads_back".into(), detail }];
+    let read = match read {
+        Ok(read) => read,
+        Err(e) => return fail(e.to_string()),
+    };
+    let faces = read.free_faces + read.solids.iter().map(|solid| solid.faces.len()).sum::<usize>();
+    let volume = read.solids.iter().map(|solid| solid.volume_mm3).sum::<f64>();
+    // A mesh's volume is reported where the integral misreads a face, and the file's is the integral.
+    let encloses = built.kind == "solid" && !built.volume_from_mesh;
+    if built.faces != Some(faces) || (encloses && (volume - built.volume_mm3).abs() > SAME_VOLUME * built.volume_mm3.abs()) {
+        return fail(format!(
+            "the file holds {faces} faces and {volume:.3} mm³; the part has {} and {:.3} mm³",
+            built.faces.unwrap_or_default(),
+            built.volume_mm3
+        ));
+    }
+    Vec::new()
 }
 
 /// The body pairs measured as a host measures them — the nearest and the

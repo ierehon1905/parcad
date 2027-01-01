@@ -1,0 +1,29 @@
+{
+  "name": "outset-tray-of-curves",
+  "script": "eval/scripts/outset-tray-of-curves.js",
+  "why": "A plate with Bezier ends on a rim outset 3 mm from it. The rim's walls are measured 3 mm from the outline by the kernel, and the STEP file reads back with every face.",
+  "brep": {
+    "size": [
+      61.0,
+      26.0,
+      8.0
+    ],
+    "volume_mm3": 9191.266,
+    "area_mm2": 4075.244,
+    "triangles": 868,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1475.416,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 17,
+    "edges": 84,
+    "curves": 36,
+    "tangent_curves": 8,
+    "requires": [
+      "section-curves",
+      "outset-sections"
+    ],
+    "step_reads_back": true
+  }
+}

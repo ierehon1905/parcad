@@ -1,0 +1,29 @@
+{
+  "name": "step-tray-of-curves",
+  "script": "eval/scripts/step-tray-of-curves.js",
+  "why": "A tray with Bezier ends and a pocket inset 2 mm, its rim rounded 0.4. Its STEP file reads back with every face and the part's volume. The kernel's writer left out each face on an offset curve and reported success (vendor patch 0052).",
+  "brep": {
+    "size": [
+      54.997,
+      20.0,
+      8.0
+    ],
+    "volume_mm3": 3625.143,
+    "area_mm2": 3861.128,
+    "triangles": 9838,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 1039.833,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 31,
+    "edges": 140,
+    "curves": 58,
+    "tangent_curves": 44,
+    "requires": [
+      "section-curves",
+      "inset-sections"
+    ],
+    "step_reads_back": true
+  }
+}

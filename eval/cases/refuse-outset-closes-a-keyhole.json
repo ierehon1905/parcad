@@ -1,0 +1,14 @@
+{
+  "name": "refuse-outset-closes-a-keyhole",
+  "script": "eval/scripts/refuse-outset-closes-a-keyhole.js",
+  "why": "A keyhole's 2 mm neck closes at a step of 1, and its pocket of radius 8 would be left as a loop of its own. Refused, naming the step the neck allows.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "cannot be stepped outward by 2 mm",
+        "the most this outline takes is about"
+      ]
+    }
+  }
+}

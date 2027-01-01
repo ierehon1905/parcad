@@ -179,6 +179,7 @@ export {
   hull,
   inset,
   line2d,
+  outset,
   vesaPattern,
 } from "./dsl/geometry2d";
 export {

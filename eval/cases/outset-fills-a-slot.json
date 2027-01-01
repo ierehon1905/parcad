@@ -1,0 +1,27 @@
+{
+  "name": "outset-fills-a-slot",
+  "script": "eval/scripts/outset-fills-a-slot.js",
+  "why": "A slot 4 mm wide in an outline stepped out by 3 fills in, as a lobe narrower than twice the step vanishes from an inset: 36 x 26 x 5 = 4680 mm3 exactly.",
+  "brep": {
+    "size": [
+      36.0,
+      26.0,
+      5.0
+    ],
+    "volume_mm3": 4680.0,
+    "area_mm2": 2492.0,
+    "triangles": 16,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 936.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 7,
+    "edges": 30,
+    "curves": 12,
+    "tangent_curves": 0,
+    "requires": [
+      "outset-sections"
+    ]
+  }
+}

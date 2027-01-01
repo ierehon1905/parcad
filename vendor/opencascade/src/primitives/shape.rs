@@ -492,6 +492,8 @@ impl Shape {
         Ok(Self { inner })
     }
 
+    /// Write the whole shape as STEP, or nothing: the writer calls a transfer
+    /// done that made nothing of some of the faces.
     pub fn write_step(&self, path: impl AsRef<Path>) -> Result<(), Error> {
         let mut writer = ffi::STEPControl_Writer_ctor();
 
@@ -499,6 +501,11 @@ impl Shape {
 
         if status != ffi::IFSelect_ReturnStatus::IFSelect_RetDone {
             return Err(Error::StepWriteFailed);
+        }
+
+        let left_out = crate::step::ffi::parcad_faces_left_out(&writer, &self.inner).map_err(|_| Error::StepWriteFailed)?;
+        if let [x, y, z, ..] = left_out[..] {
+            return Err(Error::StepLeftFacesOut { left: left_out.len() / 3, of: self.faces().count(), near: dvec3(x, y, z) });
         }
 
         let status = ffi::write_step(

@@ -40,6 +40,10 @@ pub struct InsetReport {
     /// the wall thickens into the valley. 0 when the outline has no valley.
     pub valley_mm: f64,
     pub valley_at: DVec3,
+    /// The furthest the inset stays from a place the outline, stepped along its
+    /// normal, puts it, in mm: a loop the offset builder left out.
+    pub dropped_mm: f64,
+    pub dropped_at: DVec3,
     pub area_mm2: f64,
     pub outline_area_mm2: f64,
     /// Poles over the inset's B-spline edges; 0 when it has none.
@@ -176,6 +180,8 @@ impl From<Option<&ffi::ParcadInsetMeasure>> for InsetReport {
             excess_at: point(measure.excess_at()),
             valley_mm: measure.valley_mm(),
             valley_at: point(measure.valley_at()),
+            dropped_mm: measure.dropped_mm(),
+            dropped_at: point(measure.dropped_at()),
             area_mm2: measure.area(),
             outline_area_mm2: measure.outline_area(),
             poles: measure.poles() as usize,
@@ -270,6 +276,8 @@ pub(crate) mod ffi {
         fn excess_at(self: &ParcadInsetMeasure) -> [f64; 3];
         fn valley_mm(self: &ParcadInsetMeasure) -> f64;
         fn valley_at(self: &ParcadInsetMeasure) -> [f64; 3];
+        fn dropped_mm(self: &ParcadInsetMeasure) -> f64;
+        fn dropped_at(self: &ParcadInsetMeasure) -> [f64; 3];
         fn area(self: &ParcadInsetMeasure) -> f64;
         fn outline_area(self: &ParcadInsetMeasure) -> f64;
         fn poles(self: &ParcadInsetMeasure) -> i32;

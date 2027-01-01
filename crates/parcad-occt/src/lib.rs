@@ -57,6 +57,10 @@ mod teardrop;
 #[cfg(feature = "kernel")]
 mod threads;
 
+/// What the refusal of a STEP file that would lack a face says, for a caller
+/// that can do without the file.
+pub const STEP_LEFT_FACES_OUT: &str = "so no file was written";
+
 pub use bodies::{body_meshes, measure_bodies, measure_body_stats, BodyMeshStats, MeasuredBody};
 pub use host::{
     check_fit, confine_workers, default_timeout, default_worker_memory, evaluate, fit_pairs, inspect_edge_target, on_a_worker_aside, perceive,

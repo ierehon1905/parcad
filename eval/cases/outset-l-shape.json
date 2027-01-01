@@ -1,0 +1,27 @@
+{
+  "name": "outset-l-shape",
+  "script": "eval/scripts/outset-l-shape.js",
+  "why": "An L of 30 x 25 with arms 10 wide, outset by 2 and extruded 5. The inward corner moves from (10,10) to (12,12), the rest two out: 34*14 + 14*15 = 686 mm2, 3430 mm3 exactly, eight planar faces.",
+  "brep": {
+    "size": [
+      34.0,
+      29.0,
+      5.0
+    ],
+    "volume_mm3": 3430.0,
+    "area_mm2": 2002.0,
+    "triangles": 20,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 686.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 8,
+    "edges": 36,
+    "curves": 18,
+    "tangent_curves": 0,
+    "requires": [
+      "outset-sections"
+    ]
+  }
+}

@@ -2221,7 +2221,11 @@ impl Op {
             // The inset lies `by` inside its outline, so the outline may reach
             // `by` past the axis; where the inset itself lands is the
             // kernel's to measure, on the wire it built.
-            Some(by) if leftmost + by < -1e-9 => anyhow::bail!(
+            Some(by) if by < 0.0 && leftmost < -1e-9 => anyhow::bail!(
+                "revolve profile's outline stepped outward by {} reaches radius {leftmost:.4}, left of the axis. A profile that crosses the axis sweeps through itself; draw the outline at least that much further from the axis, or, for a wall round a turned part, revolve the larger section",
+                -by
+            ),
+            Some(by) if by > 0.0 && leftmost + by < -1e-9 => anyhow::bail!(
                 "revolve profile's inset outline reaches radius {leftmost:.4}, which an inset of {by} leaves at {:.4}, left of the axis. A profile that crosses the axis sweeps through itself; an outline for a turned wall may reach at most `by` past the axis, so that its inset lands on it",
                 leftmost + by
             ),
@@ -2458,6 +2462,11 @@ impl Op {
         }
         let section = Self::validate_curve(curve, closed, "surfaceRevolve curve")?;
         let leftmost = section.leftmost();
+        if let Some(by) = section.outset().filter(|_| leftmost < -1e-9) {
+            anyhow::bail!(
+                "surfaceRevolve curve's outline stepped outward by {by} reaches radius {leftmost:.4}, left of the axis. A curve that crosses the axis sweeps through itself; draw the outline further from the axis"
+            );
+        }
         if leftmost < -1e-9 {
             anyhow::bail!(
                 "surfaceRevolve curve reaches radius {leftmost:.4}, left of the axis: an arc bulges past it or a curve's control point lies there. Keep every arc and control point at radius >= 0"

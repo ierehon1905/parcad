@@ -389,6 +389,12 @@ pub struct Expect {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<f64>,
 
+    /// Write the part as STEP too, read the file back, and hold it to the
+    /// part's own faces and volume: a writer that leaves a face out reports
+    /// success (docs/DEV_GOTCHAS.md, "A STEP file with faces missing").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub step_reads_back: bool,
+
     /// What the case's mesh is for: `overview` meshes it as a reply, its
     /// views and the chat viewer do (docs/DEV_GOTCHAS.md, "A part seen whole is
     /// meshed to its size"); absent, as a window draws it.
@@ -1076,6 +1082,8 @@ pub struct Observed {
     pub offset_mm: Option<[f64; 2]>,
     /// The mesh's enclosed volume, which means something only for a solid.
     pub volume_mm3: f64,
+    /// The B-rep's integrals could not be trusted, so the figures are the mesh's.
+    pub volume_from_mesh: bool,
     pub area_mm2: f64,
     pub triangles: usize,
     pub watertight: bool,

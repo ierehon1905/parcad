@@ -3081,7 +3081,7 @@ inline void write_face(std::ostringstream &out, const TopoDS_Face &face,
 
 inline void write_solid(std::ostringstream &out, const TopoDS_Shape &solid) {
   GProp_GProps volume_props;
-  BRepGProp::VolumeProperties(solid, volume_props);
+  BRepGProp::VolumeProperties(solid, volume_props, 1e-7);
   GProp_GProps area_props;
   BRepGProp::SurfaceProperties(solid, area_props);
   Bnd_Box box;

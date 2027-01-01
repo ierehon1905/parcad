@@ -5,6 +5,7 @@
 //!     cargo run -p parcad-eval -- --update
 //!     cargo run -p parcad-eval -- --jobs 1     # one case at a time
 //!     cargo run -p parcad-eval -- --shard 3/8  # the third of eight machines' shares
+//!     cargo run -p parcad-eval -- --step       # read every part's STEP file back too
 //!
 //! Two things it exists to catch, which nothing else here does:
 //!
@@ -48,6 +49,8 @@ struct Args {
     jobs: usize,
     /// This machine's share and how many there are, counted from one.
     shard: Option<(usize, usize)>,
+    /// Hold every part's STEP file to it, not only where a case asks.
+    step: bool,
 }
 
 fn parse_shard(text: &str) -> Option<(usize, usize)> {
@@ -60,6 +63,7 @@ fn parse_args() -> Result<Args> {
     let mut filter = None;
     let mut update = false;
     let mut shard = None;
+    let mut step = false;
     let mut jobs = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
 
     let mut it = std::env::args().skip(1);
@@ -77,6 +81,7 @@ fn parse_args() -> Result<Args> {
                 eprintln!("--backend brep is the only kernel there is; the flag does nothing");
             }
             "--update" => update = true,
+            "--step" => step = true,
             "--jobs" => {
                 let n = it.next().context("--jobs needs a number")?;
                 jobs = n.parse().ok().filter(|&j: &usize| j > 0).with_context(|| format!("--jobs {n:?}: give a whole number above zero"))?;
@@ -87,12 +92,13 @@ fn parse_args() -> Result<Args> {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: parcad-eval [--case NAME] [--update] [--jobs N] [--shard K/N]\n\
+                    "usage: parcad-eval [--case NAME] [--update] [--jobs N] [--shard K/N] [--step]\n\
                      \n\
                      Runs every case in eval/cases against the recorded measurements.\n\
                      --update rewrites those measurements from what was observed.\n\
                      --jobs N runs N cases at once (default: half the machine's threads).\n\
-                     --shard K/N runs the Kth of N shares, which between them hold every case once."
+                     --shard K/N runs the Kth of N shares, which between them hold every case once.\n\
+                     --step writes every part as STEP too, reads it back and compares faces and volume."
                 );
                 std::process::exit(0);
             }
@@ -100,7 +106,10 @@ fn parse_args() -> Result<Args> {
         }
     }
 
-    Ok(Args { filter, update, jobs, shard })
+    if step && update {
+        anyhow::bail!("--step checks files and --update records measurements; run one, then the other");
+    }
+    Ok(Args { filter, update, jobs, shard, step })
 }
 
 /// Which of `costs` the `which`th of `of` machines takes, dearest first: each is
@@ -274,6 +283,11 @@ fn judge(expect: &mut Expect, doc: &parcad_core::graph::Doc, sized: &[parcad_eva
             let (moved, mut disagreed, spent) = judge_fits(expect, doc, timeout, update);
             waited = waited.max(spent);
             bad.extend(moved);
+            if expect.step_reads_back {
+                let started = std::time::Instant::now();
+                disagreed.extend(run::step_read_back(doc, timeout, &o));
+                waited = waited.max(started.elapsed());
+            }
             if expect.pairs_carried_over {
                 let started = std::time::Instant::now();
                 disagreed.extend(run::carried_pairs(doc, timeout, &o.between_bodies, &expect.tolerance_or(Tolerance::exact())));
@@ -541,6 +555,12 @@ fn main() -> Result<()> {
         let mine = share(&costs, shard);
         println!("share {} of {}: {} of {} cases\n", shard.0, shard.1, mine.len(), cases.len());
         cases = mine.into_iter().map(|at| cases[at].clone()).collect();
+    }
+
+    if args.step {
+        for expect in cases.iter_mut().filter_map(|(_, case)| case.brep.as_mut()) {
+            expect.step_reads_back = true;
+        }
     }
 
     if cases.is_empty() {

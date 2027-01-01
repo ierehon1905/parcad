@@ -578,3 +578,6 @@ that: a wall tangent to the inside of a ring, or to its flat side.
 
 `patches/0050`: a boolean looked at other faces of a part that had been drawn than of one that
 had not, so an edit in a worker that keeps its parts could end in other bits than a new worker's.
+
+`patches/0052`: a STEP file lacked every face with an edge on an offset curve, which is what an
+inset of a Bezier or a spline is, and the writer reported success.

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub mod check;
+mod downloads;
 pub(crate) mod offer;
 
 /// The owner's side, in the account's folder.
@@ -494,22 +495,7 @@ fn made_of(project: &str) -> Result<Made, String> {
     let size_mm = [size.x, size.y, size.z].map(parcad_evaluation::round_mm);
     let pictures = service::link_pictures(&evaluated)?;
 
-    let mut files = Vec::new();
-    let mut formats = Vec::new();
-    // A surface has no inside to print, and only STEP carries it.
-    let bodies = &evaluated.snapshot.named_bodies;
-    let printable = if bodies.is_empty() {
-        evaluated.snapshot.kind == "solid"
-    } else {
-        bodies.iter().filter(|body| !evaluated.reference_bodies.contains(&body.name)).all(|body| body.kind == "solid")
-    };
-    if printable {
-        files.push(("part.3mf".to_string(), service::export_3mf(&doc, Some(budget.kernel), &title, None).map_err(located)?.bytes));
-        files.push(("part.stl".to_string(), service::export_stl(&doc, Some(budget.kernel)).map_err(located)?.bytes));
-        formats.extend(["3mf".to_string(), "stl".to_string()]);
-    }
-    files.push(("part.step".to_string(), service::export_step_within(&doc, Some(budget.kernel)).map_err(located)?.bytes));
-    formats.push("step".to_string());
+    let (mut files, formats) = downloads::of(&doc, &evaluated, budget.kernel, &title).map_err(located)?;
     fits(&files)?;
 
     let mesh = viewer_pack::packed(&doc, evaluated, budget.kernel, viewer_pack::MeshFormat::Drawn, viewer_pack::PackedFor::ThePage)

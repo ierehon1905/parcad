@@ -27,9 +27,12 @@
 //! around the outline — and their measured error is what the report carries.
 //! Here they resolve to their inputs, and every bound taken from them is
 //! conservative: the points plus the tolerance, the outline the inset lies
-//! inside.
+//! inside, the corners an outset's straight edges meet in.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+mod stepped;
+use stepped::{resolve_inset, step_name};
 
 pub type P2 = [f64; 2];
 
@@ -71,8 +74,9 @@ pub enum SectionEntry {
     /// sampled points, measured to lie within `tolerance` of every one of
     /// them. As the only entry of a section, a closed fitted loop.
     Fit { points: Vec<P2>, tolerance: f64 },
-    /// A whole section: the outline `of` stepped inward by `by`. Allowed only
-    /// on its own.
+    /// A whole section: the outline `of` stepped inward by `by`, or outward
+    /// where `by` is under zero, which is written `{ outset: of, by }` with the
+    /// distance over zero. Allowed only on its own.
     Inset { of: Vec<SectionEntry>, by: f64 },
 }
 
@@ -186,8 +190,8 @@ impl Serialize for SectionEntry {
             }
             Self::Inset { of, by } => {
                 let mut map = serializer.serialize_map(Some(2))?;
-                map.serialize_entry("inset", of)?;
-                map.serialize_entry("by", by)?;
+                map.serialize_entry(if *by < 0.0 { "outset" } else { "inset" }, of)?;
+                map.serialize_entry("by", &by.abs())?;
                 map.end()
             }
         }
@@ -201,7 +205,7 @@ impl<'de> Deserialize<'de> for SectionEntry {
     }
 }
 
-const VOCABULARY: &str = "a section entry is a corner [x, y], a rounded corner { at: [x, y], round: r }, or, between two corners, { through: [x, y] } or { radius: r } for an arc, { spline: [[x, y], ...] }, { bezier: [[x, y], ...] }, { bspline: [[x, y], ...], degree: 3, knots?: [...] } or { fit: [[x, y], ...], tolerance: t } for a curve; a section that is only [{ inset: outline, by: d }] is that outline stepped inward by d";
+const VOCABULARY: &str = "a section entry is a corner [x, y], a rounded corner { at: [x, y], round: r }, or, between two corners, { through: [x, y] } or { radius: r } for an arc, { spline: [[x, y], ...] }, { bezier: [[x, y], ...] }, { bspline: [[x, y], ...], degree: 3, knots?: [...] } or { fit: [[x, y], ...], tolerance: t } for a curve; a section that is only [{ inset: outline, by: d }] is that outline stepped inward by d, and [{ outset: outline, by: d }] outward";
 
 fn parse_pair(value: &serde_json::Value, what: &str) -> Result<P2, String> {
     let pair = value
@@ -336,20 +340,29 @@ fn parse_entry(value: &serde_json::Value) -> Result<SectionEntry, String> {
             tolerance: number("tolerance")?,
         });
     }
-    if has("inset") {
-        allow(&["inset", "by"])?;
+    for (key, way, other, sign) in [("inset", "inward", "outset", 1.0), ("outset", "outward", "inset", -1.0)] {
+        if !has(key) {
+            continue;
+        }
+        allow(&[key, "by"])?;
         if !has("by") {
             return Err(format!(
-                "an inset takes the distance it steps inward, in mm, e.g. {{ inset: outline, by: 1.6 }}; got {value}"
+                "an {key} takes the distance it steps {way}, in mm, e.g. {{ {key}: outline, by: 1.6 }}; got {value}"
             ));
         }
-        let of = map["inset"]
+        let of = map[key]
             .as_array()
-            .ok_or_else(|| format!("inset must be a list of section entries, the outline to step inward; got {}", map["inset"]))?
+            .ok_or_else(|| format!("{key} must be a list of section entries, the outline to step {way}; got {}", map[key]))?
             .iter()
             .map(parse_entry)
             .collect::<Result<Vec<_>, _>>()?;
-        return Ok(SectionEntry::Inset { of, by: number("by")? });
+        let by = number("by")?;
+        if !(by > 0.0) {
+            return Err(format!(
+                "an {key} steps the outline {way} by a distance in mm, which must be more than 0; got {by}. To step it the other way, write {{ {other}: outline, by: d }}"
+            ));
+        }
+        return Ok(SectionEntry::Inset { of, by: sign * by });
     }
     Err(format!("{VOCABULARY}; got {value}"))
 }
@@ -1171,8 +1184,10 @@ pub struct Section {
     /// section always was before curves, built by exactly the old code.
     pub polygon: Option<Vec<P2>>,
     /// When set, `segments` are the outline the kernel steps inward by this
-    /// much; the section is what that leaves. Every bound here is the
-    /// outline's, which contains it.
+    /// much, or outward where it is under zero; the section is what that
+    /// leaves. Every bound here contains it: the outline's for an inset, and
+    /// for an outset [`Section::outset_corners`] and its curves that much
+    /// further out.
     pub inset: Option<f64>,
     /// The `Segment::Curve`s drawn from a function, by index into `segments`,
     /// with what the kernel must measure each against.
@@ -1193,15 +1208,26 @@ impl Section {
     }
 
     pub fn extent_along(&self, dir: P2) -> f64 {
-        self.segments.iter().map(|s| s.extent_along(dir)).fold(f64::MIN, f64::max)
+        let Some(by) = self.outset() else {
+            return self.segments.iter().map(|s| s.extent_along(dir)).fold(f64::MIN, f64::max);
+        };
+        let curves = self.segments.iter().filter(|s| !s.is_straight()).map(|s| s.extent_along(dir) + by * dir[0].hypot(dir[1]));
+        let corners = self.outset_corners(by).into_iter().map(|(_, p)| p[0] * dir[0] + p[1] * dir[1]);
+        curves.chain(corners).fold(f64::MIN, f64::max)
     }
 
     pub fn reach(&self) -> f64 {
-        self.segments.iter().map(Segment::reach).fold(0.0, f64::max)
+        let Some(by) = self.outset() else {
+            return self.segments.iter().map(Segment::reach).fold(0.0, f64::max);
+        };
+        let curves = self.segments.iter().filter(|s| !s.is_straight()).map(|s| s.reach() + by);
+        let corners = self.outset_corners(by).into_iter().map(|(_, p)| p[0].hypot(p[1]));
+        curves.chain(corners).fold(0.0, f64::max)
     }
 
     /// `(min, max)` corners of a box containing the section: exact for lines
-    /// and arcs, the control polygon's for curves.
+    /// and arcs, the control polygon's for curves, and the outline's for an
+    /// inset.
     pub fn bounds(&self) -> (P2, P2) {
         (
             [-self.extent_along([-1.0, 0.0]), -self.extent_along([0.0, -1.0])],
@@ -1217,8 +1243,12 @@ impl Section {
     /// The first point a curve or corner of the section reaches left of
     /// `x = 0`, in the terms a revolve refusal needs: exact for lines and
     /// arcs, any control point for a curve, which is conservative, and a
-    /// fit's own points.
+    /// fit's own points. An inset's is its outline's.
     pub fn leftmost(&self) -> f64 {
+        if let Some(by) = self.outset() {
+            let curves = self.segments.iter().filter(|s| !s.is_straight()).map(|s| s.leftmost() - by);
+            return curves.chain(self.outset_corners(by).into_iter().map(|(_, p)| p[0])).fold(f64::MAX, f64::min);
+        }
         self.segments.iter().map(Segment::leftmost).fold(f64::MAX, f64::min)
     }
 }
@@ -1272,7 +1302,7 @@ fn resolve_checking(entries: &[SectionEntry], what: &str, crossings: bool, close
 
     if let [SectionEntry::Inset { of, by }] = entries {
         if !closed {
-            return Err(format!("{what} is an inset, which is a closed outline; an open curve cannot be one"));
+            return Err(format!("{what} is an {}, which is a closed outline; an open curve cannot be one", step_name(*by)));
         }
         return resolve_inset(of, *by, what, crossings);
     }
@@ -1280,8 +1310,12 @@ fn resolve_checking(entries: &[SectionEntry], what: &str, crossings: bool, close
         return resolve_open(entries, what, crossings);
     }
     if let Some(i) = entries.iter().position(|e| matches!(e, SectionEntry::Inset { .. })) {
+        let step = match entries[i] {
+            SectionEntry::Inset { by, .. } => step_name(by),
+            _ => unreachable!(),
+        };
         return Err(format!(
-            "{what} entry {i} is an inset, which is a whole section rather than a stretch of one: write the section as [{{ inset: outline, by: d }}] alone, with the corners and curves inside `inset`"
+            "{what} entry {i} is an {step}, which is a whole section rather than a stretch of one: write the section as [{{ {step}: outline, by: d }}] alone, with the corners and curves inside `{step}`"
         ));
     }
 
@@ -1882,32 +1916,6 @@ fn check_fit(points: &[P2], tolerance: f64, at_least: usize, label: &str) -> Res
     Ok(())
 }
 
-/// `[{ inset: of, by }]`: the outline resolved, then marked for the kernel to
-/// step inward. The polygon checks the outline would get on its own run here,
-/// so a crossed outline is refused by name rather than by the kernel's
-/// validity check on the inset.
-fn resolve_inset(of: &[SectionEntry], by: f64, what: &str, crossings: bool) -> Result<Section, String> {
-    if !(by > 0.0) {
-        return Err(format!(
-            "{what}: an inset steps the outline inward by a distance in mm, which must be more than 0; got {by}. To grow an outline, draw the larger one"
-        ));
-    }
-    let outline = resolve_checking(of, &format!("{what}'s inset outline"), crossings, true)?;
-    if outline.inset.is_some() {
-        return Err(format!("{what} insets an inset; add the two distances and inset the outline once"));
-    }
-    if let Some(points) = &outline.polygon {
-        if !polygon_is_convex(points) {
-            if let Some((i, j)) = polygon_self_intersection(points) {
-                return Err(format!(
-                    "{what}'s inset outline crosses itself: the edge from point {i} and the edge from point {j} meet. List the points in order around the outline so no two edges touch except at the corner they share"
-                ));
-            }
-        }
-    }
-    Ok(Section { segments: outline.segments, area: outline.area, polygon: None, inset: Some(by), held: outline.held, closed: true })
-}
-
 fn describe(entry: &SectionEntry) -> String {
     match entry {
         SectionEntry::Through(_) => "a through arc".into(),
@@ -2363,8 +2371,8 @@ mod tests {
         assert!(err.to_string().contains("tolerance: 0.05"), "{err}");
         let err = resolve(&entries(r#"[{"fit":[[1,1],[2,2],[3,1]],"tolerance":0}]"#), "p").unwrap_err();
         assert!(err.contains("more than 0"), "{err}");
-        let err = resolve(&entries(r#"[{"inset":[[0,0],[10,0],[0,10]],"by":-1}]"#), "p").unwrap_err();
-        assert!(err.contains("more than 0"), "{err}");
+        let err = serde_json::from_str::<Vec<SectionEntry>>(r#"[{"inset":[[0,0],[10,0],[0,10]],"by":-1}]"#).unwrap_err();
+        assert!(err.to_string().contains("more than 0") && err.to_string().contains("{ outset: outline, by: d }"), "{err}");
     }
 
     #[test]
@@ -2385,20 +2393,6 @@ mod tests {
         assert!(close(section.reach(), 10.05, 1e-9));
         // The axis check reads the points alone; the kernel measures the curve.
         assert!(close(section.leftmost(), -10.0, 1e-9));
-    }
-
-    #[test]
-    fn an_inset_is_a_whole_section_and_keeps_its_outlines_bounds() {
-        let section = resolve(&entries(r#"[{"inset":[[0,0],[10,0],[10,10],[0,10]],"by":2}]"#), "p").unwrap();
-        assert_eq!(section.inset, Some(2.0));
-        assert_eq!(section.segments.len(), 4);
-        assert!(!section.is_polygon(), "an inset is not the polygon it steps in from");
-        let (lo, hi) = section.bounds();
-        assert!(close(lo[0], 0.0, 1e-12) && close(hi[1], 10.0, 1e-12));
-        let err = resolve(&entries(r#"[[0,0],{"inset":[[0,0],[10,0],[0,10]],"by":2},[10,0],[0,10]]"#), "p").unwrap_err();
-        assert!(err.contains("whole section"), "{err}");
-        let err = resolve(&entries(r#"[{"inset":[[0,0],[10,10],[10,0],[0,10]],"by":1}]"#), "p").unwrap_err();
-        assert!(err.contains("crosses itself"), "{err}");
     }
 
     #[test]

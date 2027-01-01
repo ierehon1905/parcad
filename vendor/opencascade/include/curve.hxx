@@ -169,12 +169,17 @@ inline double parcad_nearest_of_samples(const gp_Pnt& p, const Handle(Geom_Curve
   }
   const double step = (last - first) / samples;
   double at = first + step * nearest;
-  const double lo = std::max(first, at - step);
-  const double hi = std::min(last, at + step);
-  GeomAPI_ProjectPointOnCurve project(p, curve, lo, hi);
-  if (project.NbPoints() > 0 && project.LowerDistance() < distance) {
-    distance = project.LowerDistance();
-    at = project.LowerDistanceParameter();
+  const auto look_about = [&](double middle) {
+    GeomAPI_ProjectPointOnCurve project(p, curve, std::max(first, middle - step), std::min(last, middle + step));
+    if (project.NbPoints() > 0 && project.LowerDistance() < distance) {
+      distance = project.LowerDistance();
+      at = project.LowerDistanceParameter();
+    }
+  };
+  look_about(at);
+  // A closed curve goes on past its seam, at its other end.
+  if ((nearest == 0 || nearest == samples) && sampled.front().Distance(sampled.back()) <= Precision::Confusion()) {
+    look_about(nearest == 0 ? last : first);
   }
   return at;
 }
@@ -822,6 +827,7 @@ class ParcadInsetMeasure {
           }
         }
       }
+      look_for_what_was_dropped(outline, inset, sampled, corners, gp_Dir(outline_area), side * distance);
       for (TopExp_Explorer it(inset, TopAbs_EDGE); it.More(); it.Next()) {
         double first = 0.0;
         double last = 0.0;
@@ -842,11 +848,48 @@ class ParcadInsetMeasure {
   std::array<double, 3> excess_at() const { return parcad_xyz(excess_at_); }
   double valley_mm() const { return valley_; }
   std::array<double, 3> valley_at() const { return parcad_xyz(valley_at_); }
+  double dropped_mm() const { return dropped_; }
+  std::array<double, 3> dropped_at() const { return parcad_xyz(dropped_at_); }
   int poles() const { return poles_; }
   double area() const { return area_; }
   double outline_area() const { return outline_area_; }
 
  private:
+  // Each point of the outline stepped along its own normal is on the inset,
+  // unless another stretch of the outline is nearer to it or it lies under the
+  // corner two offsets were extended to. One that is not is a stretch the offset
+  // builder dropped: it returns one wire where a closed neck leaves a second loop.
+  void look_for_what_was_dropped(const TopoDS_Wire& outline, const TopoDS_Wire& inset, const ParcadSampledWire& sampled,
+                                 const std::vector<ParcadCorner>& corners, const gp_Dir& normal, double inward) {
+    const double distance = std::abs(inward);
+    const ParcadSampledWire built(inset);
+    for (const TopoDS_Edge& edge : parcad_ordered_edges(outline)) {
+      double first = 0.0;
+      double last = 0.0;
+      Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+      if (curve.IsNull()) continue;
+      const int samples = parcad_samples_along(curve);
+      for (int s = 1; s < samples; ++s) {
+        gp_Pnt at;
+        gp_Vec along;
+        curve->D1(first + (last - first) * s / samples, at, along);
+        if (along.Magnitude() <= gp::Resolution()) continue;
+        if (edge.Orientation() == TopAbs_REVERSED) along.Reverse();
+        const gp_Pnt stepped = at.Translated((gp_Vec(normal) ^ along.Normalized()) * inward);
+        const bool under_a_corner = std::any_of(corners.begin(), corners.end(), [&](const ParcadCorner& corner) {
+          return corner.inward == (inward > 0.0) &&
+                 stepped.Distance(corner.at) <= distance / std::cos(corner.turn / 2.0) + Precision::Confusion();
+        });
+        if (under_a_corner || sampled.distance(stepped) < distance - 1e-5) continue;
+        const double away = built.distance(stepped);
+        if (away > dropped_) {
+          dropped_ = away;
+          dropped_at_ = stepped;
+        }
+      }
+    }
+  }
+
   static std::array<double, 3> parcad_xyz(const gp_Pnt& p) { return {p.X(), p.Y(), p.Z()}; }
 
   double short_ = 0.0;
@@ -855,6 +898,8 @@ class ParcadInsetMeasure {
   gp_Pnt excess_at_;
   double valley_ = 0.0;
   gp_Pnt valley_at_;
+  double dropped_ = 0.0;
+  gp_Pnt dropped_at_;
   double area_ = 0.0;
   double outline_area_ = 0.0;
   int poles_ = 0;

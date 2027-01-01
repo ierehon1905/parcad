@@ -176,6 +176,7 @@ fn every_graph_feature_is_stamped_and_read() {
             "widest-gap",
             "return { hub: box(20, 20, 6).cut(cylinder(3.1, 10)), pin: cylinder(3, 20), checks: [{ clear: [\"hub\", \"pin\"], atMost: 0.2 }] };".to_owned(),
         ),
+        ("outset-sections", format!("return extrude(outset({triangle}, 1), 2);")),
     ];
     let stamped: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     assert_eq!(stamped, parcad_core::envelope::FEATURES, "the host's feature list and this table differ");

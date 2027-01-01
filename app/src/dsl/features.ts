@@ -19,8 +19,9 @@ function sectionEntriesOf(node: GraphNode): unknown[] {
     if (!Array.isArray(list)) return;
     for (const entry of list) {
       entries.push(entry);
-      if (entry && typeof entry === "object" && !Array.isArray(entry) && "inset" in entry) {
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
         walk((entry as GraphNode).inset);
+        walk((entry as GraphNode).outset);
       }
     }
   };
@@ -267,7 +268,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     what: "sections with rounded corners, arcs or splines",
     uses: (n) =>
       sectionEntriesOf(n).some(
-        (e) => !isPair(e) && !!e && typeof e === "object" && !("fit" in e) && !("inset" in e),
+        (e) => !isPair(e) && !!e && typeof e === "object" && !("fit" in e) && !("inset" in e) && !("outset" in e),
       ),
   },
   { feature: "fitted-sections", after: "0.0.6", what: "fitted sections ({ fit })", uses: (n) => entryHas(n, "fit") },
@@ -389,6 +390,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     what: "selector-based piece selection (.piece({ at, in, size, nearest }))",
     uses: (n) => n.op === "select_body",
   },
+  { feature: "outset-sections", after: "0.0.108", what: "outset sections (outset(outline, d))", uses: (n) => entryHas(n, "outset") },
 ];
 
 const SURFACE_OPS = [

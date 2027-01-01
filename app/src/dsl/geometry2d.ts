@@ -148,10 +148,38 @@ export function line2d(from: [number, number], toOrAngle: [number, number] | num
  */
 export function inset(outline: SectionEntry[], by: number): SectionEntry[] {
   if (!(typeof by === "number" && Number.isFinite(by) && by > 0)) {
-    throw new Error(`inset steps an outline inward by a distance in mm, more than 0; got ${JSON.stringify(by)}`);
+    throw new Error(`inset steps an outline inward by a distance in mm, more than 0; got ${JSON.stringify(by)}. To step it outward, outset(outline, by)`);
   }
   const drawn = checkSection(outline, "an inset outline", "inset([[-10, -10], [10, -10], [10, 10], [-10, 10]], 1.6)");
   return [{ inset: drawn, by }];
+}
+
+/**
+ * An outline stepped outward by `by` mm, as a section: a rim, a skirt or a
+ * lid an even distance all round. Any section will do, as for `inset`.
+ *
+ * - An outward corner stays a corner, `by / cos(turn / 2)` from the
+ *   outline's. Where the rim should go round it, round the outline's corner.
+ * - A slot or hollow closes up from each side: one narrower than twice `by`
+ *   fills in, and an outset that would leave a hole behind a closed neck is
+ *   refused with the distance that fits.
+ * - Step once by the sum, never an outset of an outset.
+ *
+ * @example
+ *     // a lid that slips over a 60 × 40 tray, 0.2 mm clear of it, 1.6 mm walls
+ *     const tray = [{ at: [-30, -20], round: 6 }, { at: [30, -20], round: 6 }, { at: [30, 20], round: 6 }, { at: [-30, 20], round: 6 }];
+ *     return extrude(outset(tray, 1.8), 12).cut(extrude(outset(tray, 0.2), 12).at(0, 0, -1.6));
+ *
+ * @remarks
+ * The kernel offsets the curve and measures every point of the result against
+ * the outline, as it does for `inset`.
+ */
+export function outset(outline: SectionEntry[], by: number): SectionEntry[] {
+  if (!(typeof by === "number" && Number.isFinite(by) && by > 0)) {
+    throw new Error(`outset steps an outline outward by a distance in mm, more than 0; got ${JSON.stringify(by)}. To step it inward, inset(outline, by)`);
+  }
+  const drawn = checkSection(outline, "an outset outline", "outset([[-10, -10], [10, -10], [10, 10], [-10, 10]], 1.6)");
+  return [{ outset: drawn, by }];
 }
 
 /**

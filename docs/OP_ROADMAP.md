@@ -125,7 +125,8 @@ was supposed to unblock were not waiting on curves once probed.
 sampled points and *measures* — the worst distance from any point to the
 built curve is `deviation_mm` in every report, and a fit that cannot hold its
 tolerance or crosses itself is refused — and `inset(outline, d)`, the outline
-stepped inward by the kernel's offset and measured before it is used. What
+stepped inward by the kernel's offset and measured before it is used
+(`outset(outline, d)` is the same step outward). What
 they close is geometry that arrives as points: a simulation, a scan, an
 involute sampled from its equation. docs/DSL_GAPS.md has the measurements.
 

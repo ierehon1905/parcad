@@ -543,3 +543,8 @@ clears the half-filled normals with `RemoveNormals()`, and falls back to
 substitutes `(0, 0, 1)` for zero vectors without constructing `gp_Dir`.
 `Poly_Triangulation_Normal` likewise catches `Standard_Failure` and returns
 `(0, 0, 1)` as defence in depth.
+
+## Changed: the volume in `Shape_geometry_json`
+
+Integrated to 1e-7 as a part's own is. The fixed-order default read a tray with spline
+walls as 3685.05 mm³ where it holds 3664.47.

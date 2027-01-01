@@ -83,7 +83,9 @@ export type SectionEntry =
   /** A curve given by a formula, with its own ends: see `CurveEntry`. */
   | CurveEntry
   /** An outline stepped inward; write it as `inset(outline, by)`. */
-  | { inset: SectionEntry[]; by: number };
+  | { inset: SectionEntry[]; by: number }
+  /** An outline stepped outward; write it as `outset(outline, by)`. */
+  | { outset: SectionEntry[]; by: number };
 
 /**
  * A section entry drawn from a formula, `curve(t)` for `t` from `from` to
@@ -126,7 +128,7 @@ export type CurveEntry = {
   fourth?: (a: number, b: number) => number;
 };
 
-const SECTION_KEYS = ["at", "round", "through", "radius", "spline", "start", "end", "bezier", "bspline", "degree", "knots", "fit", "tolerance", "inset", "by", "curve", "from", "to", "derivative", "fourth"];
+const SECTION_KEYS = ["at", "round", "through", "radius", "spline", "start", "end", "bezier", "bspline", "degree", "knots", "fit", "tolerance", "inset", "outset", "by", "curve", "from", "to", "derivative", "fourth"];
 
 function isPair(value: unknown): value is [number, number] {
   return Array.isArray(value) && value.length === 2 && value.every((n) => typeof n === "number" && Number.isFinite(n));
@@ -368,17 +370,19 @@ function checkSection(profile: SectionEntry[], what: string, example: string, op
   if (!Array.isArray(profile)) {
     throw new Error(`${what} must be a list of section entries, e.g. ${example}`);
   }
-  const insetAt = profile.findIndex((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && "inset" in entry);
-  if (insetAt >= 0) {
-    if (open) throw new Error(`${what} is open, and an inset is a closed outline; give the curve's own entries`);
+  for (const [step, way] of [["inset", "inward"], ["outset", "outward"]] as const) {
+    const at = profile.findIndex((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && step in entry);
+    if (at < 0) continue;
+    if (open) throw new Error(`${what} is open, and an ${step} is a closed outline; give the curve's own entries`);
     if (profile.length !== 1) {
-      throw new Error(`${what} entry ${insetAt} is an inset, which is a whole section: write inset(outline, d) alone, with the corners and curves inside it`);
+      throw new Error(`${what} entry ${at} is an ${step}, which is a whole section: write ${step}(outline, d) alone, with the corners and curves inside it`);
     }
-    const e = profile[0] as { inset: SectionEntry[]; by: number };
+    const e = profile[0] as unknown as Record<typeof step, SectionEntry[]> & { by: number };
     if (!(typeof e.by === "number" && Number.isFinite(e.by) && e.by > 0)) {
-      throw new Error(`${what}: an inset steps inward by a distance in mm, more than 0; got ${JSON.stringify(e.by)}`);
+      throw new Error(`${what}: an ${step} steps ${way} by a distance in mm, more than 0; got ${JSON.stringify(e.by)}`);
     }
-    return [{ inset: checkSection(e.inset, `${what}'s inset outline`, example), by: e.by }];
+    const drawn = checkSection(e[step], `${what}'s ${step} outline`, example);
+    return step === "inset" ? [{ inset: drawn, by: e.by }] : [{ outset: drawn, by: e.by }];
   }
   let corners = 0;
   let curves = 0;
