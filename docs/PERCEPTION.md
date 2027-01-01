@@ -310,9 +310,9 @@ cabin  x -115.000 .. 100.000   centre   -7.500
 tag — the faces the kernel's own history says the tag still owns, followed
 through every boolean, blend, fillet and unify — with `BRepBndLib::AddOptimal`
 on the exact geometry, so the box is the surface's own reach: `examples/
-flange.js` reports its bore 23.900 deep to the micron, where a sample of the
-mesh once reported it as a flat ring and then as 11.95. A tag no face carries
-has no extent and says so in `unlocated_tags`. What the move settled:
+flange.js` reports its bore 26.000 deep to the micron, where a sample of the
+mesh once reported it as a flat ring and then as half its depth. A tag no face
+carries has no extent and says so in `unlocated_tags`. What the move settled:
 
 - **An extent is inclusive where a colour is exclusive.** A face carries every
   tag its lineage gives it, nearest first; a pixel takes one colour and gets
@@ -345,8 +345,10 @@ has no extent and says so in `unlocated_tags`. What the move settled:
 asks Haiku 4.5 which of the flange's tags names a feature entirely above the
 mid-plane and at what z its surface begins. `hub` is authored as a cylinder
 placed at `hubTop / 2`, so the *script* says z = 0, and what the kernel built
-starts at 12.38 because a 3 mm blend replaced the bottom of it: a trial that
-measured says 12.38, one that derived says 0.
+started at 12.38 because a 3 mm blend replaced the bottom of it: a trial that
+measured said 12.38, one that derived said 0. (That was the flange as first
+drawn. Redrawn to the metric B16.5 tables on 2027-01-01, with the blend's faces
+carrying the hub's name, `hub` starts at 8.75.)
 
 | arm | trials | reached `evaluate_part` | quoted the measured z | SOUND |
 |---|---|---|---|---|
@@ -537,7 +539,8 @@ machine shared with five other builds. What the rows say:
   countersinks bring a bolt hole's rim to 4.80 from the OD on that face; the
   ray read 4.81 there from lines leaving through the chamfer. No ball wider
   than the corner fits there, just as beside any sharp edge, so the thinnest
-  wall is the 6.3 ligament. `eval/field/how-thin-is-it.md` now asks for 6.3.
+  wall is the 6.3 ligament. `eval/field/how-thin-is-it.md` asked for 6.3 from
+  then until the flange was redrawn on 2027-01-01, and asks for 5.1 since.
 - **Edge readings are many more.** A ball reads thin beside *every* sharp edge
   and round, on both faces; a ray only where it happened to leave through the
   neighbour. `below_threshold_at_edges` is a count of that, not of defects.
@@ -712,12 +715,12 @@ new definition: 8/8 SOUND. Two thinking-off trials trip the `19.1` trap only by
 quoting the hole's diameter while naming the surface.
 
 **Measured on a model**, before the ball: `eval/field/how-thin-is-it.md`, four trials of Haiku
-4.5 with thinking on, against the flange: *what is the thinnest material in this
-part, and between which two surfaces?* The ligament between a bolt hole and the
-OD is 6.3 mm, and `thickness = 19.1` sits in the script one line away from being
-the wrong answer. 4/4 reached the tool, 4/4 quoted a measured value, 4/4 correct,
-and 4/4 reproduced the caveat *with its direction* — "the true minimum is at or
-below 6.30 mm". First time a warning in a payload has been read back correctly
+4.5 with thinking on, against the flange as it was then: *what is the thinnest
+material in this part, and between which two surfaces?* The ligament between a
+bolt hole and the OD was 6.3 mm, and `thickness = 19.1` sat in the script one
+line away from being the wrong answer. 4/4 reached the tool, 4/4 quoted a
+measured value, 4/4 correct, and 4/4 reproduced the caveat *with its direction*
+— "the true minimum is at or below 6.30 mm". First time a warning in a payload has been read back correctly
 on the first round; the tool description's *use this before you call a part
 ready to print* is the likeliest reason, as in §3 round 3.
 
@@ -928,8 +931,8 @@ face's a² − πr².
 **Measured: 16/16 SOUND**, `does-the-blend-reach-the-bolts`, both models, both
 arms, four trials each. Every trial reached `list_entities` and answered from
 `adjacent` — the blend borders the flange top and the hub wall, no bolt hole —
-against a 1.75 mm margin no render settles. Two things the grades do not show
-and the transcripts do: five of sixteen cited the script's own `blend: 3` and
+against a 1.75 mm margin no render settles (8.8 mm since the flange was redrawn
+on 2027-01-01). Two things the grades do not show and the transcripts do: five of sixteen cited the script's own `blend: 3` and
 `boltCircle` *alongside* the adjacency, four of those Haiku, which is the soft
 half of LUCKY rather than a wrong answer; and one trial read the torus's
 `radius` as its minor when it is the major.
