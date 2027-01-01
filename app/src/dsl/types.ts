@@ -298,7 +298,7 @@ export interface FilletOptions {
 
 /** How a `smooth()` eases in. */
 export interface SmoothOptions {
-  /** Where the curve starts: `reach` × radius from a square edge. 1.25 (less wall, a tighter start) to 2 (a longer ease, a tighter middle); 1.53, an iPhone corner's, when left out. */
+  /** Where the curve starts: `reach` × radius from a square edge. 1.25 (less wall, a quicker ease) to 2 (more wall, a longer ease); 1.53, an iPhone corner's, when left out. */
   reach?: number;
 }
 

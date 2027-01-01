@@ -1,11 +1,11 @@
 use super::*;
 
-/// What a person means by a smooth corner, read off the rim of one: it starts
-/// 1.53 R out, as a phone's does, its middle is the middle of fillet(R)'s arc, and its curvature
-/// rises once and falls once. The G2 check alone passes a section with two humps
-/// and a dip between them, as `smooth()` once built.
+/// What a person means by a smooth corner, read off the rim of one: a phone's.
+/// It starts 1.53 R out, its middle is the middle of fillet(R)'s arc, and its
+/// curvature climbs once, holds still and falls once. The G2 check alone passes
+/// a section with two humps and a dip between them, as `smooth()` once built.
 #[test]
-fn a_smooth_corner_is_as_round_as_the_fillet_and_bends_once() {
+fn a_smooth_corner_is_a_phones() {
     let corner = |recipe: &str| {
         let doc: Doc = serde_json::from_str(&format!(
             r#"{{ "root": 1, "nodes": [
@@ -53,8 +53,16 @@ fn a_smooth_corner_is_as_round_as_the_fillet_and_bends_once() {
     };
     let turn: Vec<f64> = (0..24).map(|k| (heading_at((k as f64 + 1.0) / 24.0) - heading_at(k as f64 / 24.0)).abs()).collect();
     let most = turn.iter().cloned().fold(0.0, f64::max);
-    assert!(turn[0] < 0.1 * most && turn[23] < 0.1 * most, "it leaves the wall at once: {turn:.3?}");
-    assert!(turn[10..14].iter().all(|t| *t > 0.9 * most), "the curvature sags in the middle: {turn:.3?}");
+    assert!(turn[0] < 0.05 * most && turn[23] < 0.05 * most, "it leaves the wall at once: {turn:.3?}");
+    assert!(turn[9..15].iter().all(|t| *t > 0.97 * most), "no arc in the middle: {turn:.3?}");
+    assert!((most * 24.0 / length * 4.0 - 1.074).abs() < 0.02, "the phone's arc bends 1.074/R, this {:.3}", most * 24.0 / length * 4.0);
+
+    // Where the pieces of an iOS corner of radius 1 meet, and its middle.
+    for [x, y] in [[0.66993, 0.06550], [0.63149, 0.07491], [0.29151, 0.29151], [0.07491, 0.63149], [0.06550, 0.66993]] {
+        let phone = DVec3::new(4.0 * x, 4.0 * y, 0.0);
+        let gap = smooth.iter().map(|p| p.distance(phone)).fold(f64::INFINITY, f64::min);
+        assert!(gap < 0.03, "{gap:.4} mm from the phone's corner at {phone}");
+    }
 }
 
 /// A box's four vertical edges run face to face and build curvature

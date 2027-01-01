@@ -1,14 +1,14 @@
 {
   "name": "smooth-on-a-slope",
   "script": "eval/scripts/smooth-on-a-slope.js",
-  "why": "Two edges that are not square in one smooth: 60 degrees inside and 120. The start of a smooth goes with the turn of its edge (1.53 r tan(turn/2), 7.950 mm and 2.650 mm for r = 3), and so does its depth. 11928.272 is worked out from the section's control points at each angle, before the kernel was asked; a section sized for a square edge misses it.",
+  "why": "Two edges that are not square in one smooth: 60 degrees inside and 120. The start of a smooth goes with the turn of its edge (1.53 r tan(turn/2), 7.950 mm and 2.650 mm for r = 3), and so does its depth. 11930.891 is worked out from the section's control points at each angle, before the kernel was asked; a section sized for a square edge misses it.",
   "brep": {
     "size": [
-      55.049,
+      55.091,
       30.0,
       10.0
     ],
-    "volume_mm3": 11928.272,
+    "volume_mm3": 11930.891,
     "bodies": 1,
     "voids": 0,
     "watertight": true,

@@ -279,6 +279,23 @@ class ParcadEdgeTreatment {
     return rails;
   }
 
+  // How far a blend's edge runs off the faces it bounds, mm, at worst: the
+  // tolerance the kernel gave the edge, which is the distance it measured. A
+  // solid whose blend stopped short of the face that ends it is still valid to
+  // BRepCheck, with that distance written here. Zero for a chamfer or before build.
+  double widest_edge_gap() {
+    if (!fillet_ || !fillet_->IsDone()) return 0.;
+    double widest = 0.;
+    for (const TopoDS_Edge& treated : treated_) {
+      for (const TopoDS_Shape& generated : fillet_->Generated(treated)) {
+        for (TopExp_Explorer around(generated, TopAbs_EDGE); around.More(); around.Next()) {
+          widest = std::max(widest, BRep_Tool::Tolerance(TopoDS::Edge(around.Current())));
+        }
+      }
+    }
+    return widest;
+  }
+
   const TopoDS_Shape& result() {
     return fillet_ ? fillet_->Shape() : chamfer_->Shape();
   }

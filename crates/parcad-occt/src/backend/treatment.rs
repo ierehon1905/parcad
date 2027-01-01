@@ -456,42 +456,18 @@ pub(in crate::backend) fn apply_treatment(
         }
     }
     if let TreatmentKind::Fillet(radius, BlendContinuity::Curvature { .. }) = kind {
-        let join = treatment.join_continuity();
-        breadcrumb(&format!(
-            "smooth node {id} ({label}): {} rail(s), {:.2e}° between normals, curvature step {:.2e}/mm",
-            join.rails, join.angle_deg, join.curvature_jump_per_mm
-        ));
-        if join.rails == 0 {
-            bail!(
-                "node {id} ({label}) smooths {count} edge(s) by {radius} mm, and the kernel's \
-                 history names no edge where a blend meets the face it was rolled on, so \
-                 whether it is curvature-continuous cannot be measured. This is a kernel \
-                 defect; fillet() these edges, and please report the script."
-            );
-        }
-        if join.angle_deg > SMOOTH_TANGENT_TOLERANCE_DEG {
-            bail!(
-                "node {id} ({label}) smooths {count} edge(s) by {radius} mm, and the blend \
-                 built is not even tangent to the faces it joins: their normals differ by \
-                 {:.3}° at worst along its {} rail(s). Reduce the radius, or select fewer edges.",
-                join.angle_deg, join.rails
-            );
-        }
-        let allowed = SMOOTH_CURVATURE_TOLERANCE / radius;
-        if join.curvature_jump_per_mm > allowed {
-            bail!(
-                "node {id} ({label}) smooths {count} edge(s) by {radius} mm, and the blend \
-                 built is not curvature-continuous: its curvature steps by {:.3e}/mm where \
-                 it meets the part, {:.1}% of the 1/R = {:.4}/mm a fillet would step by, \
-                 measured along {} rail(s). A smooth() is held to {:.0e}/mm here. Reduce the \
-                 radius, or fillet() these edges.",
-                join.curvature_jump_per_mm,
-                100.0 * join.curvature_jump_per_mm * radius,
-                1.0 / radius,
-                join.rails,
-                allowed
-            );
-        }
+        let join = match measured_smooth(&mut treatment, radius) {
+            Ok(join) => join,
+            Err(fault) => bail!(
+                "node {id} ({label}) smooths {count} edge(s) by {radius} mm, and {fault}{measured}",
+                measured = repair_sentence(
+                    &probe_below(&input, &selected.edges, size, treat, before, &stage),
+                    "these edges",
+                    noun,
+                    &kind.reduce(),
+                ),
+            ),
+        };
         record(Measured {
             curvature_jump_per_mm: Some(join.curvature_jump_per_mm),
             ..Measured::default()

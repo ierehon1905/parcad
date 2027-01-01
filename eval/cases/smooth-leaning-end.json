@@ -1,0 +1,13 @@
+{
+  "name": "smooth-leaning-end",
+  "script": "eval/scripts/smooth-leaning-end.js",
+  "why": "A short edge whose ends lean along it. The kernel ran a blend past its edge by a share of the edge's length, so here the surface stopped short of the ends and the solid was valid and 10 mm3 wrong, 16679.67 (vendor/occt-sys/patches/0054). 16689.78 is the same wedge smoothed while 400 mm long and cut to the leaning ends after, where the blend has all the length it wants.",
+  "brep": {
+    "volume_mm3": 16689.78,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 6,
+    "curvature_jump_per_mm": 1e-6
+  }
+}

@@ -62,6 +62,7 @@ pub(crate) mod ffi {
             angle_deg: &mut f64,
             curvature_jump_per_mm: &mut f64,
         ) -> usize;
+        fn widest_edge_gap(self: Pin<&mut ParcadEdgeTreatment>) -> f64;
         fn result(self: Pin<&mut ParcadEdgeTreatment>) -> &TopoDS_Shape;
         fn input(self: &ParcadEdgeTreatment) -> &TopoDS_Shape;
         fn generated(

@@ -1575,6 +1575,12 @@ impl Treatment {
         JoinContinuity { angle_deg, curvature_jump_per_mm, rails }
     }
 
+    /// How far a blend's edge runs off the faces it bounds, mm, at worst, as the
+    /// kernel measured it. Zero for a chamfer.
+    pub fn widest_edge_gap(&mut self) -> f64 {
+        self.history.pin_mut().widest_edge_gap()
+    }
+
     pub fn modified_edge(&mut self, edge: &Edge) -> Vec<Edge> {
         super::boolean_shape::edges(
             self.history

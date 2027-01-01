@@ -158,6 +158,12 @@ pub(in crate::backend) const SMOOTH_TANGENT_TOLERANCE_DEG: f64 = 0.05;
 /// to show a kink.
 pub(in crate::backend) const SMOOTH_CURVATURE_TOLERANCE: f64 = 0.01;
 
+/// How far an edge of a `smooth()` blend may run off the faces it bounds, mm.
+/// The edges the kernel draws measure 1e-4 and below; a blend that stopped
+/// short of the face that ends it measures 0.01 and up, in a solid that is
+/// valid to every other check and has the wrong volume.
+pub(in crate::backend) const SMOOTH_EDGE_GAP_MM: f64 = 1e-3;
+
 /// Where three or more of the edges a `smooth()` selects meet, as a sentence
 /// naming the first such corner, or `None` when every vertex has at most two.
 /// A closed edge, a hole's rim, has no corner and does not count.

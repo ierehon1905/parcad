@@ -8,7 +8,7 @@
 //! This code runs only inside the worker process. It is allowed to die.
 
 use anyhow::{bail, Result};
-use opencascade::primitives::{BlendContinuity, Treatment, Unification};
+use opencascade::primitives::{BlendContinuity, JoinContinuity, Treatment, Unification};
 use parcad_core::selectors::Dihedral;
 use std::collections::HashMap;
 use glam::{DMat3, DVec3};

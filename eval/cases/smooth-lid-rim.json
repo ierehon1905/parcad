@@ -1,0 +1,18 @@
+{
+  "name": "smooth-lid-rim",
+  "script": "eval/scripts/smooth-lid-rim.js",
+  "why": "Two smoothed edges meeting at each corner of a lid. Both blends leave the top along it, so the general intersection cannot tell them apart where their line begins; at this radius the line it drew crossed the blend and the part was refused, and at 2 mm it came out valid with 5 percent too little taken off (vendor/occt-sys/patches/0053). 21545.491 is worked out apart from the kernel: the section's area times the rim, less what the sweeps share at the four mitres.",
+  "brep": {
+    "size": [
+      50.0,
+      36.0,
+      12.0
+    ],
+    "volume_mm3": 21545.491,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 10,
+    "curvature_jump_per_mm": 1e-6
+  }
+}

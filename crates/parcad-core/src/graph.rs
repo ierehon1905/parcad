@@ -77,11 +77,11 @@ pub struct FilletRecipe {
 }
 
 impl FilletRecipe {
-    /// Where a phone's corner starts, and room enough for the curvature to be one
-    /// hill (docs/ARCHITECTURE.md, "Edge treatments are a feature family").
+    /// Where a phone's corner starts, and room enough to ease in, run along an arc
+    /// and ease out (docs/ARCHITECTURE.md, "Edge treatments are a feature family").
     pub const REACH: f64 = 1.53;
-    /// Below the first the curvature sags by more than a fifth in the middle,
-    /// two bands in a reflection; past the second the blend comes to a point.
+    /// Below the first the curvature overshoots and sags between its eases, two
+    /// bands in a reflection; past the second the eases leave little arc between them.
     pub const REACHES: std::ops::RangeInclusive<f64> = 1.25..=2.0;
 
     pub fn is_default(recipe: &Self) -> bool {

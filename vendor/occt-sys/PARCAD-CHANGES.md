@@ -268,14 +268,15 @@ so a wrong corner is refused rather than built. Not yet offered upstream.
 `ChFi3d_FilletShape`, `ChFi3d_CurvatureContinuous`, behind parcad's
 `.smooth()`. The fillet keeps the rolling ball's contact lines, walking,
 extremities and corners; only the cross-section changes, from the circle to
-the septic Bezier that leaves each contact point along the circle's tangent
+the Bezier that leaves each contact point along the circle's tangent
 with the face's own normal curvature in that direction, so the blend is G2 to
 its faces where a fillet is G1 (Pegna and Wolter's linkage curve theorem is why
 one transverse direction suffices). `SetSectionReach` puts the section's middle
 on the arc a ball that many times smaller would roll: `.smooth(r)` rolls a ball
 of 1.53 r, so the blend is as round as `fillet(r)` and starts 1.53 times further
-out. Until 2027-01-01 it was a quintic between the contact lines of r itself,
-G2 by measure and wrong to the eye: two humps of curvature with a dip between.
+out, eases in, runs along an arc and eases out. Until 2027-01-01 it was a quintic
+between the contact lines of r itself, G2 by measure and wrong to the eye: two
+humps of curvature with a dip between.
 `BlendFunc_ConstRad` builds the section and its two derivatives along the
 spine as central differences of the pole function at contact data carried to
 first and second order, exact to O(h²); the shape travels on
@@ -583,3 +584,12 @@ that: a wall tangent to the inside of a ring, or to its flat side.
 
 `patches/0050`: a boolean looked at other faces of a part that had been drawn than of one that
 had not, so an edit in a worker that keeps its parts could end in other bits than a new worker's.
+
+`patches/0053`: a smoothed edge sharper than about 27° ended on a flat face along a line that
+missed by millimetres, and the solid was called valid. It came up when a longer section made the
+mesh refuse what an older one had let through with the wrong volume. Two smoothed edges that
+meet at a corner went the same way: whether a lid built, and to the right volume, went by its
+radius.
+
+`patches/0054`: the same silence with another cause. A short edge with a leaning end was given
+a blend too short to reach it, 10 mm³ wrong on a part 10 mm tall, and the solid was valid.

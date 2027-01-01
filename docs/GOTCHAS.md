@@ -543,7 +543,7 @@ the radius wide, and a part that took `fillet(4)` may refuse `smooth(4)`; the
 refusal gives the distance and the largest radius that built. On other edges the
 distance is 1.53 × r × tan(turn / 2): 10.6 mm for r = 4 where the walls meet at
 60°, 3.53 mm where they meet at 120°. `smooth(4, { reach: 1.25 })` starts at 5 mm
-and bends more tightly where it begins.
+and eases in more quickly.
 
 ### A smoothed three-edge corner is not even tangent
 

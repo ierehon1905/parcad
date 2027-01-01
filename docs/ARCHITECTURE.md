@@ -526,18 +526,21 @@ corner policies. Unsupported but valid recipes are rejected by the exact backend
 rather than being accepted and ignored.
 
 The G2 blend is a section law inside OpenCASCADE's own fillet machinery
-(`vendor/occt-sys/patches/0006`): a septic between the rolling ball's contact
+(`vendor/occt-sys/patches/0006`): a Bezier between the rolling ball's contact
 lines whose curvature at each contact point is the face's own and starts with no
-rate of change. `smooth(r)` is as round as `fillet(r)`: its middle is the middle
-of that fillet's arc. It starts `reach` times further out, 1.53 unless the script
+rate of change. It is a phone's corner: it eases in, runs along an arc, and eases
+out. `smooth(r)` is as round as `fillet(r)`: its middle is the middle of that
+fillet's arc. It starts `reach` times further out, 1.53 unless the script
 says otherwise, by rolling a ball of 1.53 r, and that room is what lets the
-curvature rise and fall once. Started where the arc starts, a G2 section has to
-climb to 1.31/r, sag to 0.84/r and climb again, which shows as two bands in a
-reflection; that is what `smooth()` built until 2027-01-01, and a part saved
+curvature climb once, hold still and fall once. Started where the arc starts, a G2
+section has to climb to 1.31/r, sag to 0.84/r and climb again, which shows as two
+bands in a reflection; that is what `smooth()` built until 2027-01-01, and a part saved
 before then changes when it is built again. 1.53 is where a phone's corner starts,
-which people ask for by name; `smooth()` passes within 0.6 % of r of that corner,
-0.024 mm at r = 4. Its top is 1.16/r on a square edge where the phone's is flat at
-1.07/r, and it stays one hill from 15° to 172° between the faces. After building,
+which people ask for by name; `smooth()` passes within 0.4 % of r of that corner,
+0.014 mm at r = 4, and its arc bends 1.073/r on a square edge where the phone's
+bends 1.074/r. The phone's is three curves with a short straight between them, and
+this is one, so nothing shows where they would join. It stays one hill to
+within 0.6 % from 15° to 172° between the faces. After building,
 `backend.rs` measures the angle and the step in normal curvature between every blend and the face it was rolled on, along every rail,
 and refuses anything that is not tangent or steps by more than 1 % of 1/R; the
 number is the reply's `curvature_jump_per_mm`. Where three or more smoothed

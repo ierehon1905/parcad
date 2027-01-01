@@ -5,7 +5,7 @@ What it adds
   the rolling ball of the given radius, so everything upstream of the section
   (the walking, the extremities, the corners and the topology) is untouched;
   only the cross-section changes. Where the circle meets each face with
-  curvature 1/R against the face's own, the new section is the septic Bezier
+  curvature 1/R against the face's own, the new section is a Bezier
   that leaves each contact point along the circle's tangent with the face's
   normal curvature in that direction, so the blend is G2 to its faces (Pegna &
   Wolter's linkage curve theorem: two surfaces tangent along a curve are
@@ -16,14 +16,17 @@ What it adds
   SetSectionReach says how much further out than a circle the section starts:
   its middle is that of the arc a ball Reach times smaller would roll in the
   same corner. To round a corner as an arc of radius r does, ask for the ball
-  Reach * r. At Reach 1 the section has to turn through the whole angle within
-  the arc's own length, and no section does that gently: its curvature climbs
-  to 1.78/r over a tenth of the blend, sags to 0.67/r in the middle and climbs
-  again, two bands in a reflection where the eye expects one. At 1.5 it is one
-  hill, 1.14/r at the top, and climbs seven times slower. The rounded corner of
-  a phone's screen, which is what people have in mind when they ask for this,
-  starts 1.53 r out and is 1.07/r at the top; this section passes within
-  0.006 r of it when it starts there too.
+  Reach * r. The rounded corner of a phone's screen, which is what people have
+  in mind when they ask for this, starts 1.53 r out, eases in, runs along an arc
+  of 1.074/r and eases out, in three curves with a short straight where they
+  join. At Reach 1.53 this section does the same in one Bezier of degree 9: on a
+  square corner its curvature climbs once, holds 1.073/r and falls once, and it
+  passes within 0.0035 r of the phone's. At Reach 1 it would have to turn through
+  the whole angle within the arc's own length, and no section does that gently.
+
+  Where the poles go is CurvatureContinuousShape: the ends are exact (curvature
+  and its rate), the middle is exact, and the rest is a fit whose sixteen numbers
+  and target are in its comment.
 
   BlendFunc_ConstRad builds the section (BlendFunc_CurvatureContinuous) and
   its first and second derivatives along the spine as central differences
@@ -42,32 +45,30 @@ How it was measured
   (the rails), sampled 33 times, the normal angle and the jump in normal
   curvature between the blend and the face, both faces' second derivative
   taken along one transverse direction against one reference normal; and along
-  the section halfway down the blend, its curvature at 2000 points. Reach 1.5,
-  r the radius of the arc it stands for:
-  - box 40 x 30 x 10, the four vertical edges, r = 4: valid, no shell fault,
-    no gap; rails G1 to 0 deg, curvature jump 5.6e-17 /mm where the circular
-    fillet's is 0.25 /mm (= 1/r); one hill of 1.138/r; the middle on the arc's
-    to 1e-4 mm. Volume 11854.08 against the circular 11862.65 mm^3.
-  - the box's four top edges (two-edge corners), r = 2: valid, 1.4e-15.
-  - a dia. 12 boss on a 40 x 40 x 4 plate, its concave root circle, r = 4 and
-    r = 2, its convex rim, and both together: valid, 1.2e-13 /mm or better,
-    4.2e-4 deg at the cylinder, one hill of 1.138/r.
-  - a dia. 12 bar half buried along the plate, its two straight root
-    generators, r = 2, where the matched curvature is 1/6 on the cylinder
-    side and 0 on the plate: valid, 3.7e-15 /mm.
-  - one edge of a prism at interior angles from 15 to 172 deg, r = 2: valid,
-    2e-15 /mm or better, one hill each, 2.38/r at 15 deg and 1.07/r at 172.
-  - a dia. 16 tube leaning 20 and 55 deg out of a plate, r = 2, where the
-    angle between the faces changes all the way round: valid, 3.5e-6 /mm.
-  - the same with -ffp-contract=off, as on x86-64: the same volumes.
+  a smoothed corner's rim, how it turns. Reach 1.53, r the radius of the arc it
+  stands for:
+  - box 40 x 30 x 10, the four vertical edges, r = 4: the volume is the one the
+    poles integrate to, 11857.313 mm^3 (the circular fillet's is 11862.65); the
+    rim runs through the five points where the pieces of the phone's corner meet,
+    within 0.03 mm, and bends 1.07/r over its middle fifth.
+  - 100 parts: a tube leaning 5 to 65 deg out of a plate, r 1 to 4; a dia. 12 bar
+    lying in a plate at three depths, r 1 to 3.5, Reach 1.25, 1.53 and 2; bosses
+    of dia. 3 to 30, r 1 to 6; one edge of a prism at interior angles from 15 to
+    170 deg; a disc cut across; two pipes meeting. With 0053, 96 are built. The
+    curvature step at the rails is at or under 1e-6 /mm in 75 of them. The other
+    21 are all leaning tubes and crossing pipes, where the angle between the
+    faces changes along the edge: 1.1e-4 /mm at worst, a 6 mm pipe on a 28 mm one.
+  - the correction for a curved face must not move the section towards the other
+    face. One that did dipped 1e-4 r under it, and a bar at Reach 2 and a tube
+    leaning 20 deg came out as surfaces crossing themselves.
   - all twelve box edges (three-edge corners), measured at Reach 1 with the
-    quintic this section replaced: valid solid, but the generic corner patch
+    quintic this section first was: valid solid, but the generic corner patch
     meets the blends at 2.78 deg and a curvature jump of 12.9 /mm where the
     circular case's spherical patch meets its cylinders at 8.5e-7 deg. The
     caller must refuse a vertex where three such edges meet; OCCT's corner
     construction is not changed here.
-  The circular shapes are unchanged: the harness read 1/R at every rail of
-  every control, and the same volumes, faces and validity as before.
+  The circular shapes are unchanged: 1/R at every rail of every control, and the
+  same volumes, faces and validity as before.
 
 Upstream status
   Not yet offered upstream. It is additive (a new enum value in three
@@ -75,7 +76,6 @@ Upstream status
   section itself) and would be a candidate once the three-edge corner has
   a G2 construction of its own.
 
-diff --color -ru a/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.cxx b/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.cxx
 diff --color -ru a/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.cxx b/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.cxx
 --- a/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.cxx
 +++ b/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.cxx
@@ -96,35 +96,36 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_M
 diff --color -ru a/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.hxx b/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.hxx
 --- a/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.hxx
 +++ b/src/ModelingAlgorithms/TKFillet/BRepFilletAPI/BRepFilletAPI_MakeFillet.hxx
-@@ -200,6 +200,10 @@
+@@ -199,6 +199,10 @@
+ 
    //! Assigns FShape as the type of fillet shape built by this algorithm.
    Standard_EXPORT void SetFilletShape(const ChFi3d_FilletShape FShape);
- 
++
 +  //! Sets how far curvature-continuous sections reach
 +  //! (ChFi3d_FilBuilder::SetSectionReach).
 +  Standard_EXPORT void SetSectionReach(const double Reach);
-+
+ 
    //! Returns the type of fillet shape built by this algorithm.
    Standard_EXPORT ChFi3d_FilletShape GetFilletShape() const;
- 
 diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc.cxx b/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc.cxx
 --- a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc.cxx
 +++ b/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc.cxx
-@@ -84,6 +84,13 @@
+@@ -84,6 +84,14 @@
        Degree  = 1;
      }
      break;
 +    case BlendFunc_CurvatureContinuous: {
-+      // A septic Bezier: position, tangent, curvature and its rate at both ends.
-+      NbPoles = 8;
++      // A Bezier: position, tangent, curvature and its rate at both ends, and two
++      // poles that flatten the top between them.
++      NbPoles = 10;
 +      NbKnots = 2;
-+      Degree  = 7;
++      Degree  = 9;
 +    }
 +    break;
    }
  }
  
-@@ -103,7 +110,8 @@
+@@ -103,7 +111,8 @@
    switch (SShape)
    {
      case BlendFunc_Polynomial:
@@ -137,10 +138,11 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc.cxx b/src
 diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.cxx b/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.cxx
 --- a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.cxx
 +++ b/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.cxx
-@@ -40,6 +40,177 @@
+@@ -39,7 +39,203 @@
+ #include <Standard_TypeDef.hxx>
  
  #define Eps 1.e-15
- 
++
 +//=======================================================================
 +// function : SectionCurvature
 +// purpose  : The curvature a planar section curve leaving S at (U, V)
@@ -193,55 +195,73 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
 +}
 +
 +//=======================================================================
-+// function : CurvatureContinuousLeg
-+// purpose  : How far d along the tangent the second pole stands from each
-+//           contact point, for a ball of radius R whose contact points are
-+//           phi apart and a section of the given reach. The third stands
-+//           3d/2 along it and the fourth 9d/4.
++// class    : CurvatureContinuousShape
++// purpose  : Where the poles of the curvature-continuous section stand, for a
++//           ball of radius R whose contact points are Phi apart and a section
++//           of the given reach. It is a Bezier of degree 9 that eases in, runs
++//           along an arc and eases out as the corner of a phone's screen does,
++//           in one piece.
 +//
-+//           The section's middle is that of the arc a ball of radius
-+//           R / Reach would roll in the same corner. A septic has its middle
-+//           at the poles weighted 1, 7, 21, 35 from each end over 128; with
-+//           the tangents meeting R tan(h) from each contact point, h = phi / 2,
-+//           and the small arc's middle (R / Reach) (1 / cos(h) - 1) from there,
++//           The section's middle stands Lead / 2 along each tangent from the
++//           middle of the chord. It is that of the arc a ball of radius
++//           R / Reach would roll in the same corner, whose tangents meet
++//           R tan(h) from each contact point, h = Phi / 2:
 +//
-+//             d = (256/469) R tan(phi/4) (1 + (1 - 1/Reach) / cos(h)).
++//             Lead = R tan(Phi/4) (1 + (1 - 1/Reach) / cos(h)).
 +//
-+//           The ratios 1, 3/2, 9/4 were picked among those that keep the
-+//           curvature one hill at every angle, Reach 1.5: even steps (1, 2, 3)
-+//           climb a little slower and to a sharper top, closer ones sag in
-+//           the middle where the faces meet at a shallow angle.
++//           The second, third and fourth poles stand D1, D2 and D3 along the
++//           tangent and the fifth HalfTop times the chord from its middle. Each
++//           is a fraction of Lead, or of half the chord, linear in cos(h) and
++//           in 1/Reach. The sixteen numbers are a least-squares fit, for Phi
++//           from 8 to 165 deg and Reach from 1.25 to 2, to the section whose
++//           curvature climbs as u^3.8 (4.8 - 3.8 u) over each ease and holds
++//           still between. Top is then what keeps the middle where it was said
++//           to be: a Bezier of degree 9 has it at the poles weighted 1, 9, 36,
++//           84, 126 from each end over 512.
 +//
-+//           At Reach 1 that is the ball's own arc. Above it the section
-+//           starts further out than the arc it replaces and so bends at a
-+//           gentler rate. Up to a Reach of 2.5, 9d/4 stays short of where the
-+//           tangents meet, so the control polygon is convex and the section
-+//           between two planes has no inflection. The
-+//           tangents of an arc near half a turn meet nowhere near, and cos(h)
-+//           is held off zero there.
++//           Lift and Slide keep the climb even where a face is curved, per unit
++//           of its curvature: the fifth pole on its side rises by Lift towards
++//           the centre, and the one on the other side slides by Slide along the
++//           other face. It must not move towards that face, or the section dips
++//           under it.
++//
++//           The tangents of an arc near half a turn meet nowhere near, and
++//           cos(h) is held off zero there.
 +//=======================================================================
-+static double CurvatureContinuousLeg(const double R, const double Phi, const double Reach)
++struct CurvatureContinuousShape
 +{
-+  const double cosh = std::max(0.05, std::cos(Phi / 2.));
-+  return (256. / 469.) * R * std::tan(Phi / 4.) * (1. + (1. - 1. / Reach) / cosh);
-+}
++  double D1, D2, D3, HalfTop, Top, Lift, Slide;
++
++  CurvatureContinuousShape(const double R, const double Phi, const double Reach)
++  {
++    const double c    = std::max(0.05, std::cos(Phi / 2.));
++    const double q    = 1. / Reach - 1. / 1.53;
++    const double Lead = R * std::tan(Phi / 4.) * (1. + (1. - 1. / Reach) / c);
++    D1                = Lead * (0.722 - 1.750 * q - 0.335 * c + 1.726 * q * c);
++    D2                = Lead * (0.886 + 0.734 * q - 0.191 * c - 1.739 * q * c);
++    D3                = Lead * (1.016 - 0.991 * q - 0.336 * c + 0.120 * q * c);
++    HalfTop           = 0.316 - 0.194 * q - 0.217 * c + 0.064 * q * c;
++    Top               = (256. * Lead - 9. * D1 - 36. * D2 - 84. * D3) / 252.;
++    Lift              = 0.30 * Lead * Lead;
++    Slide             = 0.45 * Lead * Lead;
++  }
++};
 +
 +//=======================================================================
 +// function : CurvatureContinuousPoles
 +// purpose  : The curvature-continuous section between the rolling ball's
-+//           contact points: a septic Bezier that leaves each point along
-+//           the circle's own tangent, with the face's normal curvature in
-+//           that direction (SectionCurvature) and no rate of change of it.
++//           contact points: a Bezier that leaves each point along the
++//           circle's own tangent, with the face's normal curvature in that
++//           direction (SectionCurvature) and no rate of change of it.
 +//
 +//           E1 and E2 point from the ball's centre to the contact points,
 +//           NP is the section plane's normal, as GeomFill::GetCircle takes
 +//           them; none need be unit, which is what lets Section
 +//           differentiate this by perturbing its arguments.
 +//
-+//           The second, third and fourth poles stand d, 3d/2 and 9d/4 along
-+//           the tangent (CurvatureContinuousLeg), the last two offset from it
-+//           by c and 6c/5, c = (7/6) kappa d^2: the curvature of a Bezier's
-+//           end is kappa and its derivative there zero.
++//           The third and fourth poles are offset from the tangent so that the
++//           curvature at the end is kappa and its derivative there zero:
++//           by (9/8) kappa D1^2 and kappa D1 ((27/7) D2 - (243/56) D1).
 +//=======================================================================
 +static void CurvatureContinuousPoles(const Adaptor3d_Surface&    S1,
 +                                     const double                U1,
@@ -260,7 +280,7 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
 +{
 +  const gp_Vec n1 = E1.Normalized(), n2 = E2.Normalized(), nz = NP.Normalized();
 +  const double cosphi = std::max(-1., std::min(1., n1.Dot(n2)));
-+  const double d      = CurvatureContinuousLeg(R, std::acos(cosphi), Reach);
++  const CurvatureContinuousShape shape(R, std::acos(cosphi), Reach);
 +
 +  // The tangents along the section, each pointing towards the other end.
 +  const gp_Vec chord(Pts1, Pts2);
@@ -276,20 +296,27 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
 +  }
 +  // In-plane normals towards the centre, the side the section bends to.
 +  const gp_Vec m1 = n1.Reversed(), m2 = n2.Reversed();
-+  const double c1 = (7. / 6.) * SectionCurvature(S1, U1, V1, t1, m1) * d * d;
-+  const double c2 = (7. / 6.) * SectionCurvature(S2, U2, V2, t2, m2) * d * d;
++  const double k1 = SectionCurvature(S1, U1, V1, t1, m1);
++  const double k2 = SectionCurvature(S2, U2, V2, t2, m2);
++  const double c  = (9. / 8.) * shape.D1 * shape.D1;
++  const double e  = shape.D1 * ((27. / 7.) * shape.D2 - (243. / 56.) * shape.D1);
++
++  const gp_Pnt middle = Pts1.Translated(0.5 * chord + shape.Top * (t1 + t2));
++  const gp_Vec aside  = (0.5 * shape.HalfTop) * chord;
 +
 +  const int low = Poles.Lower();
 +  Poles(low)     = Pts1;
-+  Poles(low + 1) = Pts1.Translated(d * t1);
-+  Poles(low + 2) = Pts1.Translated(1.5 * d * t1 + c1 * m1);
-+  Poles(low + 3) = Pts1.Translated(2.25 * d * t1 + 1.2 * c1 * m1);
-+  Poles(low + 4) = Pts2.Translated(2.25 * d * t2 + 1.2 * c2 * m2);
-+  Poles(low + 5) = Pts2.Translated(1.5 * d * t2 + c2 * m2);
-+  Poles(low + 6) = Pts2.Translated(d * t2);
-+  Poles(low + 7) = Pts2;
++  Poles(low + 1) = Pts1.Translated(shape.D1 * t1);
++  Poles(low + 2) = Pts1.Translated(shape.D2 * t1 + (c * k1) * m1);
++  Poles(low + 3) = Pts1.Translated(shape.D3 * t1 + (e * k1) * m1);
++  Poles(low + 4) = middle.Translated((shape.Lift * k1) * m1 - (shape.Slide * k2) * t1 - aside);
++  Poles(low + 5) = middle.Translated((shape.Lift * k2) * m2 - (shape.Slide * k1) * t2 + aside);
++  Poles(low + 6) = Pts2.Translated(shape.D3 * t2 + (e * k2) * m2);
++  Poles(low + 7) = Pts2.Translated(shape.D2 * t2 + (c * k2) * m2);
++  Poles(low + 8) = Pts2.Translated(shape.D1 * t2);
++  Poles(low + 9) = Pts2;
 +}
-+
+ 
 +//=======================================================================
 +// function : DerivativeStep
 +// purpose  : A parameter step along the spine that moves every argument of
@@ -315,21 +342,21 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
  //=================================================================================================
  
  BlendFunc_ConstRad::BlendFunc_ConstRad(const occ::handle<Adaptor3d_Surface>& S1,
-@@ -124,6 +295,13 @@
+@@ -122,6 +318,13 @@
+ void BlendFunc_ConstRad::Set(const BlendFunc_SectionShape TypeSection)
+ {
    mySShape = TypeSection;
- }
- 
++}
++
 +//=================================================================================================
 +
 +void BlendFunc_ConstRad::SetReach(const double Reach)
 +{
 +  myReach = Reach;
-+}
-+
+ }
+ 
  //=======================================================================
- // function : ComputeValues
- // purpose  : OBLIGATORY passage for all calculations
-@@ -1253,9 +1431,21 @@
+@@ -1253,9 +1456,21 @@
  {
    int    low = Tol3d.Lower(), up = Tol3d.Upper();
    double Tol;
@@ -342,8 +369,8 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
 +    // at each end fix its position, tangent, curvature and the rate of that.
 +    // As GeomFill::GetTolerance does for the circle, an angle under about a
 +    // degree is not held to a tangent tolerance.
-+    const double leg = CurvatureContinuousLeg(std::abs(ray1), std::max(minang, 0.02), myReach);
-+    Tol              = (leg + SurfTol) * AngleTol / 2.;
++    const CurvatureContinuousShape shape(std::abs(ray1), std::max(minang, 0.02), myReach);
++    Tol = (shape.D1 + SurfTol) * AngleTol / 2.;
 +    Tol3d.Init(std::min(Tol, SurfTol));
 +    Tol3d(low) = Tol3d(up) = std::min(Tol, BoundTol);
 +    return;
@@ -352,7 +379,7 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
    Tol3d(low + 1) = Tol3d(up - 1) = std::min(Tol, SurfTol);
    Tol3d(low) = Tol3d(up) = std::min(Tol, BoundTol);
  }
-@@ -1264,6 +1454,12 @@
+@@ -1264,6 +1479,12 @@
  
  void BlendFunc_ConstRad::Knots(NCollection_Array1<double>& TKnots)
  {
@@ -365,20 +392,20 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
    GeomFill::Knots(myTConv, TKnots);
  }
  
-@@ -1271,6 +1467,12 @@
+@@ -1271,6 +1492,12 @@
  
  void BlendFunc_ConstRad::Mults(NCollection_Array1<int>& TMults)
  {
 +  if (mySShape == BlendFunc_CurvatureContinuous)
 +  {
-+    TMults(TMults.Lower()) = 8;
-+    TMults(TMults.Upper()) = 8;
++    TMults(TMults.Lower()) = 10;
++    TMults(TMults.Upper()) = 10;
 +    return;
 +  }
    GeomFill::Mults(myTConv, TMults);
  }
  
-@@ -1346,6 +1548,14 @@
+@@ -1346,6 +1573,14 @@
      np.Reverse();
    }
  
@@ -393,7 +420,7 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
    GeomFill::GetCircle(myTConv, ns1, ns2, np, pts1, pts2, std::abs(ray1), Center, Poles, Weights);
  }
  
-@@ -1493,6 +1703,58 @@
+@@ -1493,6 +1728,58 @@
      dnp.Reverse();
    }
  
@@ -452,7 +479,7 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
    if (!istgt)
    {
      return GeomFill::GetCircle(myTConv,
-@@ -1852,6 +2114,49 @@
+@@ -1852,6 +2139,49 @@
      np.Reverse();
      dnp.Reverse();
      d2np.Reverse();
@@ -505,18 +532,18 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.
 diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.hxx b/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.hxx
 --- a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.hxx
 +++ b/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_ConstRad.hxx
-@@ -117,6 +117,11 @@
+@@ -116,6 +116,11 @@
+   //! Sets the type of section generation for the
    //! approximations.
    Standard_EXPORT void Set(const BlendFunc_SectionShape TypeSection);
- 
++
 +  //! Sets how far a curvature-continuous section reaches: its middle is that
 +  //! of the arc a ball Reach times smaller would roll. 1 unless told otherwise;
 +  //! the circular sections take no notice of it.
 +  Standard_EXPORT void SetReach(const double Reach);
-+
+ 
    //! Useful for a quick and approximate visualization of the surface area.
    Standard_EXPORT void Section(const double Param,
-                                const double U1,
 @@ -274,6 +279,7 @@
    double                         distmin;
    BlendFunc_SectionShape         mySShape;
@@ -534,7 +561,7 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/BlendFunc/BlendFunc_SectionSh
  
 +//! How a blend's cross-section is represented. The first three are circles
 +//! in different parameterisations, Linear is a straight line (a chamfer),
-+//! and CurvatureContinuous is a septic between the rolling ball's contact
++//! and CurvatureContinuous is a Bezier between the rolling ball's contact
 +//! points that leaves each face with that face's normal curvature and no rate
 +//! of change, so the blend is G2 to its faces where a circle is only G1.
  enum BlendFunc_SectionShape
@@ -901,18 +928,18 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx 
 diff --color -ru a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.hxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.hxx
 --- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.hxx
 +++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.hxx
-@@ -57,6 +57,11 @@
+@@ -56,6 +56,11 @@
+ 
    //! Sets the type of fillet surface.
    Standard_EXPORT void SetFilletShape(const ChFi3d_FilletShape FShape);
- 
++
 +  //! Sets how far curvature-continuous sections reach: the radius given to an
 +  //! edge is the rolling ball's, and the section's middle is that of the arc a
 +  //! ball Reach times smaller would roll there. 1 unless told otherwise.
 +  Standard_EXPORT void SetSectionReach(const double Reach);
-+
+ 
    //! Returns the type of fillet surface.
    Standard_EXPORT ChFi3d_FilletShape GetFilletShape() const;
- 
 @@ -375,6 +380,7 @@
  
  private:
@@ -930,7 +957,7 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilletShape.hxx
  //! facilitates the implementation of the construction algorithm.
 +//! -   ChFi3d_CurvatureContinuous, a blend that is G2 to the
 +//! faces it joins: it runs between the same contact lines as the
-+//! rolling ball of the given radius, but its section is a quintic
++//! rolling ball of the given radius, but its section is a Bezier
 +//! whose curvature at each contact point equals the face's normal
 +//! curvature there, zero on a plane. It is built only between two
 +//! faces with a constant radius; a contour that needs anything else
@@ -964,10 +991,15 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/ChFiDS/ChFiDS_ErrorStatus.hxx
 diff --color -ru a/src/ModelingAlgorithms/TKFillet/ChFiDS/ChFiDS_FilSpine.cxx b/src/ModelingAlgorithms/TKFillet/ChFiDS/ChFiDS_FilSpine.cxx
 --- a/src/ModelingAlgorithms/TKFillet/ChFiDS/ChFiDS_FilSpine.cxx
 +++ b/src/ModelingAlgorithms/TKFillet/ChFiDS/ChFiDS_FilSpine.cxx
-@@ -47,6 +47,34 @@
+@@ -42,11 +42,39 @@
  
- //=================================================================================================
- 
+ ChFiDS_FilSpine::ChFiDS_FilSpine(const double Tol)
+     : ChFiDS_Spine(Tol)
++{
++}
++
++//=================================================================================================
++
 +void ChFiDS_FilSpine::SetSectionShape(const BlendFunc_SectionShape S)
 +{
 +  mySectionShape = S;
@@ -983,12 +1015,12 @@ diff --color -ru a/src/ModelingAlgorithms/TKFillet/ChFiDS/ChFiDS_FilSpine.cxx b/
 +//=================================================================================================
 +
 +void ChFiDS_FilSpine::SetSectionReach(const double Reach)
-+{
+ {
 +  mySectionReach = Reach;
-+}
-+
-+//=================================================================================================
-+
+ }
+ 
+ //=================================================================================================
+ 
 +double ChFiDS_FilSpine::SectionReach() const
 +{
 +  return mySectionReach;
