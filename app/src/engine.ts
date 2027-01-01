@@ -417,6 +417,8 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
   const bounds = boundsOf(snapshot);
 
   const geometry = geometryOf(result);
+  // A face is held by its number, and this build has numbered them again.
+  S.hoveredFace.value = S.selectedFace.value = undefined;
   S.viewportRef.current?.setGeometry(geometry, bounds);
   for (const name of S.hiddenBodies.value) S.viewportRef.current?.setBodyHidden(name, true);
 
@@ -612,7 +614,7 @@ function discardShownPart() {
   S.visibleEdges.value = [];
   S.visibleVertices.value = [];
   S.lastFaces.value = undefined;
-  S.hoveredFace.value = undefined;
+  S.hoveredFace.value = S.selectedFace.value = undefined;
   S.hoveredEdge.value = undefined;
   S.selectedEdge.value = undefined;
   S.hoveredVertex.value = undefined;

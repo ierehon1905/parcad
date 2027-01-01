@@ -3559,7 +3559,10 @@ that, none of it a case of its own:
 - two holes in one line are measured apart unless one opens into the other, and
   the wider one counts, so a clevis with one lug bored right does not vouch for
   the second;
-- a bushing round the shaft is a fit of its own, and does not fill the hub's.
+- a bushing round the shaft is a fit of its own, and does not fill the hub's;
+- a height the kernel could not cut, or cut without one of the faces it met,
+  may be the widest: the gap is then not measured, and the reply says so. None
+  of the 46 fits in our parts is one (2027-01-01).
 
 `atMost` judges the holes the body is what the hole is for, by at least half of
 the section, and whatever is on the same axis; where it fills none so far, the
@@ -3600,6 +3603,8 @@ the 1.6 mm, and four of them said the part was ready. It now says the part is
 not ready while a gap is wider than anyone asked for. The third row is what
 that could have cost, and the last is why the blunted corner is measured as it
 is: before, all eight called that part not ready for a gap no wall makes.
+On 2027-01-01, after a week of other changes to the reply, the first two rows
+came out the same: 0/8, 8/8 and 8/8.
 
 Asked for a hub, a wheel on a cross-shaped axle and a block on a T-shaped rail,
 with only sizes in the request, the model drew what goes in, by its own sizes

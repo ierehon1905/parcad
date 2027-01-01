@@ -14,6 +14,7 @@ import { computed } from "@preact/signals";
 import { directionLabel, suggestEdgeSelector } from "../edge-selector";
 import { fmt, treatmentForEdge } from "../engine";
 import { suggestVertexSelector } from "../entities";
+import { suggestFaceSelector } from "../face-selector";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
 import { Icon } from "./icons";
@@ -31,8 +32,8 @@ const shown = computed(() => {
   if (vertex) return { kind: "vertex" as const, vertex, hovering: !!S.hoveredVertex.value };
   const edge = S.hoveredEdge.value ?? S.selectedEdge.value;
   if (edge) return { kind: "edge" as const, edge, hovering: !!S.hoveredEdge.value };
-  const face = S.hoveredFace.value;
-  if (face) return { kind: "face" as const, face, hovering: true };
+  const face = S.hoveredFace.value ?? S.selectedFace.value;
+  if (face) return { kind: "face" as const, face, hovering: !!S.hoveredFace.value };
   return undefined;
 });
 
@@ -40,9 +41,7 @@ export function EntityInspector() {
   const target = shown.value;
   if (!target) return null;
 
-  // A face has no selector to offer, so it gets its own short panel rather
-  // than being squeezed into the shape of the other two.
-  if (target.kind === "face") return <FacePanel face={target.face} />;
+  if (target.kind === "face") return <FacePanel face={target.face} hovering={target.hovering} />;
 
   const vertex = target.kind === "vertex" ? target.vertex : undefined;
   const edge = target.kind === "edge" ? target.edge : undefined;
@@ -126,27 +125,31 @@ function axisOf(direction: [number, number, number] | undefined): string | undef
 }
 
 /**
- * What the pointer is on, when it is on a face.
+ * What the pointer is on, or pinned to, when it is on a face.
  *
  * Says what the face *is* — measured off the B-rep by the kernel, not inferred
- * from the triangles on screen — and stops short of offering a selector, which
- * it also says. There is no face selector in the DSL, so unlike the edge panel
- * there is nothing here to copy; the honest thing is to name the route that
- * does work rather than to leave a disabled control where a live one belongs.
- *
- * The number is the kernel's own face number, ephemeral in exactly the way an
- * `edge@…` ID is, which is why it is shown as a position within a count.
+ * from the triangles on screen — and offers the shortest unique `.faces({ ... })`
+ * selector when one exists. The face number itself is ephemeral in the same way
+ * an `edge@…` ID is, so only the descriptive query is offered to copy.
  */
-function FacePanel({ face }: { face: { face: number; triangles: number } }) {
+function FacePanel({
+  face,
+  hovering,
+}: {
+  face: { face: number; triangles: number };
+  hovering: boolean;
+}) {
   const total = S.snapshot.value?.faces;
-  const described = S.hoveredFaceSummary.value;
+  const allFaces = S.lastFaces.value ?? [];
+  const described = allFaces[face.face];
   const axis = axisOf(described?.surface.direction);
+  const selector = described ? suggestFaceSelector(described, allFaces) : undefined;
   return (
     <Glass variant="hud" layout="min-w-[184px] px-2.5 py-2 text-ink-dim font-mono text-tiny">
       <div class="flex items-center gap-1.5">
         <Icon name="tag" class="size-4 shrink-0 text-ink-dim" />
         <span class="font-sans text-[10px] leading-[1.3] tracking-[0.08em] uppercase text-ink-dim">
-          face inspector
+          face inspector{hovering ? "" : " · selected"}
         </span>
       </div>
       <div class="mt-1 text-ink">
@@ -169,7 +172,28 @@ function FacePanel({ face }: { face: { face: number; triangles: number } }) {
         </div>
       )}
       <div>{face.triangles.toLocaleString()} triangles</div>
-      <div class="mt-[5px]">no face selector in the DSL yet — aim at its edges</div>
+      <div class="mt-[5px] text-accent">
+        {selector ? `faces: ${selector}` : "no unique face selector"}
+      </div>
+      <button
+        type="button"
+        disabled={!selector}
+        class="flex items-center gap-1.5 mt-[7px] px-1.5 py-0.5 bg-panel-2 text-ink
+               border border-line rounded cursor-pointer hover:border-accent
+               disabled:cursor-default disabled:text-ink-dim disabled:opacity-65
+               disabled:hover:border-line"
+        {...tip({
+          title: "Copy a face selector",
+          code: selector ? `.faces(${selector})` : undefined,
+          text: selector
+            ? "A face selector is re-resolved on every evaluation for .frame(), .edges(), or shell({ open }). The viewport's face number never survives a topology edit."
+            : "No single face query picks this face out on its own. Tag its feature with .tag() and scope with `on`, or narrow with `band` / `nearest`.",
+        })}
+        onClick={() => void copySelector(selector)}
+      >
+        <Icon name="copy" class="size-3.5 shrink-0" />
+        <span>copy face selector</span>
+      </button>
     </Glass>
   );
 }

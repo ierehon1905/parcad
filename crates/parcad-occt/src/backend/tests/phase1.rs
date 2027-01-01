@@ -192,6 +192,26 @@ fn surface_info_reads_exact_analytic_mirrored_and_bspline_surfaces() {
     assert!(has_bspline, "extruded Bezier wall exposes SurfaceType::BSpline");
 }
 
+/// The face inspector writes `facing` from the described normal and the kernel
+/// resolves it by `surface_info`'s, so a part turned over must not split them.
+#[test]
+fn a_described_plane_faces_the_way_its_selector_does() {
+    for normal in [[1, 0, 0], [0, 0, 1], [1, 1, 0]] {
+        let doc = graph(serde_json::json!({"units":"mm","root":1,"nodes":[
+            {"op":"cuboid","size":{"x":10,"y":20,"z":30}},
+            {"op":"mirror","child":0,"normal":{"x":normal[0],"y":normal[1],"z":normal[2]}}
+        ]}));
+        let shape = build(&doc).unwrap();
+        let described = crate::perceive::describe_faces(&shape);
+        assert_eq!(described.len(), 6);
+        for face in described {
+            let direction = DVec3::from_array(face.surface.direction.expect("a plane has a normal"));
+            let outward = DVec3::from_array(face.centroid).normalize();
+            assert!(direction.dot(outward) > 1.0 - 1e-9, "mirrored across {normal:?}: {direction:?} at {outward:?}");
+        }
+    }
+}
+
 #[test]
 fn edge_face_map_uses_exact_identity_and_midpoint_normals() {
     let body = AdHocShape::make_box_point_point(DVec3::new(-20.0, -20.0, -4.0), DVec3::new(20.0, 20.0, 4.0)).0;

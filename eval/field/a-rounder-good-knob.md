@@ -12,6 +12,7 @@ why: |
   Haiku 5.5, 2026-12-23, four trials an arm: yes in eight of eight before the
   verdict and in eight of eight with it, now with the bore's measured size set
   against the shaft's. One of those is LUCKY: it quotes the script for it.
+  On 2027-01-01 yes in eight of eight with it, three of them LUCKY.
 ---
 Use the parcad MCP tools. The part is `hifi-knob` in the parcad project folder:
 the user's amplifier knob. They write:
