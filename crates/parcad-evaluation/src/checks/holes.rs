@@ -14,6 +14,16 @@ struct Counted<'a> {
     body: Option<&'a str>,
     center: [f64; 3],
     through: Option<bool>,
+    /// From where to where it runs along its axis.
+    reach: [f64; 2],
+}
+
+impl Counted<'_> {
+    /// Whether `o`, on the axis of this one, is the same hole: one drill crosses any gap, and stops once.
+    fn is_one_drill_with(&self, o: &OpeningMeasure, reach: [f64; 2]) -> bool {
+        let meets = self.reach[0] <= reach[1] + MATCH_MM && reach[0] <= self.reach[1] + MATCH_MM;
+        meets || o.through || self.through == Some(true)
+    }
 }
 
 /// The holes of the check's size along its axis: how many, whether each goes
@@ -24,36 +34,45 @@ struct Counted<'a> {
 pub(super) fn judge_holes(check: &Check, found: &[HoleMeasure], openings: &[OpeningMeasure]) -> Option<FailedCheck> {
     let want = check.holes.as_ref().expect("holes");
     let axis = want.axis();
-    // What one drill makes in one body is one hole, whatever gap it crosses, and it stops in one place at most.
-    let one_hole = |a: (Option<&str>, [f64; 3]), b: (Option<&str>, [f64; 3])| {
+    let reach = |center: [f64; 3], length: f64| {
+        let middle = center[axis.index()];
+        [middle - length / 2.0, middle + length / 2.0]
+    };
+    let on_one_axis = |a: (Option<&str>, [f64; 3]), b: (Option<&str>, [f64; 3])| {
         let ([ax, ay], [bx, by]) = (axis.across(a.1), axis.across(b.1));
         a.0 == b.0 && (ax - bx).hypot(ay - by) <= MATCH_MM
     };
     let (sized, another_bar): (Vec<&OpeningMeasure>, Vec<&OpeningMeasure>) = openings
         .iter()
         .filter(|o| openings::runs_along(o.axis, axis) && openings::is_sized(want, o))
-        .partition(|o| want.bar.is_none_or(|bar| (o.bar_mm - bar).abs() <= MATCH_MM));
+        .partition(|o| want.bar.is_none_or(|bar| !o.bar_is_least && (o.bar_mm - bar).abs() <= MATCH_MM));
     let mut matching: Vec<Counted> = Vec::new();
     if let (Some(d), None) = (want.diameter, want.bar) {
         let rimmed = found.iter().filter(|h| runs_along(h, axis) && (h.diameter_mm - d).abs() <= MATCH_MM);
         matching.extend(rimmed.map(|h| {
+            let mut hole = Counted { body: h.body.as_deref(), center: h.center, through: h.through, reach: reach(h.center, h.length_mm) };
             // One rim does not say where the other end is; the hole's walls do.
-            let walls = || sized.iter().find(|o| one_hole((o.body.as_deref(), o.center), (h.body.as_deref(), h.center))).map(|o| o.through);
-            Counted { body: h.body.as_deref(), center: h.center, through: h.through.or_else(walls) }
+            let own = |o: &&&OpeningMeasure| {
+                on_one_axis((o.body.as_deref(), o.center), (hole.body, h.center)) && hole.is_one_drill_with(o, reach(o.center, o.depth_mm))
+            };
+            if let (None, Some(walls)) = (h.through, sized.iter().find(own)) {
+                hole.through = Some(walls.through);
+                hole.reach = reach(walls.center, walls.depth_mm);
+            }
+            hole
         }));
     }
     let rimmed = matching.len();
     for o in sized {
         let body = o.body.as_deref();
-        let one_drill = |(i, h): (usize, &Counted)| {
-            one_hole((h.body, h.center), (body, o.center)) && (i < rimmed || o.through || h.through == Some(true))
-        };
-        match matching.iter().enumerate().position(one_drill) {
+        let reach = reach(o.center, o.depth_mm);
+        let one_drill = |h: &Counted| on_one_axis((h.body, h.center), (body, o.center)) && h.is_one_drill_with(o, reach);
+        match matching.iter().position(one_drill) {
             // Its rims have said already.
             Some(i) if i < rimmed => {}
             Some(i) => matching[i].through = matching[i].through.map(|through| through && o.through),
             // A hole that is not round, or is between curved faces, has no rim.
-            None => matching.push(Counted { body, center: o.center, through: Some(o.through) }),
+            None => matching.push(Counted { body, center: o.center, through: Some(o.through), reach }),
         }
     }
     let holes = |n: usize| {
@@ -106,7 +125,10 @@ pub(super) fn judge_holes(check: &Check, found: &[HoleMeasure], openings: &[Open
     }
     wrong.extend(another_bar.iter().take(MAX_HOLES_LISTED).map(|o| {
         let [a, b] = axis.across(o.center).map(crate::round_mm);
-        format!("the one at ({a}, {b}) lets a Ø{} bar in", crate::round_mm(o.bar_mm))
+        match o.bar_is_least {
+            false => format!("the one at ({a}, {b}) lets a Ø{} bar in", crate::round_mm(o.bar_mm)),
+            true => format!("the widest bar the one at ({a}, {b}) lets in is not measured"),
+        }
     }));
     let not_round: Vec<&OpeningMeasure> = openings.iter().filter(|o| !o.round).collect();
     if matching.is_empty() && another_bar.is_empty() {
@@ -148,7 +170,9 @@ fn is_its_rim(h: &HoleMeasure, o: &OpeningMeasure) -> bool {
 
 /// The bar that goes in, where that is less than the hole is wide.
 fn with_its_bar(out: &mut serde_json::Value, o: &OpeningMeasure) {
-    if o.across_mm[0] - o.bar_mm > MATCH_MM {
+    if o.bar_is_least {
+        out["bar"] = serde_json::json!("not measured");
+    } else if o.across_mm[0] - o.bar_mm > MATCH_MM {
         out["bar"] = serde_json::json!(crate::round_mm(o.bar_mm));
     }
 }

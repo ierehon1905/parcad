@@ -55,7 +55,7 @@ pub(super) struct Loosest {
     takes_up: f64,
 }
 
-/// The kernel cut the hole, or what stands there, at no height.
+/// The kernel did not cut the hole, or what stands there, at every height.
 pub(super) struct Uncut;
 
 /// Where one opening runs, and how wide it is.
@@ -275,8 +275,12 @@ fn answer(mut read: Vec<(usize, Read)>) -> Result<Option<Loosest>, Uncut> {
             Read::Gap(loosest) => cuts.push(loosest),
         }
     }
+    // Where it was not cut it may be widest.
+    if !is_cut {
+        return Err(Uncut);
+    }
     if cuts.is_empty() {
-        return if is_cut { Ok(None) } else { Err(Uncut) };
+        return Ok(None);
     }
     // A lid fits by its lip, and its posts reach further down than that.
     let most = cuts.iter().map(|cut| cut.takes_up).fold(0.0, f64::max);
@@ -643,6 +647,7 @@ mod tests {
             faces: Vec::new(),
             across_mm: [wide, wide],
             bar_mm: wide,
+            bar_is_least: false,
             round: true,
             depth_mm,
             through: true,

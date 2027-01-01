@@ -72,7 +72,7 @@ impl OpeningsReport {
         if alike.len() > SIZES_LISTED {
             unchecked.push(format!("and {} more sizes; probe_part with holes: true lists the round ones", alike.len() - SIZES_LISTED));
         }
-        let narrow = unread.iter().any(|(o, _)| narrowed(o, faces));
+        let narrow = unread.iter().any(|(o, _)| !o.bar_is_least && narrowed(o, faces));
         Some(Self { verdict: verdict(&unread, fits.len(), narrow), unchecked })
     }
 }
@@ -142,6 +142,9 @@ fn threaded(doc: &Doc, opening: &OpeningMeasure, faces: &[FaceSummary]) -> bool 
 /// step or the arms of a cross let a thinner bar in than the least width. The
 /// foot of a pocket is no such place, and a box with posts in it is no fit.
 fn narrowed(opening: &OpeningMeasure, faces: &[FaceSummary]) -> bool {
+    if opening.bar_is_least {
+        return opening.through;
+    }
     let least = opening.across_mm[0];
     let a_fit = opening.bar_mm >= least * if opening.round { ROUND_FIT_SHARE } else { FIT_SHARE };
     let stepped = steps_to_its_bar(opening, faces);
@@ -208,7 +211,7 @@ impl Part<'_> {
     /// Whether `check` fails when that measure of this opening is another.
     fn checks(&self, check: &Check, pairs: &[[String; 2]], opening: &OpeningMeasure, of: Of) -> bool {
         if let Some(holes) = &check.holes {
-            let is_the_bar = |size: Option<f64>| size.is_some_and(|size| (size - opening.bar_mm).abs() <= MATCH_MM);
+            let is_the_bar = |size: Option<f64>| size.is_some_and(|size| !opening.bar_is_least && (size - opening.bar_mm).abs() <= MATCH_MM);
             let read = match of {
                 Of::Width => is_sized(holes, opening),
                 // A step's own bore has a rim a diameter finds; a detent has none, and that check read another hole.
@@ -290,6 +293,7 @@ fn same_size(a: &OpeningMeasure, b: &OpeningMeasure) -> bool {
         && near(a.across_mm[0], b.across_mm[0])
         && near(a.across_mm[1], b.across_mm[1])
         && near(a.bar_mm, b.bar_mm)
+        && a.bar_is_least == b.bar_is_least
         && (a.through || near(a.depth_mm, b.depth_mm))
         && a.axis.iter().zip(b.axis).all(|(a, b)| (a - b).abs() <= 1e-6)
 }
@@ -328,7 +332,9 @@ fn described(alike: &[&OpeningMeasure], what: Unread, faces: &[FaceSummary], loo
     }
     let mut s = if apart.len() > 1 { format!("{} of ", apart.len()) } else { String::new() };
     s.push_str(&size(first));
-    if narrowed(first, faces) {
+    if first.bar_is_least {
+        s.push_str(", the widest bar that goes in not measured");
+    } else if narrowed(first, faces) {
         s.push_str(&format!(", narrowed inside to a Ø{} bar", round_mm(first.bar_mm)));
     }
     s.push_str(&if first.through { ", through".to_string() } else { format!(", {} mm deep", round_mm(first.depth_mm)) });
@@ -382,6 +388,7 @@ mod tests {
             body: None,
             across_mm,
             bar_mm: across_mm[0],
+            bar_is_least: false,
             round,
             axis: [0.0, 0.0, 1.0],
             center: [0.0, 2.75, 9.0],
@@ -488,6 +495,9 @@ mod tests {
         assert!(unread(stated, std::slice::from_ref(&ribbed), &[]).is_empty());
         let another = serde_json::json!([{ "holes": { "diameter": 10, "bar": 9.5 } }]);
         assert_eq!(unread(another, std::slice::from_ref(&ribbed), &[]).len(), 1, "said of another hole of that width");
+        let unsettled = OpeningMeasure { bar_mm: 0.1, bar_is_least: true, ..opening([94.0, 94.0], true, 92.0, true) };
+        let hollow = unread(serde_json::json!([{ "holes": { "diameter": 94 } }]), &[unsettled], &[]);
+        assert!(hollow[0].starts_with("Ø94, the widest bar that goes in not measured, through, along z at"), "no number for it: {hollow:?}");
         let posts = OpeningMeasure { bar_mm: 12.0, ..opening([44.0, 64.0], false, 20.0, false) };
         assert!(unread(serde_json::json!([{ "holes": { "across": [44, 64] } }]), &[posts], &[]).is_empty(), "a box with posts in it");
         let nut_trap = OpeningMeasure { bar_mm: 5.3, ..opening([5.5, 6.351], false, 3.0, false) };

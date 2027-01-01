@@ -962,5 +962,6 @@ otherwise return a part without what they had no memory for.
 The edges two shapes' faces cross along, over `BRepAlgoAPI_Section`, which
 `opencascade-sys` already bound. A hole is measured on cuts square to it, and
 its walls alone are a few faces where the body is hundreds. It gives nothing
-where `IsDone()` is false: `Shape()` throws then, through a binding that cannot
-catch it.
+where `IsDone()` is false or the kernel throws, and nothing where it warns
+`BOPAlgo_AlertIntersectionOfPairOfShapesFailed`: the section is then "done" and
+lacks the edge of the pair of faces it could not cross.

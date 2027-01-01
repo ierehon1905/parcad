@@ -5,6 +5,8 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
+#include <BRepAlgoAPI_Section.hxx>
+#include <BOPAlgo_Alerts.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -145,6 +147,20 @@ inline std::unique_ptr<TopoDS_Shape> parcad_common(const TopoDS_Shape& base, con
   common.add_tool(tool);
   common.build();
   return std::unique_ptr<TopoDS_Shape>(new TopoDS_Shape(common.result()));
+}
+
+// The edges two shapes' faces cross along, or null. A pair of faces the kernel
+// fails to cross is only a warning to it, and the section lacks their edge.
+inline std::unique_ptr<TopoDS_Shape> parcad_section(const TopoDS_Shape& one, const TopoDS_Shape& other) {
+  try {
+    BRepAlgoAPI_Section section(one, other);
+    if (!section.IsDone() || section.HasWarning(STANDARD_TYPE(BOPAlgo_AlertIntersectionOfPairOfShapesFailed))) {
+      return nullptr;
+    }
+    return std::unique_ptr<TopoDS_Shape>(new TopoDS_Shape(section.Shape()));
+  } catch (const Standard_Failure&) {
+    return nullptr;
+  }
 }
 
 // The local-operation API has the same history contract as booleans: it can

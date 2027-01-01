@@ -29,7 +29,9 @@
       "section-curves",
       "extrude-holes"
     ],
-    "openings": [],
+    "openings": [
+      "5 mm at its narrowest and 25 mm square to that, not round, through, along y at (0, 0) in panel"
+    ],
     "named_bodies": {
       "bar": {
         "size": [

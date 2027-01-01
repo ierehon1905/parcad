@@ -23,7 +23,7 @@ use crate::protocol::{FaceSummary, OpeningMeasure};
 use glam::{DVec2, DVec3};
 use opencascade::inspect::{CurveType, EdgeAdjacentFace, EdgeFaceMap, SurfaceType};
 use opencascade::primitives::{Edge, Face, PointState, SolidProbe};
-use bulges::{clear_of, Bulging, BULGE_MM};
+use bulges::{clear_of, Bar, Bulging, BULGE_MM};
 use section::{calipers, circle_through, ribbed_round, round_section, to_segment, widest_bar, within, Hull, Segment, CHORD_MM, RIM_MM, ROUND_MM};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
@@ -502,7 +502,8 @@ pub fn openings(body: &Body, summaries: &[FaceSummary]) -> Vec<OpeningMeasure> {
             .filter(|&f| skin.summaries[*f].surface.kind != "plane" && !along.contains(f))
             .map(|&f| Bulging::of(&faces[f], skin.is_free_form(f) || skin.has_free_rim(f)))
             .collect();
-        let faces_the_mouth = |normal: DVec3| normal.dot(axis).abs() >= FLOOR_LEAN * normal.length();
+        // A surface that gives no normal is no floor: it stops a bar short rather than let one through.
+        let faces_the_mouth = |normal: DVec3| normal != DVec3::ZERO && normal.dot(axis).abs() >= FLOOR_LEAN * normal.length();
         // The largest bar that gets as far as `foot`.
         let bar_to = |foot: f64, meets: &[Segment], of_the_floor: &dyn Fn(DVec3, DVec3) -> bool| {
             let edges_leave = widest_bar(&section_hull, &outline, meets);
@@ -541,7 +542,7 @@ pub fn openings(body: &Body, summaries: &[FaceSummary]) -> Vec<OpeningMeasure> {
                 }
             }
             let mut bar = to_the_floor(&met);
-            let runs_into = |bar: (DVec2, f64), drawn: &[Segment]| drawn.iter().any(|&s| to_segment(bar.0, s) < bar.1 - BULGE_MM);
+            let runs_into = |bar: Bar, drawn: &[Segment]| drawn.iter().any(|&s| to_segment(bar.centre, s) < bar.radius - BULGE_MM);
             while let Some(i) = unsettled.iter().position(|(_, drawn)| runs_into(bar, drawn)) {
                 let (top, drawn) = unsettled.swap_remove(i);
                 if !over_material(top) {
@@ -549,12 +550,12 @@ pub fn openings(body: &Body, summaries: &[FaceSummary]) -> Vec<OpeningMeasure> {
                     bar = to_the_floor(&met);
                 }
             }
-            bar.1
+            bar
         };
         let onward = Onward { skin: &skin, mouths: &mouths, region: &region, of, leaks, axis, foot: lo };
-        let all_the_way = |(centre, bar): (DVec2, f64)| {
-            onward.lets_through(mouth, &walls, flat, (centre, bar)).unwrap_or_else(|| {
-                let past = |k: usize| place_at(centre + DVec2::from_angle(k as f64 * TAU / 8.0) * bar * END_RADIUS, lo - END_STEP_MM);
+        let all_the_way = |Bar { centre, radius, .. }: Bar| {
+            onward.lets_through(mouth, &walls, flat, (centre, radius)).unwrap_or_else(|| {
+                let past = |k: usize| place_at(centre + DVec2::from_angle(k as f64 * TAU / 8.0) * radius * END_RADIUS, lo - END_STEP_MM);
                 (0..8).map(past).all(|p| state_of(p) == PointState::Outside)
             })
         };
@@ -564,7 +565,7 @@ pub fn openings(body: &Body, summaries: &[FaceSummary]) -> Vec<OpeningMeasure> {
         } else {
             let whole = bar_to(lo, &meets, &|p, normal| p.dot(axis) - lo <= SAME_POINT_MM && faces_the_mouth(normal));
             match all_the_way(whole) {
-                true => (whole.1, true),
+                true => (whole, true),
                 false => (down_to_the_floor(), false),
             }
         };
@@ -579,7 +580,8 @@ pub fn openings(body: &Body, summaries: &[FaceSummary]) -> Vec<OpeningMeasure> {
             OpeningMeasure {
                 body: body.name.map(str::to_owned),
                 across_mm: across,
-                bar_mm: if 2.0 * bar >= across[0] - ROUND_MM { across[0] } else { 2.0 * bar },
+                bar_mm: if 2.0 * bar.radius >= across[0] - ROUND_MM { across[0] } else { 2.0 * bar.radius },
+                bar_is_least: !bar.is_widest,
                 round: round.is_some(),
                 axis: (if leading < 0.0 { -axis } else { axis }).to_array(),
                 center: place_at(place, (lo + hi) / 2.0).to_array(),

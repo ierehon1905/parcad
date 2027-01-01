@@ -72,11 +72,11 @@ impl BooleanShape {
     }
 
     /// The edges along which the faces of `one` and `other` cross; none where
-    /// the kernel did not finish, since asking it for the shape then throws.
+    /// the kernel did not finish, or left out a pair of faces it could not cross.
     /// Added for parcad; see PARCAD-CHANGES.md.
     pub fn section(one: &Shape, other: &Shape) -> Option<Shape> {
-        let mut section = sys::BRepAlgoAPI_Section_ctor(&one.inner, &other.inner);
-        section.IsDone().then(|| Shape { inner: sys::TopoDS_Shape_to_owned(section.pin_mut().Shape()) })
+        let inner = ffi::parcad_section(&one.inner, &other.inner);
+        (!inner.is_null()).then(|| Shape { inner })
     }
 
     fn many<'a>(base: &Shape, tools: impl IntoIterator<Item = &'a Shape>, is_cut: bool) -> Self {

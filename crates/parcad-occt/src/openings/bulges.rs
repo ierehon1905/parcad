@@ -38,13 +38,10 @@ impl Bulging {
     /// How near the face comes to `middle`, as a distance it is no nearer than
     /// and the points where it is nearer than `radius`.
     fn nearest_to(&self, middle: [DVec3; 2], radius: f64) -> (f64, Option<Nearest>) {
-        if self.free_form {
-            return self.nearest_by_points(middle, radius);
-        }
-        let line = Shape::from(Edge::segment(middle[0], middle[1]));
-        match line.least_distance_to(&self.shape) {
+        let least = || Shape::from(Edge::segment(middle[0], middle[1])).least_distance_to(&self.shape);
+        match if self.free_form { None } else { least() } {
             Some((apart, on_middle, on_face)) => (apart, (apart < radius).then_some([on_middle, on_face])),
-            None => (0.0, None),
+            None => self.nearest_by_points(middle, radius),
         }
     }
 
@@ -82,6 +79,20 @@ impl Bulging {
     }
 }
 
+/// The widest bar that goes in, or one that is sure to where the search for it did not settle.
+#[derive(Clone, Copy)]
+pub(super) struct Bar {
+    pub centre: DVec2,
+    pub radius: f64,
+    pub is_widest: bool,
+}
+
+impl Bar {
+    fn widest((centre, radius): (DVec2, f64)) -> Self {
+        Self { centre, radius, is_widest: true }
+    }
+}
+
 /// The bar `found` between a wall's edges, made as small as the faces that
 /// bulge between them leave it. `line` is the middle of a bar standing at a
 /// point, `again` the largest bar that also keeps off the points given. Each
@@ -94,9 +105,9 @@ pub(super) fn clear_of(
     line: impl Fn(DVec2) -> [DVec3; 2],
     again: impl Fn(&[DVec3]) -> (DVec2, f64),
     of_the_floor: impl Fn(DVec3, DVec3) -> bool,
-) -> (DVec2, f64) {
+) -> Bar {
     let mut bar = found;
-    let mut measured = found;
+    let mut sure = (found.0, 0.0);
     let mut bulges = Vec::new();
     // No face is nearer the bar than this: moving a bar takes it no closer than it moved.
     let mut at_least = vec![0.0_f64; bulging.len()];
@@ -104,7 +115,7 @@ pub(super) fn clear_of(
         let [foot, head] = line(bar.0);
         // At the mouth alone nothing stands beside a bar but the rim.
         if foot.distance(head) <= RIM_MM {
-            return bar;
+            return Bar::widest(bar);
         }
         let mut room = bar.1;
         for (face, at_least) in bulging.iter().zip(&mut at_least).filter(|(_, at_least)| **at_least < bar.1 - BULGE_MM) {
@@ -120,17 +131,19 @@ pub(super) fn clear_of(
             }
         }
         if room == bar.1 {
-            return bar;
+            return Bar::widest(bar);
         }
         bar.1 = room;
-        measured = bar;
+        if room > sure.1 {
+            sure = bar;
+        }
         let next = again(&bulges);
         if next.1 <= room {
-            return bar;
+            return Bar::widest(bar);
         }
         at_least.iter_mut().for_each(|apart| *apart -= next.0.distance(bar.0));
         bar = next;
     }
-    // Never settled: the last bar known to clear every face, which is no wider than the widest.
-    measured
+    // A wide hollow a bar leaves only by a narrow vent is ruled out a point at a time, and never settles.
+    Bar { centre: sure.0, radius: sure.1, is_widest: false }
 }

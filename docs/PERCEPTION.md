@@ -3484,21 +3484,27 @@ narrowest and 3.317 mm square to that` in place of `0.5 × 3.317 mm across`. Bot
 knobs again, sixteen trials each: 16/16 refuse the slit, 16/16 pass the right
 bore.
 
-**On the parts there are.** Of the 301 graphs of `examples/` and `eval/` that
-build, 136 have an opening, 884 in all, and 63 have one that is not round, 296 of
-them, most of those engraved digits. The older reading, `holes`, counts round
-rims: 9 of its 546 have no opening here. Those have a mouth the list below says
+**Again on 2027-01-01**, after a week of other changes to the reply, eight trials
+each: 0/8 refuse the slit without the verdict and 8/8 with it, and 8/8 pass the
+right bore.
+
+**On the parts there are.** Of the 356 graphs of `examples/`, `showcase/` and
+`eval/` that build (2027-01-01), 169 have an opening, 2168 in all, and 86 have one
+that is not round, 740 of them, most of those engraved digits. In 3 the search for
+the widest bar does not settle, two lamp hollows left only by narrow vents and a
+ring channel, and the reply says that bar is not measured. The older reading, `holes`, counts round
+rims: 9 of the 546 it had on 2026-12-23 have no opening here. Those have a mouth the list below says
 is not seen, or are two rims of one stepped hole. A teardrop is read to its
 point, 6.6 × 7.967.
 
 **What it costs** (2027-01-01, twelve cores, this and §55 together, against a
 worker without them): 9 ms on the middle one of 43 examples and under 0.15 s on
-nine in ten. The dearest are `pleated-shade.js` at 0.8 s of 11, `pendant-lamp.js`
-with its 122 tapered holes, and `screw-top-jar.js` at 0.4 s, where every cut
-crosses a thread. Of the showpieces, `wright-j5.js` (146 bodies, 161 openings)
-takes 3.8 s where it took 3.5, and `f1-engine.js` 4.2 either way. Bodies are read
-side by side, each keeps its openings until its own shape changes, and the reply
-is the one a single thread gives.
+nine in ten. The dearest are `pleated-shade.js` at 0.5 s on 9.6, `pendant-lamp.js`
+with its 122 tapered holes at 0.35 on 1.0, and `screw-top-jar.js` at 0.4 on 0.25,
+where every cut crosses a thread. Of the showpieces, `wright-j5.js` (146 bodies,
+161 openings) takes 3.4 s where it took 3.1, and `f1-engine.js` 3.9 either way.
+Bodies are read side by side, each keeps its openings until its own shape
+changes, and the reply is the one a single thread gives.
 
 **What it does not see.**
 

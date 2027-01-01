@@ -410,6 +410,7 @@ fn a_hole_that_is_not_round_is_checked_by_its_two_widths() {
         body: None,
         across_mm,
         bar_mm: across_mm[0],
+        bar_is_least: false,
         round: false,
         axis: [0.0, 0.0, 1.0],
         center,
@@ -453,6 +454,7 @@ fn a_hole_is_checked_by_the_bar_that_goes_in() {
         body: None,
         across_mm: [10.0, 10.0],
         bar_mm,
+        bar_is_least: false,
         round: true,
         axis: [0.0, 0.0, 1.0],
         center: [x, 0.0, 9.0],
@@ -503,6 +505,7 @@ fn a_hole_through_two_walls_of_a_body_is_one_and_through_two_bodies_is_two() {
         body: Some(body.into()),
         across_mm: [6.0, 6.0],
         bar_mm: 6.0,
+        bar_is_least: false,
         round: false,
         axis: [1.0, 0.0, 0.0],
         center: [x, 0.0, 9.0],
@@ -535,6 +538,41 @@ fn a_hole_through_two_walls_of_a_body_is_one_and_through_two_bodies_is_two() {
     assert_eq!(judged(pockets, vec![lug("fork", -13.0, false), lug("fork", 13.0, false)]), None, "one drill stops once");
     let with_bar = serde_json::json!({ "across": [6, 6], "bar": 6, "axis": "x", "count": 2 });
     assert_eq!(judged(with_bar, vec![lug("fork", -13.0, true), lug("link", 13.0, true)]), None);
+}
+
+/// Of two blind holes drilled from opposite sides one may open through a dome,
+/// where it has no circular rim: its walls alone say it is there.
+#[test]
+fn a_blind_hole_without_a_rim_is_not_the_one_behind_it() {
+    let doc = parcad_core::envelope::parse_doc(serde_json::json!({ "units": "mm", "root": 0, "nodes": [
+        { "op": "cuboid", "size": { "x": 40, "y": 40, "z": 40 } }
+    ], "checks": [{ "holes": { "diameter": 6, "count": 2, "through": false } }, { "holes": { "diameter": 6, "count": 1 } }] }))
+    .unwrap();
+    let blind = |z: f64| OpeningMeasure {
+        body: None,
+        across_mm: [6.0, 6.0],
+        bar_mm: 6.0,
+        bar_is_least: false,
+        round: true,
+        axis: [0.0, 0.0, 1.0],
+        center: [0.0, 0.0, z],
+        depth_mm: 8.0,
+        through: false,
+        tags: Vec::new(),
+        faces: Vec::new(),
+        holds: Vec::new(),
+    };
+    for (center_z, length_mm, through) in [(16.0, 8.0, Some(false)), (20.0, 0.0, None)] {
+        let rimmed = HoleMeasure { diameter_mm: 6.0, axis: [0.0, 0.0, 1.0], center: [0.0, 0.0, center_z], length_mm, through, body: None };
+        let mut snap = snapshot(Vec::new());
+        snap.openings = vec![blind(-14.0), blind(16.0)];
+        let mut holes = || Ok(vec![rimmed.clone()]);
+        let report = judge(&doc, &snap, Measures { wall: &mut no_wall, holes: &mut holes, moving: &mut |_, _| panic!("no motion check here") })
+            .and_then(Judged::done)
+            .unwrap();
+        let mismatches: Vec<Option<&str>> = report.failed.iter().map(|f| f.mismatch.as_deref()).collect();
+        assert_eq!((report.passed, mismatches), (1, vec![Some("2 Ø6 holes along z, not 1")]));
+    }
 }
 
 /// Blind holes from opposite ends share a place across their axis: naming it

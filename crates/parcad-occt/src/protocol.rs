@@ -524,6 +524,9 @@ pub struct OpeningMeasure {
     /// where something stands in the way. Into a pocket, as far as its
     /// straight walls go.
     pub bar_mm: f64,
+    /// A wider bar may go in than `bar_mm`: the search for the widest did not settle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bar_is_least: bool,
     /// Its section is a circle, whatever ribs or teeth stand on it.
     pub round: bool,
     /// Unit, along the opening, its largest component positive.
