@@ -9,7 +9,7 @@
 // site/layout.sh writes the site's and edge/wrangler.toml the edge's; web.yml
 // checks what it deploys and security-txt.yml what both hosts serve.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const PATH = "/.well-known/security.txt";
@@ -47,14 +47,16 @@ export function problem(text: string, now = Date.now()): string | null {
   return null;
 }
 
+/** What gives the file its charset once Cloudflare serves it: `wrangler dev` adds one by itself, so only a deploy shows its absence. */
+const TYPED = `${PATH}\n  Content-Type: ${TYPE}\n`;
+
 /** The same, of a folder that was built or of a host that is up. */
-async function problemAt(where: string): Promise<string | null> {
+export async function problemAt(where: string): Promise<string | null> {
   if (!where.startsWith("https://")) {
-    try {
-      return problem(readFileSync(join(where, PATH), "utf8"));
-    } catch {
-      return "it is not there";
-    }
+    const read = (name: string) => (existsSync(join(where, name)) ? readFileSync(join(where, name), "utf8") : null);
+    const text = read(PATH);
+    if (text === null) return "it is not there";
+    return read("_headers")?.includes(TYPED) ? problem(text) : `${join(where, "_headers")} does not give it the type ${TYPE}`;
   }
   const answer = await fetch(where + PATH, { redirect: "manual" });
   if (answer.status !== 200) return `it answers ${answer.status}`;

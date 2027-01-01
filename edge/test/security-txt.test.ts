@@ -1,9 +1,11 @@
 /** What a security.txt must say (RFC 9116), and what the check of a built or served one refuses. */
 
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { HOSTS, LASTS_DAYS, PATH, problem, RENEW_DAYS, securityTxt } from "../../tools/security-txt";
+import { HOSTS, LASTS_DAYS, PATH, problem, problemAt, RENEW_DAYS, securityTxt } from "../../tools/security-txt";
 
 const DAY_MS = 86_400_000;
 const NOON = Date.UTC(2027, 0, 1, 12);
@@ -43,4 +45,17 @@ test("the check refuses a file with no date, with two, or with another text", ()
   expect(problem(file.replace(dated, dated + dated), NOON)).toContain("no single Expires");
   expect(problem(file.replace(dated, "Expires: soon\n"), NOON)).toContain("no single Expires");
   expect(problem(file.replace("contact@", "nobody@"), NOON)).toContain("not the text");
+});
+
+test("a built folder passes with the site's _headers and with the edge's, and not without", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "parcad-security-txt-"));
+  expect(await problemAt(folder)).toBe("it is not there");
+  mkdirSync(join(folder, ".well-known"));
+  writeFileSync(join(folder, PATH), securityTxt());
+  expect(await problemAt(folder)).toContain("does not give it the type");
+  for (const ours of ["../../site/public/_headers", "../public/_headers"]) {
+    writeFileSync(join(folder, "_headers"), readFileSync(new URL(ours, import.meta.url)));
+    expect(await problemAt(folder)).toBeNull();
+  }
+  rmSync(folder, { recursive: true });
 });
