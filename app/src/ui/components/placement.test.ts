@@ -46,6 +46,13 @@ describe("a panel stays whole inside the window", () => {
     expect(placed(MENU, button, seen, DOWN)).toEqual({ left: 375 - MARGIN - MENU.width, top: 14, room: 186 });
   });
 
+  test("a button scrolled out of the window: the panel stays at the edge it left by", () => {
+    const below = placed(MENU, { left: 100, top: 600, width: 24, height: 22 }, WINDOW, DOWN);
+    expect(below.top + MENU.height).toBe(WINDOW.height - MARGIN);
+    const above = placed(MENU, { left: 100, top: -200, width: 24, height: 22 }, WINDOW, DOWN);
+    expect(above.top).toBe(MARGIN);
+  });
+
   test("every spot in every window", () => {
     for (const [width, height] of [[320, 480], [375, 812], [710, 487], [1440, 900]])
       for (let x = 0; x <= width; x += 20)

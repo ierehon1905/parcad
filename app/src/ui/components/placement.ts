@@ -35,9 +35,11 @@ export function placed(
 ): Placement {
   const top = seen.top + MARGIN;
   const bottom = seen.top + seen.height - MARGIN;
-  const below = anchor.top + anchor.height + gap;
-  const above = anchor.top - gap;
-  const room = { down: Math.max(0, bottom - below), up: Math.max(0, above - top) };
+  // What opened it may be scrolled out of the window; the panel stays at the edge it left by.
+  const inside = (y: number) => Math.max(top, Math.min(y, bottom));
+  const below = inside(anchor.top + anchor.height + gap);
+  const above = inside(anchor.top - gap);
+  const room = { down: bottom - below, up: above - top };
 
   const other: Side = side === "down" ? "up" : "down";
   const roomier: Side = room[other] > room[side] ? other : side;
