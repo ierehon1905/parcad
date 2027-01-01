@@ -172,7 +172,7 @@ pub(in crate::backend) fn lower_piece(doc: &Doc, node: &parcad_core::graph::Node
     })
 }
 
-pub(in crate::backend) fn lower_fillet(doc: &Doc, node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, child: &NodeId, radius: &f64, target: &EdgeTarget, recipe: &parcad_core::graph::FilletRecipe) -> Result<BuiltShape> {
+pub(in crate::backend) fn lower_fillet(doc: &Doc, node: &parcad_core::graph::Node, id: NodeId, label: &str, offset: DVec3, child: &NodeId, radius: &f64, target: &EdgeTarget, recipe: &FilletRecipe) -> Result<BuiltShape> {
     Ok({
     if *radius <= 0.0 {
         bail!("node {id} ({label}) fillets by {radius} mm, which is not a radius");
@@ -184,15 +184,29 @@ pub(in crate::backend) fn lower_fillet(doc: &Doc, node: &parcad_core::graph::Nod
         );
     }
     let (continuity, verb) = match recipe.continuity {
+        FilletContinuity::Tangent if recipe.reach.is_some() => bail!(
+            "node {id} ({label}) fillets by {radius} mm with a reach, which a fillet's circle does not have: \
+             write smooth({radius}, {{ reach }}), or leave the reach out"
+        ),
         FilletContinuity::Tangent => (BlendContinuity::Tangent, "fillets"),
-        FilletContinuity::Curvature => (BlendContinuity::Curvature, "smooths"),
+        FilletContinuity::Curvature => {
+            let reach = recipe.reach.unwrap_or(FilletRecipe::REACH);
+            if !FilletRecipe::REACHES.contains(&reach) {
+                bail!(
+                    "node {id} ({label}) smooths by {radius} mm with reach {reach}, and reach is {} to {}: how many times \
+                     further from the edge than fillet({radius}) the blend starts. Leave it out for {}, one even bend",
+                    FilletRecipe::REACHES.start(), FilletRecipe::REACHES.end(), FilletRecipe::REACH
+                );
+            }
+            (BlendContinuity::Curvature { reach }, "smooths")
+        }
     };
     let mut solid = build_node(doc, *child, offset)?;
     surfaces::require_solid(doc, id, label, verb, *child, &solid)?;
     let selected = select_edge_target(doc, &solid.shape, target, &solid.lineage, id, label)?;
     let count = selected.report.edges;
     solid.features.add_resolved(selected.report.clone());
-    if continuity == BlendContinuity::Curvature {
+    if matches!(continuity, BlendContinuity::Curvature { .. }) {
         if let Some(corner) = smoothed_corner(&selected.edges) {
             bail!(
                 "node {id} ({label}) smooths {count} edge(s) by {radius} mm, and {corner}. \

@@ -22,7 +22,7 @@ use opencascade::{
 use parcad_core::{
     compat,
     graph::{
-        loft_extent, ChamferCorner, ChamferFace, ChamferLegs, Doc, EdgeTarget, FilletContinuity, FilletCorner, Hand, NodeId, Op, ShellCorners,
+        loft_extent, ChamferCorner, ChamferFace, ChamferLegs, Doc, EdgeTarget, FilletContinuity, FilletCorner, FilletRecipe, Hand, NodeId, Op, ShellCorners,
         js_string, tightest_bend, SpinePiece, SweepSection, SweepSpine, ThreadEnd, ThreadForm, V3,
     },
     section::{Section, Segment},

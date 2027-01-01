@@ -963,7 +963,7 @@ export class Shape {
    * before it would: a build where its selector matches a different number
    * of edges fails aloud.
    *
-   * - Only straight after `.fillet`, `.chamfer`, `.smooth` or `.squircle`;
+   * - Only straight after `.fillet`, `.chamfer` or `.smooth`;
    *   anywhere else it is refused.
    * - `count` is `edges` on that treatment in an evaluate_part reply.
    * - One expectation per treatment: not here and on `.edges(...)` too.

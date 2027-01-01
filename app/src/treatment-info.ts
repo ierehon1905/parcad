@@ -32,7 +32,7 @@ export interface TreatmentNode {
   selector?: unknown;
   vertices?: unknown;
   expect?: { count: number };
-  recipe?: { continuity?: string; corner?: string };
+  recipe?: { continuity?: string; corner?: string; reach?: number };
   /** A chamfer's unequal legs: `distance` lies on `face`. */
   unequal?: { face: string | { on: string }; other?: number; angle?: number };
 }
@@ -117,6 +117,7 @@ export function treatmentRows(
 
   if (node.recipe?.continuity === "curvature") {
     rows.push({ label: "continuity", value: "curvature (G2)" });
+    if (node.recipe.reach !== undefined) rows.push({ label: "reach", value: `${node.recipe.reach} × the radius` });
   }
 
   if (target) {

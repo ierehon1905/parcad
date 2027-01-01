@@ -176,21 +176,25 @@ inline std::unique_ptr<TopoDS_Shape> parcad_section(const TopoDS_Shape& one, con
 // of the caller's own input shapes.
 class ParcadEdgeTreatment {
  public:
-  // A fillet's section is the rolling ball's circle, or with
-  // `curvature_continuous` the quintic that is G2 to the faces it joins
+  // A fillet's section is the rolling ball's circle at `reach` 0. Above that it
+  // is G2 to the faces it joins, as round as the circle of the radius asked for
+  // and starting `reach` times further out: a ball that much larger is rolled
   // (ChFi3d_CurvatureContinuous, vendor/occt-sys/patches/0006).
-  ParcadEdgeTreatment(const TopoDS_Shape& base, bool chamfer, bool curvature_continuous)
+  ParcadEdgeTreatment(const TopoDS_Shape& base, bool chamfer, double reach)
       : copy_(base, false, true),
         input_(copy_.Shape()),
+        ball_(reach > 0. ? reach : 1.),
         fillet_(chamfer ? nullptr
                         : std::unique_ptr<BRepFilletAPI_MakeFillet>(new BRepFilletAPI_MakeFillet(
-                              input_, curvature_continuous ? ChFi3d_CurvatureContinuous : ChFi3d_Rational))),
-        chamfer_(chamfer ? std::unique_ptr<BRepFilletAPI_MakeChamfer>(new BRepFilletAPI_MakeChamfer(input_)) : nullptr) {}
+                              input_, reach > 0. ? ChFi3d_CurvatureContinuous : ChFi3d_Rational))),
+        chamfer_(chamfer ? std::unique_ptr<BRepFilletAPI_MakeChamfer>(new BRepFilletAPI_MakeChamfer(input_)) : nullptr) {
+    if (fillet_ && reach > 0.) fillet_->SetSectionReach(reach);
+  }
 
   void add(double distance, const TopoDS_Edge& edge) {
     const TopoDS_Edge copied = TopoDS::Edge(copy_.ModifiedShape(edge));
     treated_.push_back(copied);
-    if (fillet_) fillet_->Add(distance, copied);
+    if (fillet_) fillet_->Add(ball_ * distance, copied);
     else chamfer_->Add(distance, copied);
   }
 
@@ -414,6 +418,7 @@ class ParcadEdgeTreatment {
 
   BRepBuilderAPI_Copy copy_;
   TopoDS_Shape input_;
+  double ball_;
   std::unique_ptr<BRepFilletAPI_MakeFillet> fillet_;
   std::unique_ptr<BRepFilletAPI_MakeChamfer> chamfer_;
   std::vector<TopoDS_Edge> treated_;
@@ -421,12 +426,12 @@ class ParcadEdgeTreatment {
 };
 
 inline std::unique_ptr<ParcadEdgeTreatment> parcad_fillet_with_history(const TopoDS_Shape& base,
-                                                                        bool curvature_continuous) {
-  return std::unique_ptr<ParcadEdgeTreatment>(new ParcadEdgeTreatment(base, false, curvature_continuous));
+                                                                        double reach) {
+  return std::unique_ptr<ParcadEdgeTreatment>(new ParcadEdgeTreatment(base, false, reach));
 }
 
 inline std::unique_ptr<ParcadEdgeTreatment> parcad_chamfer_with_history(const TopoDS_Shape& base) {
-  return std::unique_ptr<ParcadEdgeTreatment>(new ParcadEdgeTreatment(base, true, false));
+  return std::unique_ptr<ParcadEdgeTreatment>(new ParcadEdgeTreatment(base, true, 0.));
 }
 
 inline std::unique_ptr<ParcadUnify> parcad_unify_with_history(const TopoDS_Shape& shape) {

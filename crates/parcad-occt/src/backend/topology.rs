@@ -163,6 +163,17 @@ pub(in crate::backend) fn selection_listing(shape: &Shape, edges: &[Edge]) -> St
     }
 }
 
+/// The widest turn between the two faces of any of `edges`, in degrees.
+pub(in crate::backend) fn widest_turn(shape: &Shape, edges: &[Edge]) -> Option<f64> {
+    let ids: HashSet<Identity<'_>> = edges.iter().map(Edge::identity).collect();
+    let described = selectable_edges(shape).ok()?;
+    described
+        .iter()
+        .filter(|edge| edge.edges.iter().any(|piece| ids.contains(&piece.identity())))
+        .map(|edge| edge.angle_deg)
+        .max_by(f64::total_cmp)
+}
+
 pub(in crate::backend) fn axis_direction_vector(direction: AxisDirection) -> DVec3 {
     match direction {
         AxisDirection::PosX => DVec3::X,

@@ -1,0 +1,15 @@
+{
+  "name": "refuse-smooth-short-wall",
+  "script": "eval/scripts/refuse-smooth-short-wall.js",
+  "why": "A smooth needs 1.53 times the wall a fillet of its radius does, and the only sign of it in a script is the word. Four edges of a side 10 wide take fillet(4), 8 of the 10, and smooth(4) wants 12.24. The refusal has to give the distance it starts at and the largest radius that was built, or the reader lowers the radius blind.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "smooth(4) starts 6.12 mm",
+        "90° edge",
+        "Largest radius measured to build"
+      ]
+    }
+  }
+}

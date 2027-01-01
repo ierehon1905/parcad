@@ -26,9 +26,9 @@ pub type NodeId = usize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FilletContinuity {
-    /// Tangent (G1) continuity. This is the exact backend's current mode.
+    /// Tangent (G1) continuity: the rolling ball's circle.
     Tangent,
-    /// Curvature (G2) continuity. Reserved until the exact backend supports it.
+    /// Curvature (G2) continuity: see [`FilletRecipe::reach`].
     Curvature,
 }
 
@@ -63,16 +63,27 @@ impl Default for FilletCorner {
 /// corner vertices and full-round face sets later). Keeping this recipe
 /// independent makes those additions additive rather than variants of an edge
 /// selector.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilletRecipe {
     #[serde(default)]
     pub continuity: FilletContinuity,
     #[serde(default)]
     pub corner: FilletCorner,
+    /// How many times further from the edge than a fillet of the same radius a
+    /// curvature-continuous blend starts. Absent is [`FilletRecipe::REACH`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<f64>,
 }
 
 impl FilletRecipe {
+    /// Where a phone's corner starts, and room enough for the curvature to be one
+    /// hill (docs/ARCHITECTURE.md, "Edge treatments are a feature family").
+    pub const REACH: f64 = 1.53;
+    /// Below the first the curvature sags by more than a fifth in the middle,
+    /// two bands in a reflection; past the second the blend comes to a point.
+    pub const REACHES: std::ops::RangeInclusive<f64> = 1.25..=2.0;
+
     pub fn is_default(recipe: &Self) -> bool {
         *recipe == Self::default()
     }
@@ -450,6 +461,7 @@ mod tests {
 
         assert_eq!(json["recipe"]["continuity"], "curvature");
         assert_eq!(json["recipe"]["corner"], "setback");
+        assert!(json["recipe"].get("reach").is_none(), "a reach nobody set is not written");
     }
 
     #[test]

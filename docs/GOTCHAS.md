@@ -534,6 +534,17 @@ faces, found by identity. And an edge names its face the way a selector's
 exactly one of the two faces must match, and `refuse-chamfer-face-on-no-edge`
 holds the refusal that says which selector keeps the edges that qualify.
 
+### A smooth takes more wall than the fillet of its radius
+
+`smooth(4)` looks as round as `fillet(4)` and starts further out: 1.53 × the radius
+from a square edge, 6.12 mm where the fillet starts at 4. A curve that eases in needs
+that room. So a side with both its edges smoothed has to be at least 3.06 times
+the radius wide, and a part that took `fillet(4)` may refuse `smooth(4)`; the
+refusal gives the distance and the largest radius that built. On other edges the
+distance is 1.53 × r × tan(turn / 2): 10.6 mm for r = 4 where the walls meet at
+60°, 3.53 mm where they meet at 120°. `smooth(4, { reach: 1.25 })` starts at 5 mm
+and bends more tightly where it begins.
+
 ### A smoothed three-edge corner is not even tangent
 
 `smooth()` is a fillet with a different cross-section, built inside

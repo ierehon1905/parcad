@@ -224,7 +224,7 @@ export const OP_GROUPS: OpGroup[] = [
         icon: "smooth",
         signature: ".edges(selector).smooth(radius)",
         detail:
-          "A fillet with curvature continuity instead of tangency — no crease in the reflection where the blend meets the wall.",
+          "An iPhone's corner, a squircle (G2): as round as a fillet of that radius, and eased in from 1.53 × the radius out, with no crease in the reflection.",
         snippet: '.edges(">Z").smooth(3)',
       },
       {

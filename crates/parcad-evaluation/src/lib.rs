@@ -1065,9 +1065,9 @@ pub struct Treatment {
     /// With `face`, in place of `other_mm`: the bevel's angle to that face.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub angle_deg: Option<f64>,
-    /// `tangent` (G1) or `curvature` (G2), for a fillet. `.smooth()` and
-    /// `.squircle()` are DSL spellings of a G2 fillet, so without this a caller
-    /// that wrote one cannot tell its request survived.
+    /// `tangent` (G1) or `curvature` (G2), for a fillet. `.smooth()` is the DSL's
+    /// spelling of a G2 fillet, so without this a caller that wrote one cannot
+    /// tell its request survived.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuity: Option<String>,
     /// Cuts made again after this treatment, inner first: its stripe ran over

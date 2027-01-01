@@ -271,6 +271,7 @@ impl TreatmentKind<'_> {
     pub(in crate::backend) fn longest_leg(self, angle_deg: f64) -> f64 {
         match self {
             Self::Chamfer(distance, Some(legs)) => distance.max(UnequalLegs::of(legs, distance).across(distance, angle_deg)),
+            Self::Fillet(radius, BlendContinuity::Curvature { reach }) => radius * reach,
             _ => self.size(),
         }
     }
@@ -286,18 +287,38 @@ impl TreatmentKind<'_> {
         }
     }
 
+    /// How much wall a smooth takes, which is more than the radius it was given; nothing for the rest.
+    fn room(self, shape: &Shape, edges: &[Edge]) -> String {
+        let Self::Fillet(radius, BlendContinuity::Curvature { reach }) = self else {
+            return String::new();
+        };
+        let Some(turn) = widest_turn(shape, edges) else {
+            return String::new();
+        };
+        let start = radius * reach * (turn.to_radians() / 2.0).tan();
+        format!(
+            " A smooth eases in over more wall than a fillet: smooth({radius}) starts {start:.2} mm from a {inside:.0}° edge \
+             on each of its flat faces, so each needs that much, and twice it where both its sides are smoothed.",
+            inside = 180.0 - turn
+        )
+    }
+
     pub(in crate::backend) fn chamfer(self) -> bool {
         matches!(self, Self::Chamfer(..))
     }
 
     pub(in crate::backend) fn thing(self) -> &'static str {
-        if self.chamfer() { "chamfer" } else { "fillet" }
+        match self {
+            Self::Chamfer(..) => "chamfer",
+            Self::Fillet(_, BlendContinuity::Curvature { .. }) => "smooth",
+            Self::Fillet(_, BlendContinuity::Tangent) => "fillet",
+        }
     }
 
     pub(in crate::backend) fn verb(self) -> &'static str {
         match self {
             Self::Chamfer(..) => "chamfers",
-            Self::Fillet(_, BlendContinuity::Curvature) => "smooths",
+            Self::Fillet(_, BlendContinuity::Curvature { .. }) => "smooths",
             Self::Fillet(_, BlendContinuity::Tangent) => "fillets",
         }
     }
@@ -323,6 +344,10 @@ impl TreatmentKind<'_> {
             "A chamfer this size cuts past the material behind the edge — through a wall or \
              floor thinner than the distance — or into a neighbouring face. Reduce it, or \
              select fewer edges."
+        } else if matches!(self, Self::Fillet(_, BlendContinuity::Curvature { .. })) {
+            "A smooth this size reaches past the material behind the edge — a wall or floor \
+             thinner than where it starts, which is further out than its radius — or into a \
+             neighbouring face or blend. Reduce the radius, or select fewer edges."
         } else {
             "A fillet this size reaches past the material behind the edge — a wall or floor \
              thinner than the radius — or into a neighbouring face or fillet. Reduce it, or \
@@ -374,9 +399,10 @@ pub(in crate::backend) fn apply_treatment(
         Ok(treatment) => treatment,
         Err(reason) => bail!(
             "node {id} ({label}) {verb} {count} edge(s) by {amount}, and \
-             OpenCASCADE could not build it ({reason}).{measured}{listing}\n\
+             OpenCASCADE could not build it ({reason}).{room}{measured}{listing}\n\
              inspect_treatment_target with node: {id} lists every edge this {thing} \
              would act on, without rebuilding.",
+            room = kind.room(&input, &selected.edges),
             measured = repair_sentence(
                 &probe_below(&input, &selected.edges, size, treat, before, &stage),
                 "these edges",
@@ -392,8 +418,9 @@ pub(in crate::backend) fn apply_treatment(
         bail!(
             "node {id} ({label}) {verb} {count} edge(s) by {amount}, and the \
              kernel returned a shape reaching {slip:.2} mm outside the solid it \
-             started from. {}{measured}",
+             started from. {}{}{measured}",
             kind.slip_reason(),
+            kind.room(&input, &selected.edges),
             measured = repair_sentence(
                 &probe_below(&input, &selected.edges, size, treat, before, &stage),
                 "these edges",
@@ -404,8 +431,9 @@ pub(in crate::backend) fn apply_treatment(
     }
     if let Some(crossing) = self_crossing(&solid.shape, Some(&treatment.input())) {
         bail!(
-            "node {id} ({label}) {verb} {count} edge(s) by {amount}, and {crossing}. {}{measured}",
+            "node {id} ({label}) {verb} {count} edge(s) by {amount}, and {crossing}. {}{}{measured}",
             kind.crossing_reason(),
+            kind.room(&input, &selected.edges),
             measured = repair_sentence(
                 &probe_below(&input, &selected.edges, size, treat, before, &stage),
                 "these edges",
@@ -427,7 +455,7 @@ pub(in crate::backend) fn apply_treatment(
             );
         }
     }
-    if let TreatmentKind::Fillet(radius, BlendContinuity::Curvature) = kind {
+    if let TreatmentKind::Fillet(radius, BlendContinuity::Curvature { .. }) = kind {
         let join = treatment.join_continuity();
         breadcrumb(&format!(
             "smooth node {id} ({label}): {} rail(s), {:.2e}° between normals, curvature step {:.2e}/mm",
@@ -512,7 +540,8 @@ pub(in crate::backend) fn cuts_under(doc: &Doc, child: NodeId) -> Option<(NodeId
 /// that meet there at the turn `angle_deg` between their normals: the
 /// rolling ball's centre sits size / sin(φ/2) from the edge for the dihedral
 /// φ, and nothing it makes is further than `size` from the centre. A
-/// chamfer's face lies inside the same bound.
+/// chamfer's face lies inside the same bound, and so does a smooth blend's
+/// for the larger ball it rolls.
 pub(in crate::backend) fn treatment_reach(size: f64, angle_deg: f64) -> f64 {
     let dihedral = (180.0 - angle_deg).clamp(0.5, 180.0).to_radians();
     size * (1.0 + 1.0 / (dihedral / 2.0).sin())

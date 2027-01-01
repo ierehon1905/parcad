@@ -666,9 +666,11 @@ it made nothing and is deleted.
 ## `BlendContinuity`, `Treatment::join_continuity`, and a fillet's own reasons
 
 `Shape::fillet_edges_with_history` takes a `BlendContinuity`: `Tangent` is the
-rolling ball's circle, `Curvature` the G2 section `vendor/occt-sys/patches/0006`
-adds (`ChFi3d_CurvatureContinuous`), passed as the `BRepFilletAPI_MakeFillet`
-shape. Three things came with it in `history.hxx`:
+rolling ball's circle, `Curvature { reach }` the G2 section
+`vendor/occt-sys/patches/0006` adds (`ChFi3d_CurvatureContinuous`), passed as the
+`BRepFilletAPI_MakeFillet` shape. The radius stays that of the circle the blend
+is as round as: `history.hxx` rolls a ball `reach` times larger and hands the
+reach to `SetSectionReach`. Three things came with it in `history.hxx`:
 
 - `ParcadEdgeTreatment::join_continuity(angle_deg, curvature_jump_per_mm)`,
   reached as `Treatment::join_continuity()`: on the built result, along every

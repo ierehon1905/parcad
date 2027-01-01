@@ -43,7 +43,7 @@ const NOT_IN_THE_LANGUAGE: [&str; 24] = [
 ];
 
 /// Members the classes carry for the editor rather than for a script.
-const NOT_CALLABLE: [&str; 16] = [
+const NOT_CALLABLE: [&str; 17] = [
     "constructor",
     "treatmentCall",
     "tagName",
@@ -60,6 +60,8 @@ const NOT_CALLABLE: [&str; 16] = [
     "toNode",
     "filletVertices",
     "chamferVertices",
+    // What `smooth` was also called: saved scripts still run, and a model reads of one way.
+    "squircle",
 ];
 
 /// The guard this module exists for.

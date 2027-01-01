@@ -332,7 +332,7 @@ impl Shape {
         let mut treatment = if chamfer {
             history::parcad_chamfer_with_history(&self.inner)
         } else {
-            history::parcad_fillet_with_history(&self.inner, false)
+            history::parcad_fillet_with_history(&self.inner, 0.0)
         };
         for edge in edges {
             treatment.pin_mut().add(distance, &edge.as_ref().inner);
@@ -421,7 +421,10 @@ impl Shape {
             TreatmentKind::Chamfer => history::parcad_chamfer_with_history(&self.inner),
             TreatmentKind::Fillet(continuity) => history::parcad_fillet_with_history(
                 &self.inner,
-                continuity == BlendContinuity::Curvature,
+                match continuity {
+                    BlendContinuity::Tangent => 0.0,
+                    BlendContinuity::Curvature { reach } => reach,
+                },
             ),
         };
         for edge in &edges {
@@ -1511,14 +1514,16 @@ pub struct Treatment {
 }
 
 /// How a fillet's surface meets the faces it joins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BlendContinuity {
     /// The rolling ball's circle: tangent to each face, its curvature 1/R
     /// against the face's own.
     Tangent,
     /// A section whose curvature matches each face's where it meets it, so
-    /// the blend is G2 to its faces. Built by a vendored kernel patch.
-    Curvature,
+    /// the blend is G2 to its faces. Built by a vendored kernel patch. It is as
+    /// round as the circle of the same radius and starts `reach` times further
+    /// from the edge; `reach` is 1 or more.
+    Curvature { reach: f64 },
 }
 
 /// The leg of an unequal chamfer on the face across the edge from the one
@@ -1532,7 +1537,7 @@ pub enum SecondLeg {
 }
 
 /// Which local operation `Shape::treat_edges_with_history` runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum TreatmentKind {
     Fillet(BlendContinuity),
     Chamfer,
