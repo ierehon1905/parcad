@@ -267,7 +267,8 @@ function OnView({
           layout="h-full flex-1"
           shown={
             <>
-              <div class="flex items-start gap-2">
+              {/* A row with nothing in it takes no gap, or what is under it stands lower than the controls beside it. */}
+              <div class="flex items-start gap-2 empty:hidden">
                 <ToList />
                 {small.value ? <MoreMenu viewport={viewport} /> : <ViewSwitch viewport={viewport} />}
               </div>
@@ -285,7 +286,7 @@ function OnView({
           }
         />
         <div class="relative z-40 flex flex-col items-end gap-2">
-          <div class="relative z-50 flex gap-2">
+          <div class="relative z-50 flex gap-2 empty:hidden">
             <ShareButton />
             {target && onRequestDisplayMode && (
               <Glass variant="hud" layout="pointer-events-auto p-1">
