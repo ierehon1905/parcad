@@ -28,7 +28,7 @@ import { AboutMenu } from "./about-menu";
 import { Account } from "./account";
 import { AgentLink } from "./agent-link";
 import { BarButton } from "./components/BarButton";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Toggle } from "./components/Toggle";
 import { Icon, type IconName } from "./icons";
 import { Share } from "./share";
@@ -216,11 +216,7 @@ function Export() {
       </BarButton>
 
       {open.value && (
-        <Glass
-          variant="menu"
-          layout="absolute top-full left-0 z-40 mt-1.5 w-[min(380px,86vw)] p-1.5
-                  max-md:fixed max-md:top-12 max-md:inset-x-2 max-md:w-auto"
-        >
+        <Popup from={host} layout="w-[380px] p-1.5 max-md:w-full">
           {EXPORTS.map((entry) => (
             <ExportEntry
               key={entry.format}
@@ -246,7 +242,7 @@ function Export() {
               }}
             />
           )}
-        </Glass>
+        </Popup>
       )}
     </div>
   );

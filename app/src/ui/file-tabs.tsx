@@ -15,7 +15,7 @@ import { useEffect, useRef } from "preact/hooks";
 
 import * as projectFiles from "../project-files";
 import * as S from "../state";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
 
@@ -169,19 +169,19 @@ function FileMenu({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const close = () => (menu.value = undefined);
-  useDismiss(box, close, { onResize: true });
-  const { file, x, y } = menu.value!;
+  useDismiss(box, close);
+  const { file } = menu.value!;
   const item = "block w-full px-3 py-1.5 text-left font-sans text-small text-ink hover:bg-panel-2 cursor-pointer";
   return (
-    <div ref={box} role="menu" class="fixed z-50" style={{ left: `${x}px`, top: `${y}px` }}>
-      <Glass variant="menu" layout="min-w-36 py-1 overflow-hidden">
+    <div ref={box}>
+      <Popup from={menu.value!} role="menu" layout="min-w-36 py-1">
         <button type="button" role="menuitem" class={item} onClick={() => (close(), onRename(file))}>
           Rename
         </button>
         <button type="button" role="menuitem" class={item} onClick={() => (close(), projectFiles.remove(file))}>
           Remove {file}
         </button>
-      </Glass>
+      </Popup>
     </div>
   );
 }

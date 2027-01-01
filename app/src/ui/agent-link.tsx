@@ -17,7 +17,7 @@ import * as S from "../state";
 import { count } from "../usage";
 import { Button } from "./components/Button";
 import { Copyable } from "./components/Copyable";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Icon } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
@@ -50,9 +50,9 @@ export function AgentLink() {
         <span>{chip.text}</span>
       </button>
       {open.value && (
-        <Glass variant="menu" layout="absolute top-full left-0 z-40 mt-1.5 w-[min(420px,92vw)] p-3.5">
+        <Popup from={host} layout="w-[420px] p-3.5">
           <Panel />
-        </Glass>
+        </Popup>
       )}
     </div>
   );

@@ -40,6 +40,7 @@ import { Chip } from "./components/Chip";
 import { type Ask, Dialogs, type Failed, type Tell, useDialogs } from "./components/Dialog";
 import { Field } from "./components/Field";
 import { FolderCover } from "./components/FolderCover";
+import { Popup } from "./components/Popup";
 import { WayBack } from "./components/WayBack";
 import { newFolder, newPart } from "./project-actions";
 import { Icon } from "./icons";
@@ -96,7 +97,7 @@ const scrolledTo = new Map<string | undefined, number>();
 
 export function ProjectBrowser() {
   const query = useSignal("");
-  const menu = useSignal<{ part: ProjectPart; x: number; y: number } | undefined>(undefined);
+  const menu = useSignal<{ part: ProjectPart; button: HTMLElement } | undefined>(undefined);
   const searchBox = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
@@ -224,7 +225,7 @@ export function ProjectBrowser() {
               mixed={searching}
               saysExample={!amongExamples}
               onOpen={() => press(entry)}
-              onMenu={(x, y) => (menu.value = { part: entry, x, y })}
+              onMenu={(button) => (menu.value = { part: entry, button })}
             />
           ),
         )}
@@ -339,7 +340,7 @@ function Card({
   mixed: boolean;
   saysExample: boolean;
   onOpen: () => void;
-  onMenu: (x: number, y: number) => void;
+  onMenu: (button: HTMLElement) => void;
 }) {
   const open = S.openPath.value === part.path;
   const where = mixed && !part.shipped ? parentOf(part.path) : "";
@@ -418,7 +419,7 @@ function Card({
                opacity-0 group-hover:opacity-100 focus:opacity-100"
         onClick={(e) => {
           e.stopPropagation();
-          onMenu(e.clientX, e.clientY);
+          onMenu(e.currentTarget);
         }}
       >
         ···
@@ -489,7 +490,7 @@ function PartMenu({
   failed,
   refresh,
 }: {
-  at: { part: ProjectPart; x: number; y: number };
+  at: { part: ProjectPart; button: HTMLElement };
   onClose: () => void;
   choose: (path: string) => Promise<void>;
   copied: (path: string) => void;
@@ -522,89 +523,86 @@ function PartMenu({
   );
 
   return (
-    <div
-      ref={menu}
-      class="fixed z-10 flex flex-col min-w-[190px] p-[5px] rounded-[9px] border border-line
-             bg-panel shadow-[0_12px_34px_rgb(0_0_0/0.5)]"
-      style={{ left: `${at.x}px`, top: `${at.y}px` }}
-    >
-      {item("Open", () => choose(part.path))}
-      {item("Rename…", async () => {
-        const name = await ask({
-          title: "Rename",
-          label: "New name — the file on disk is renamed too",
-          value: part.name,
-          confirm: "Rename",
-        });
-        if (!name || name.value === part.name) return;
-        await move(part.path, join(parentOf(part.path), name.value));
-      })}
-      {part.bundle &&
-        item("Retitle…", async () => {
-          const title = await ask({
-            title: "Title",
-            label: "What the picker shows. The file keeps its name.",
-            value: part.title,
-            confirm: "Set",
-            // A title is prose: it may contain anything, unlike a path.
-            free: true,
+    <div ref={menu}>
+      <Popup from={at.button} align="end" layout="flex flex-col min-w-[190px] p-[5px]">
+        {item("Open", () => choose(part.path))}
+        {item("Rename…", async () => {
+          const name = await ask({
+            title: "Rename",
+            label: "New name — the file on disk is renamed too",
+            value: part.name,
+            confirm: "Rename",
           });
-          if (!title) return;
+          if (!name || name.value === part.name) return;
+          await move(part.path, join(parentOf(part.path), name.value));
+        })}
+        {part.bundle &&
+          item("Retitle…", async () => {
+            const title = await ask({
+              title: "Title",
+              label: "What the picker shows. The file keeps its name.",
+              value: part.title,
+              confirm: "Set",
+              // A title is prose: it may contain anything, unlike a path.
+              free: true,
+            });
+            if (!title) return;
+            try {
+              await backend.setProjectTitle(part.path, title.value);
+              await refresh();
+            } catch (e) {
+              await failed(e);
+            }
+          })}
+        {item("Duplicate", async () => {
+          const projects = S.projects.peek();
+          if (!projects) return;
+          const taken = projects.parts.map((p) => p.path);
+          const path = freePath(taken, parentOf(part.path), part.name);
           try {
-            await backend.setProjectTitle(part.path, title.value);
+            await backend.createProject(path, await backend.readProject(part.path));
+            assistant.partMoved(path, undefined);
             await refresh();
+            copied(path);
           } catch (e) {
             await failed(e);
           }
         })}
-      {item("Duplicate", async () => {
-        const projects = S.projects.peek();
-        if (!projects) return;
-        const taken = projects.parts.map((p) => p.path);
-        const path = freePath(taken, parentOf(part.path), part.name);
-        try {
-          await backend.createProject(path, await backend.readProject(part.path));
-          assistant.partMoved(path, undefined);
-          await refresh();
-          copied(path);
-        } catch (e) {
-          await failed(e);
-        }
-      })}
-      {!part.bundle &&
-        item("Convert to project folder", async () => {
-          try {
-            await backend.convertProject(part.path);
-            await refresh();
-          } catch (e) {
-            await failed(e);
-          }
-        })}
-      {item(
-        "Move to trash",
-        async () => {
-          // Says where it goes, because it goes somewhere. `remove` moves a
-          // project into the folder's `.trash` rather than unlinking it, and a
-          // warning that implies otherwise would be the wrong warning.
-          const ok = await tell(
-            `Move “${part.title}” to the trash?\n\n` +
-              "It goes to the .trash folder inside your project folder, so you can " +
-              "get it back by hand.",
-            "Move to trash",
-          );
-          if (!ok) return;
-          try {
-            await backend.deleteProject(part.path);
-            assistant.partMoved(part.path, undefined);
-            S.partMoved(part.path, undefined);
-            forgetThumbnail(part.path);
-            await refresh();
-          } catch (e) {
-            await failed(e);
-          }
-        },
-        true,
-      )}
+        {!part.bundle &&
+          item("Convert to project folder", async () => {
+            try {
+              await backend.convertProject(part.path);
+              await refresh();
+            } catch (e) {
+              await failed(e);
+            }
+          })}
+        {item(
+          "Move to trash",
+          async () => {
+            // Says where it goes, because it goes somewhere. `remove` moves a
+            // project into the folder's `.trash` rather than unlinking it, and a
+            // warning that implies otherwise would be the wrong warning.
+            const ok = await tell(
+              `Move “${part.title}” to the trash?\n\n` +
+                "It goes to the .trash folder inside your project folder, so you can " +
+                "get it back by hand.",
+              "Move to trash",
+            );
+            if (!ok) return;
+            try {
+              await backend.deleteProject(part.path);
+              assistant.partMoved(part.path, undefined);
+              S.partMoved(part.path, undefined);
+              forgetThumbnail(part.path);
+              await refresh();
+            } catch (e) {
+              await failed(e);
+            }
+          },
+          true,
+        )}
+      </Popup>
     </div>
   );
 }

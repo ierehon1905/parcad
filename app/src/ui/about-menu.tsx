@@ -9,7 +9,7 @@ import { useRef } from "preact/hooks";
 
 import { accountDoor, onTheWeb } from "../backend";
 import { count } from "../usage";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Icon } from "./icons";
 import { useDismiss } from "./use-dismiss";
 
@@ -48,7 +48,7 @@ export function AboutMenu() {
         <Icon name="chevron" class="size-3.5 shrink-0 text-ink-dim" />
       </button>
       {open.value && (
-        <Glass variant="menu" layout="absolute top-full left-0 z-40 mt-1.5 w-[250px] p-1.5">
+        <Popup from={host} layout="w-[250px] p-1.5">
           {ENTRIES.map((entry) => (
             <a
               key={entry.label}
@@ -65,7 +65,7 @@ export function AboutMenu() {
               {entry.note && <span class="block text-tiny text-ink-dim mt-0.5">{entry.note}</span>}
             </a>
           ))}
-        </Glass>
+        </Popup>
       )}
     </div>
   );

@@ -13,7 +13,7 @@ import { useRef } from "preact/hooks";
 import { Icon } from "../icons";
 import { tip } from "../tooltip";
 import { useDismiss } from "../use-dismiss";
-import { Glass } from "./Glass";
+import { Popup } from "./Popup";
 import { SEGMENT_TROUGH, Toggle } from "./Toggle";
 
 export interface ChoiceOption {
@@ -47,10 +47,8 @@ export interface ChoiceProps {
 }
 
 const LIST: Record<ChoiceProps["opens"], string> = {
-  down:
-    "absolute top-full left-0 z-40 mt-1.5 w-max max-w-[min(420px,86vw)] max-h-[60vh] overflow-auto p-1.5 " +
-    "max-md:fixed max-md:top-12 max-md:inset-x-2 max-md:w-auto max-md:max-w-none",
-  up: "absolute bottom-full left-0 z-40 mb-1.5 w-max min-w-full max-w-[86vw] max-h-[50vh] overflow-auto p-1.5",
+  down: "w-max max-w-[420px] [--most:60vh] p-1.5 max-md:w-full max-md:max-w-none",
+  up: "w-max min-w-(--anchor-width) [--most:50vh] p-1.5",
 };
 
 /** So a long list is in view whole; one with details beside its names is as wide as it can be already. */
@@ -102,12 +100,10 @@ function InARow({ label, options, chosen, onChoose }: ChoiceProps) {
   );
 }
 
-/** One function for every render, so the list goes to the chosen name as it opens and not again. */
-const showInList = (chosen: HTMLButtonElement | null) => chosen?.scrollIntoView({ block: "nearest" });
-
 function AsAList({ label, options, chosen, onChoose, opens }: ChoiceProps) {
   const open = useSignal(false);
   const host = useRef<HTMLDivElement>(null);
+  const picked = useRef<HTMLButtonElement>(null);
   useDismiss(host, (event) => {
     if (!open.value) return;
     // The press or the Esc that closes the list does nothing to the part behind it.
@@ -130,12 +126,12 @@ function AsAList({ label, options, chosen, onChoose, opens }: ChoiceProps) {
         <Icon name="chevron" class="size-3.5 shrink-0 text-ink-dim" />
       </button>
       {open.value && (
-        <Glass variant="menu" layout={LIST[opens]}>
+        <Popup from={host} side={opens} layout={LIST[opens]} reveals={picked}>
           <div role="group" aria-label={label} class={columnsFor(options)}>
             {options.map((option, i) => (
               <button
                 key={i}
-                ref={i === chosen ? showInList : undefined}
+                ref={i === chosen ? picked : undefined}
                 type="button"
                 aria-pressed={i === chosen}
                 class={`flex w-full items-center gap-2.5 px-2 py-1.5 text-left rounded-lg cursor-pointer border border-transparent
@@ -150,7 +146,7 @@ function AsAList({ label, options, chosen, onChoose, opens }: ChoiceProps) {
               </button>
             ))}
           </div>
-        </Glass>
+        </Popup>
       )}
     </div>
   );

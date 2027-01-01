@@ -19,6 +19,7 @@ import { Movements } from "../movements";
 import { Icon, type IconName } from "../ui/icons";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
+import { Popup } from "../ui/components/Popup";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
 import { MovementRows } from "../ui/movement-rows";
@@ -369,33 +370,31 @@ function MoreMenu({ viewport }: { viewport: Viewport }) {
           <IconButton icon="more" label={words.value.more} pressed={open.value} aria-haspopup="menu" aria-expanded={open.value} onClick={() => (open.value = !open.value)} />
         </Glass>
         {open.value && (
-          <Glass variant="menu" layout="absolute top-full left-0 mt-1.5 w-max p-1">
-            <div role="menu" aria-label={words.value.more}>
-              {views.value.length > 1 && (
-                <>
-                  {views.value.map((name) => (
-                    <MenuRow key={name} role="menuitemradio" icon={VIEWS[name].icon} label={words.value[name]} on={view.value === name} onClick={pick(() => show(name, viewport))} />
-                  ))}
-                  <hr class="mx-2 my-1 border-t border-line" />
-                </>
-              )}
-              {/* Where the chat passes no marks on, there is nobody to draw for. */}
-              {heard.value && <MenuRow role="menuitemcheckbox" icon="pencil" label={words.value.draw} on={drawing.value} onClick={pick(() => {
+          <Popup from={host} role="menu" label={words.value.more} layout="w-max p-1">
+            {views.value.length > 1 && (
+              <>
+                {views.value.map((name) => (
+                  <MenuRow key={name} role="menuitemradio" icon={VIEWS[name].icon} label={words.value[name]} on={view.value === name} onClick={pick(() => show(name, viewport))} />
+                ))}
+                <hr class="mx-2 my-1 border-t border-line" />
+              </>
+            )}
+            {/* Where the chat passes no marks on, there is nobody to draw for. */}
+            {heard.value && <MenuRow role="menuitemcheckbox" icon="pencil" label={words.value.draw} on={drawing.value} onClick={pick(() => {
+              show("model", viewport);
+              takePencil(!pencil.value);
+            })} />}
+            <MenuRow
+              role="menuitemcheckbox"
+              icon="section"
+              label={words.value.section}
+              on={cutting}
+              onClick={pick(() => {
                 show("model", viewport);
-                takePencil(!pencil.value);
-              })} />}
-              <MenuRow
-                role="menuitemcheckbox"
-                icon="section"
-                label={words.value.section}
-                on={cutting}
-                onClick={pick(() => {
-                  show("model", viewport);
-                  cutAcross(cutting ? "" : "y", section, partBounds.peek(), viewport);
-                })}
-              />
-            </div>
-          </Glass>
+                cutAcross(cutting ? "" : "y", section, partBounds.peek(), viewport);
+              })}
+            />
+          </Popup>
         )}
       </div>
     </>
@@ -550,9 +549,9 @@ function FoldedBodies({ rows }: { rows: TreeRow<ShownBody>[] }) {
         <Icon name="chevron" class="size-3.5 shrink-0 text-ink-dim" />
       </button>
       {open.value && (
-        <Glass variant="menu" layout="absolute inset-x-0 bottom-full mb-1.5 max-h-[50vh] overflow-auto p-1.5">
+        <Popup from={host} side="up" layout="w-(--anchor-width) [--most:50vh] p-1.5">
           <BodyRows rows={rows} layout="strip" />
-        </Glass>
+        </Popup>
       )}
     </div>
   );

@@ -10,32 +10,20 @@
 import { useEffect } from "preact/hooks";
 import type { RefObject } from "preact";
 
-export function useDismiss(
-  inside: RefObject<HTMLElement>,
-  close: (event: Event) => void,
-  options: {
-    /** A second thing that counts as inside — an open flyout is not in the bar. */
-    or?: (target: Node) => boolean;
-    /** For anything positioned from a measured rectangle, which a resize invalidates. */
-    onResize?: boolean;
-  } = {},
-) {
-  const { or, onResize } = options;
+export function useDismiss(inside: RefObject<HTMLElement>, close: (event: Event) => void) {
   useEffect(() => {
     const down = (event: PointerEvent) => {
       const target = event.target as Node | null;
-      if (target && !inside.current?.contains(target) && !or?.(target)) close(event);
+      if (target && !inside.current?.contains(target)) close(event);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") close(event);
     };
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("keydown", escape);
-    if (onResize) window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("keydown", escape);
-      if (onResize) window.removeEventListener("resize", close);
     };
   }, []);
 }
