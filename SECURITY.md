@@ -2,7 +2,8 @@
 
 Found a way to get at somebody else's parts or account, to run code where a part's
 script should not, or anything else that puts people at risk? Write to
-**contact@parcad.dev**, in English or Russian. Please do not open a public issue for it.
+**contact@parcad.dev** or [report it privately on GitHub](https://github.com/ierehon1905/parcad/security/advisories/new),
+in English or Russian. Please do not open a public issue for it.
 
 ## What is covered
 
@@ -33,8 +34,8 @@ no copy, and say so in the report.
 
 ## What to leave out of a public issue
 
-If you are unsure whether something is a security problem, treat it as one and write
-by email. Never put these in an issue, a pull request or a discussion:
+If you are unsure whether something is a security problem, treat it as one and report
+it privately. Never put these in an issue, a pull request or a discussion:
 
 - the steps or the code that use the problem;
 - tokens, sign-in codes, signed export links, or the link that connects an AI to your tab;

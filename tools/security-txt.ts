@@ -27,6 +27,7 @@ export function securityTxt(now = Date.now()): string {
   const expires = new Date((Math.floor(now / DAY_MS) + LASTS_DAYS) * DAY_MS);
   return [
     "Contact: mailto:contact@parcad.dev",
+    "Contact: https://github.com/ierehon1905/parcad/security/advisories/new",
     `Expires: ${expires.toISOString().replace(".000Z", "Z")}`,
     "Preferred-Languages: en, ru",
     ...HOSTS.map((host) => `Canonical: ${host}${PATH}`),

@@ -11,7 +11,7 @@ const NOON = Date.UTC(2027, 0, 1, 12);
 const fields = (name: string) => [...securityTxt(NOON).matchAll(new RegExp(`^${name}: (.+)$`, "gm"))].map(([, value]) => value);
 
 test("the file has each field RFC 9116 asks for, and a Canonical for each host", () => {
-  expect(fields("Contact")[0]).toBe("mailto:contact@parcad.dev");
+  expect(fields("Contact")).toEqual(["mailto:contact@parcad.dev", "https://github.com/ierehon1905/parcad/security/advisories/new"]);
   expect(fields("Expires")).toEqual(["2027-10-28T00:00:00Z"]);
   expect(fields("Preferred-Languages")).toEqual(["en, ru"]);
   expect(fields("Canonical")).toEqual(HOSTS.map((host) => host + PATH));
