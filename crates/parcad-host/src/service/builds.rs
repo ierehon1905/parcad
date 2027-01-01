@@ -52,8 +52,40 @@ static BUILDS: LazyLock<Builds> = LazyLock::new(Default::default);
 
 pub(super) type Builds = Mutex<VecDeque<Build>>;
 
-/// Builds kept: a handful of graphs, a few megabytes of mesh each.
+/// Builds kept whatever they weigh: a handful of graphs, a few megabytes of mesh each.
 const BUILDS_KEPT: usize = 8;
+
+/// What a hosted server's builds may weigh before the oldest past [`BUILDS_KEPT`] go. Its accounts share them and
+/// none is on disk, so a part crowded out is built again (docs/HOSTING.md, "Sizing"). Of the gigabyte
+/// `parcad_occt::default_worker_memory` leaves the host.
+const HOSTED_BYTES: usize = 256 << 20;
+/// The most a hosted server keeps, however light: each ask looks through them in turn.
+const HOSTED_KEPT: usize = 512;
+
+/// Let go of the oldest builds past [`BUILDS_KEPT`] until the rest weigh no more than `most_bytes`.
+fn let_go_of_the_oldest(builds: &mut VecDeque<Build>, most_bytes: usize) {
+    builds.truncate(HOSTED_KEPT);
+    let mut bytes: usize = builds.iter().map(Build::bytes).sum();
+    while builds.len() > BUILDS_KEPT && bytes > most_bytes {
+        bytes -= builds.pop_back().map_or(0, |oldest| oldest.bytes());
+    }
+}
+
+/// What the builds here may weigh past the first [`BUILDS_KEPT`]: nothing where a disk keeps them too.
+fn most_bytes() -> usize {
+    if super::hosted() { HOSTED_BYTES } else { 0 }
+}
+
+/// About what a mesh and the descriptions of its faces and edges take.
+fn weight(built: &parcad_occt::Success) -> usize {
+    use std::mem::{size_of, size_of_val};
+    let mesh = size_of_val(&built.positions[..]) + size_of_val(&built.normals[..]) + size_of_val(&built.indices[..]) + size_of_val(&built.face_runs[..]);
+    let edges: usize = built.edges.iter().map(|edge| size_of_val(edge) + size_of_val(&edge.points[..])).sum();
+    let text = |words: &[String]| words.iter().map(|word| size_of::<String>() + word.len()).sum::<usize>();
+    let chains = |makers: &[Vec<u32>]| makers.iter().map(|chain| size_of_val(chain) + size_of_val(&chain[..])).sum::<usize>();
+    let faces: usize = built.faces.iter().map(|face| size_of_val(face) + size_of_val(&face.adjacent[..]) + text(&face.tags) + chains(&face.made_by)).sum();
+    mesh + edges + faces
+}
 
 /// `work` on the cache the current tenant's builds are kept in: the process's,
 /// or the one a test took for its tenants (`tests::own_build_cache`).
@@ -78,6 +110,11 @@ pub(super) struct Built {
 }
 
 impl Build {
+    fn bytes(&self) -> usize {
+        let glance = self.glance.as_ref().map_or(0, |glance| weight(glance));
+        self.key.len() + weight(&self.success) + glance + self.step.as_ref().map_or(0, |step| step.len())
+    }
+
     fn held(&self, from_disk: bool) -> Built {
         Built {
             key: self.key.clone(),
@@ -113,7 +150,7 @@ fn put_first(build: Build) {
     with_builds(|builds| {
         builds.retain(|b| b.key != build.key);
         builds.push_front(build);
-        builds.truncate(BUILDS_KEPT);
+        let_go_of_the_oldest(builds, most_bytes());
     });
 }
 
@@ -248,6 +285,7 @@ pub(super) fn keep_glance(key: &str, glance: &Arc<parcad_occt::Success>) {
         if let Some(build) = builds.iter_mut().find(|b| b.key == key) {
             build.glance = Some(glance.clone());
         }
+        let_go_of_the_oldest(builds, most_bytes());
     });
 }
 
@@ -281,8 +319,47 @@ pub fn patience_of_a_window() -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::take_mesh;
+    use super::{let_go_of_the_oldest, take_mesh, Build, BUILDS_KEPT, HOSTED_KEPT};
     use crate::disk_cache::tests::sample_cube_success;
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+
+    fn cube(key: usize) -> Build {
+        Build {
+            key: format!("{key:04}"),
+            made_by: Default::default(),
+            success: Arc::new(sample_cube_success(0.05)),
+            measures: None,
+            print_check: None,
+            checks: None,
+            step: None,
+            glance: None,
+            wall_ms: 1,
+        }
+    }
+
+    #[test]
+    fn a_server_keeps_builds_by_weight_and_a_desktop_the_last_few() {
+        let left = |count: usize, most_bytes: usize| {
+            let mut builds: VecDeque<Build> = (0..count).map(cube).collect();
+            let_go_of_the_oldest(&mut builds, most_bytes);
+            assert!(builds.iter().enumerate().all(|(at, build)| build.key == cube(at).key), "the oldest, at the back, go first");
+            builds.len()
+        };
+        let one = cube(0).bytes();
+        assert!(one > std::mem::size_of_val(&sample_cube_success(0.05).positions[..]));
+        assert_eq!(left(40, 0), BUILDS_KEPT, "on a desktop");
+        assert_eq!(left(40, 20 * one), 20);
+        assert_eq!(left(40, 100 * one), 40);
+        assert_eq!(left(3, 0), 3);
+        assert_eq!(left(HOSTED_KEPT + 9, usize::MAX), HOSTED_KEPT);
+    }
+
+    #[test]
+    fn a_step_file_weighs_what_it_is_long() {
+        let exported = Build { step: Some(Arc::new(vec![0; 5_000])), ..cube(0) };
+        assert_eq!(exported.bytes(), cube(0).bytes() + 5_000);
+    }
 
     /// A worker that never drew this part's overview may hold its bodies meshed finer.
     #[test]

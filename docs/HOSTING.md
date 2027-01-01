@@ -63,6 +63,18 @@ number of performance cores. A 1 s part (`thread-m8-3-turns`) goes from
 600 MB (bracket) to 1.1 GB (thread) across 16 workers and the host. Idle:
 a fresh host is 3.9 MB; a warm worker holding a part is 45–100 MB.
 
+**The host keeps finished builds by weight.** The last eight stay whatever they
+weigh, and older ones while all of them come to under 256 MB (`HOSTED_BYTES`,
+`crates/parcad-host/src/service/builds.rs`), out of the gigabyte the workers'
+caps leave the host. Every account shares them and none is on disk. With eight
+alone, a photo of a part whose build had been crowded out built it again:
+`pleated-shade` took 10.1 s from the press to the first picture, where parts whose build
+was still held took 0.4 to 0.6 s (2027-01-01, M4 Pro). A part of over
+400 000 triangles is photographed from a lighter mesh, which only a worker that
+holds the part can make, so a server makes it in the first measuring step after
+the part is drawn (`light_for_a_photo`). With both, a photo asked for after 40
+other builds is set up in 97 ms instead of 9 to 13 s.
+
 Disk: `parcad` 18 MB and `parcad-occt-worker` 32 MB.
 
 **On a 2-vCPU / 4 GB x86 box (inferred):** a cloud vCPU is 2–2.5× slower

@@ -731,7 +731,9 @@ without the kernel. An entry is found by the graph, the fineness of its mesh, an
 the two programs that made it — a digest of every source the host judges with
 (`build.rs`), and of the worker binary itself, so a rebuilt OpenCASCADE, or a
 print check worded anew, is never answered from before. Nothing of a hosted
-account is kept there, because its folder expires and is deleted whole. No worker
+account is kept there, because its folder expires and is deleted whole: a hosted
+server keeps more of them in memory instead, by weight (`service/builds.rs`,
+docs/HOSTING.md, "Sizing"). No worker
 holds a part read back, so the window has one build it in the background
 (`service/warm.rs`) for the first edit to find. `PARCAD_BUILD_CACHE_DIR` moves the
 folder, and set empty turns it off.
@@ -2267,8 +2269,8 @@ and an ordinary evaluation; the sweep adds an order, a clock and a memory:
   each by the whole request, every variant is given the call's time: a clock
   that ran down would ask for another build each pass.
 - **Memory.** A finished variant is kept by its graph (`JUDGED`), and one built
-  only to be compared by the same (`DRAWN`), apart from the eight builds the
-  host keeps, so a part made in more forms than that still finishes over several
+  only to be compared by the same (`DRAWN`), apart from the builds the
+  host keeps, of which eight are certain, so a part made in more forms than that still finishes over several
   calls. Every account on a host shares them, so they are bounded by weight.
 
 The door reads the sweep. `save_project`, `edit_part` and `export_part` refuse

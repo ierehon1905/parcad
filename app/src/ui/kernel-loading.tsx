@@ -14,6 +14,7 @@ import * as arriving from "../arriving";
 import { fmt } from "../engine";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
+import { ProgressBar } from "./components/ProgressBar";
 
 const mb = (bytes: number) => fmt(bytes / 1_000_000);
 
@@ -31,7 +32,7 @@ export function KernelLoading() {
         : `Downloading the geometry kernel — ${mb(load.received)} of ${mb(load.total)} MB of WebAssembly. It runs in this tab; nothing is sent anywhere.`
     : `Building ${S.openPath.value ?? "the part"} on the exact kernel — every face measured, not previewed`;
 
-  const progress = load?.phase === "downloading" ? Math.min(100, (100 * load.received) / load.total) : undefined;
+  const progress = load?.phase === "downloading" ? Math.min(1, load.received / load.total) : undefined;
   const waiting = load?.phase === "compiling" || building;
 
   return (
@@ -43,12 +44,8 @@ export function KernelLoading() {
     >
       <div>{text}</div>
       {(progress !== undefined || waiting) && (
-        <div class="mt-2 h-1 rounded-full bg-line overflow-hidden">
-          {progress !== undefined ? (
-            <div class="h-full bg-accent" style={{ width: `${progress}%` }} />
-          ) : (
-            <div class="h-full w-1/3 bg-accent rounded-full animate-slide-across motion-reduce:animate-none" />
-          )}
+        <div class="mt-2">
+          <ProgressBar share={progress} />
         </div>
       )}
     </Glass>

@@ -45,6 +45,7 @@ pub use editor::{editor, open_in_editor, Editor};
 mod thickness;
 mod viewed;
 pub use viewed::{evaluate_at_a_glance, evaluate_to_play};
+pub(crate) use viewed::PHOTO_MAX_TRIANGLES;
 mod warm;
 pub use thickness::{wall_thickness, ThicknessReport, ThinKind, ThinSpot};
 pub use door::*;
@@ -1160,6 +1161,7 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     if built.success.drawing {
         built = finished(doc, built, parcad_occt::Pairs::Held, &opts)?;
         pairs = pending_pairs(&built.success);
+        viewed::light_for_a_photo(doc, &built, viewed::PHOTO_MAX_TRIANGLES, patience);
     } else if built.success.pairs_left > 0 {
         built = more_pairs(doc, built, Some(PAIRS_SLICE), &opts)?;
         pairs = pending_pairs(&built.success);
@@ -2766,7 +2768,7 @@ pub(crate) mod tests {
     }
 
     /// A build cache shared by `tenants` and nothing else, for as long as the
-    /// guard lives. The process-wide cache keeps eight builds across every
+    /// guard lives. The process-wide cache is sure to keep only eight builds across every
     /// test running beside this one, so a test that asserts a build is reused
     /// asserts it in a cache of its own. The ids must be the test's alone.
     pub(crate) fn own_build_cache(tenants: &[&std::sync::Arc<tenant::Tenant>]) -> OwnBuilds {

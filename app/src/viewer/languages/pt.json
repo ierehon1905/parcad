@@ -76,6 +76,8 @@
   "stopSharing": "Parar de compartilhar",
   "linkNotPassed": "O chat não encaminhou o pedido. Peça um link ao assistente.",
   "photoSetup": "Preparando a foto…",
+  "secondsLeft": "faltam cerca de {0} s",
+  "secondsSoFar": "{0} s até agora",
   "photoLoading": "Carregando a foto… {0}%",
   "noPhoto": "Sem foto: {0}",
   "photoAgain": "Escolha Foto de novo para continuar.",

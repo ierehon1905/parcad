@@ -22,7 +22,7 @@ import { OutOfFocus } from "../ui/components/OutOfFocus";
 import { EN, measured, said, words as spoken, type Said, type Words } from "../words";
 import { startClock, stopClock } from "./build-clock";
 import type { Drawn } from "./card-drawing";
-import { frameResized, hidePart, mountControls, narrow, setDisplayMode, showPart, toList } from "./controls";
+import { frameResized, hidePart, mountControls, narrow, type PhotoWaits, setDisplayMode, showPart, toList } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
 import { MESH_FORMAT, unpacked } from "./packed";
 import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
@@ -77,6 +77,8 @@ let shown: string | undefined;
 let drawnAs: string | undefined;
 /** What the part on screen was built from, for a photo of it. */
 let drawnFrom: Source | undefined;
+/** The longest any build of the part on screen took: what one from nothing may take again. */
+let longestBuildMs: number | undefined;
 /** The project `open_project` was called with, for a result that arrives without its structured half. */
 let requested: string | undefined;
 /** Why the part did not come with the reply, in the server's words. */
@@ -252,6 +254,7 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   }
   const { header, geometry, bounds } = unpacked({ header: reply.header, mesh: reply.mesh, lines: reply.lines });
   const snapshot = header.snapshot;
+  longestBuildMs = Math.max(again ? (longestBuildMs ?? 0) : 0, snapshot.kernel_ms ?? 0);
   const named = snapshot.named_bodies ?? [];
   const motions = slidersOf(snapshot, header.motions);
   const shownBodies = named.map((body) => ({
@@ -368,12 +371,12 @@ function photoOf(source: Source, dress: Dress, says: (share: number) => void): P
   return asked;
 }
 
-function photograph(canvas: HTMLCanvasElement, says: (what: Said | undefined) => void, offers: (what: DressOffer) => void): Photographer {
+function photograph(canvas: HTMLCanvasElement, says: (what: Said | PhotoWaits | undefined) => void, offers: (what: DressOffer) => void): Photographer {
   let asked = 0;
   let following: Following | undefined;
   async function take(dress: Dress) {
     const mine = ++asked;
-    says(({ photoSetup }) => photoSetup);
+    says({ photo: mine, buildMs: longestBuildMs });
     try {
       const gpu = await card();
       if (!gpu) throw new Error("this page has no graphics card to draw on.");

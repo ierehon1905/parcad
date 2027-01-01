@@ -67,6 +67,8 @@
   "stopSharing": "共有を停止",
   "linkNotPassed": "チャットからリクエストが送られませんでした。アシスタントにリンクを頼んでください。",
   "photoSetup": "写真を準備中…",
+  "secondsLeft": "残り約{0}秒",
+  "secondsSoFar": "{0}秒経過",
   "photoLoading": "写真を読み込み中… {0}%",
   "noPhoto": "写真を表示できません: {0}",
   "photoAgain": "続けるには、もう一度「写真」を選んでください。",

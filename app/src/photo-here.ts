@@ -29,6 +29,8 @@ export const missingHere = computed(() => {
 export const offers = signal<DressOffer | undefined>(undefined);
 /** Until the first picture of the part as it is now asked for. */
 export const preparing = signal(false);
+/** Counts the photos asked for: each is a wait of its own. */
+export const photosAsked = signal(0);
 
 let following: Following | undefined;
 
@@ -53,6 +55,7 @@ export function followHere(viewport: Viewport, canvas: HTMLCanvasElement): () =>
   async function take(graph: unknown, how: ReturnType<typeof dress>) {
     const mine = ++asked;
     preparing.value = true;
+    photosAsked.value++;
     settled.value = false;
     try {
       const [gpu, photo] = await Promise.all([card(), backend.photoScene(graph, how)]);

@@ -421,6 +421,8 @@ struct DrawnSnapshot<'a> {
     checks: Option<DrawnChecks<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     print_layout: Option<&'a parcad_evaluation::print_layout::PrintLayout>,
+    /// What the build took: about how long a photo waits where it has to be made again.
+    kernel_ms: u64,
 }
 
 #[derive(Serialize)]
@@ -480,6 +482,7 @@ impl<'a> DrawnHeader<'a> {
                 movements: &snapshot.movements,
                 checks: checks.map(|checks| DrawnChecks { motions: &checks.motions, mechanism: &checks.mechanism }),
                 print_layout: snapshot.print_layout.as_ref(),
+                kernel_ms: snapshot.kernel_ms,
             },
             motions: if checks.is_none() { declared_motions(doc) } else { Vec::new() },
             measuring: &evaluated.measuring,

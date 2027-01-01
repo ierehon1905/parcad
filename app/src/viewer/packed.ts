@@ -18,7 +18,7 @@ export interface ViewedHeader {
   edges: Omit<EdgeCurve, "points">[];
   /** By kernel face number; `body` names the face's body in a part of several. */
   faces?: (FaceSummary & { material?: FaceMaterial })[];
-  snapshot: Pick<EvaluationSnapshot, "bounds_min" | "bounds_max" | "volume_mm3" | "named_bodies" | "mechanism" | "movements" | "checks" | "print_layout">;
+  snapshot: Pick<EvaluationSnapshot, "bounds_min" | "bounds_max" | "volume_mm3" | "named_bodies" | "mechanism" | "movements" | "checks" | "print_layout"> & Partial<Pick<EvaluationSnapshot, "kernel_ms">>;
   /** The motions the script's checks declare, where they are not judged yet. */
   motions?: Pick<MotionReport, "body" | "turn" | "slide">[];
   /** What the snapshot does not say yet: a part drawn before it was measured has only its mesh's volume. */

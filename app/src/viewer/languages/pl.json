@@ -79,6 +79,8 @@
   "stopSharing": "Zakończ udostępnianie",
   "linkNotPassed": "Czat nie przekazał prośby. Poproś asystenta o link.",
   "photoSetup": "Przygotowywanie zdjęcia…",
+  "secondsLeft": "jeszcze około {0} s",
+  "secondsSoFar": "minęło {0} s",
   "photoLoading": "Wczytywanie zdjęcia… {0}%",
   "noPhoto": "Brak zdjęcia: {0}",
   "photoAgain": "Aby kontynuować, wybierz ponownie Zdjęcie.",

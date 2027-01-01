@@ -13,6 +13,7 @@ import { Glass } from "./components/Glass";
 import { Segments } from "./components/Segments";
 import { Icon } from "./icons";
 import { PhotoDress } from "./photo-dress";
+import { PhotoWait } from "./photo-wait";
 import { tip } from "./tooltip";
 
 const CANVAS_ID = "photo";
@@ -48,7 +49,7 @@ export function PhotoTools() {
   if (!dresses) {
     return (
       <Glass variant="hud" layout={`max-w-[260px] px-2.5 py-1.5 text-tiny ${wrong ? "text-bad" : "text-ink-dim"}`}>
-        {wrong ?? "Setting up the photo…"}
+        {wrong ?? <PhotoWait key={here.photosAsked.value} buildMs={S.longestBuildMs.value} />}
       </Glass>
     );
   }
@@ -76,7 +77,11 @@ export function PhotoTools() {
         </button>
       </div>
       {wrong && <p class="m-0 px-1.5 pb-1 max-w-[260px] text-bad">{wrong}</p>}
-      {mine && here.preparing.value && !wrong && <p class="m-0 px-1.5 pb-1">Setting up the photo…</p>}
+      {mine && here.preparing.value && !wrong && (
+        <div class="px-1.5 pb-1">
+          <PhotoWait key={here.photosAsked.value} buildMs={S.longestBuildMs.value} />
+        </div>
+      )}
     </Glass>
   );
 }

@@ -67,6 +67,8 @@
   "stopSharing": "Berhenti membagikan",
   "linkNotPassed": "Chat tidak meneruskan permintaan. Minta tautannya kepada asisten.",
   "photoSetup": "Menyiapkan foto…",
+  "secondsLeft": "sekitar {0} dtk lagi",
+  "secondsSoFar": "sudah {0} dtk",
   "photoLoading": "Memuat foto… {0}%",
   "noPhoto": "Foto gagal: {0}",
   "photoAgain": "Pilih Foto lagi untuk melanjutkan.",

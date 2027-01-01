@@ -481,6 +481,8 @@ export const isDirty = computed(
 export const drawnPath = signal<string | undefined>(undefined);
 /** The last measurements, kept so a save can describe the part it saved. */
 export const snapshot = signal<EvaluationSnapshot | undefined>(undefined);
+/** The longest any build of the part on screen took since it was opened: an edit's reuses most of the one before, and a server that let the part go has to make all of it. */
+export const longestBuildMs = signal<number | undefined>(undefined);
 /** The open part's own measurements: none while the part before it is still what is on screen. */
 export const ownSnapshot = computed(() => (drawnPath.value === openPath.value ? snapshot.value : undefined));
 

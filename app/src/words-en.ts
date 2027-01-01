@@ -91,6 +91,8 @@ export const EN = {
 
   // A photo of the part.
   photoSetup: "Setting up the photo…",
+  secondsLeft: (seconds: number) => `about ${seconds} s left`,
+  secondsSoFar: (seconds: number) => `${seconds} s so far`,
   photoLoading: (percent: number) => `Loading the photo… ${percent}%`,
   noPhoto: (why: string) => `No photo: ${why}`,
   photoAgain: "Choose Photo again to go on.",

@@ -143,8 +143,8 @@ impl<T> Kept<T> {
     }
 }
 
-/// Every variant judged lately. A build keeps its own verdicts, but eight
-/// builds are kept and a part may be made in more; a sweep that ran out of
+/// Every variant judged lately. A build keeps its own verdicts, but only
+/// eight builds are sure to be kept and a part may be made in more; a sweep that ran out of
 /// time has to find what it finished still here.
 static JUDGED: LazyLock<Mutex<Kept<Judged>>> = LazyLock::new(|| Mutex::new(Kept(VecDeque::new())));
 /// Every variant built lately to be compared and not judged, for the same reason.

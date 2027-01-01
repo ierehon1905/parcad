@@ -67,6 +67,8 @@
   "stopSharing": "停止分享",
   "linkNotPassed": "聊天没有转发请求。请向助手索取链接。",
   "photoSetup": "正在准备照片…",
+  "secondsLeft": "约剩 {0} 秒",
+  "secondsSoFar": "已过 {0} 秒",
   "photoLoading": "正在加载照片… {0}%",
   "noPhoto": "无法显示照片：{0}",
   "photoAgain": "再次选择“照片”以继续。",

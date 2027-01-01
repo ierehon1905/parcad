@@ -67,6 +67,8 @@
   "stopSharing": "Paylaşımı durdur",
   "linkNotPassed": "Sohbet isteği iletmedi. Bağlantıyı asistandan iste.",
   "photoSetup": "Fotoğraf hazırlanıyor…",
+  "secondsLeft": "yaklaşık {0} sn kaldı",
+  "secondsSoFar": "{0} sn geçti",
   "photoLoading": "Fotoğraf yükleniyor… %{0}",
   "noPhoto": "Fotoğraf alınamadı: {0}",
   "photoAgain": "Devam etmek için yeniden Fotoğraf'ı seç.",

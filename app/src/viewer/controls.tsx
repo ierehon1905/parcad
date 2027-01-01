@@ -23,6 +23,7 @@ import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
 import { MovementRows } from "../ui/movement-rows";
 import { TooltipLayer, tip } from "../ui/tooltip";
+import { PhotoWait } from "../ui/photo-wait";
 import { PhotoDress, type DressOffer, type DressSignals } from "../ui/photo-dress";
 import { useDismiss } from "../ui/use-dismiss";
 import { said, words, type Said } from "../words";
@@ -64,8 +65,13 @@ const photographed = signal(false);
 const dress: DressSignals = { scene: signal("window"), material: signal(""), layerLines: signal(true) };
 /** What there is to pick from: the server's word, with the first photo. */
 const dresses = signal<DressOffer | undefined>(undefined);
+/** A photo being set up: which one, and what the part's build took. */
+export interface PhotoWaits {
+  photo: number;
+  buildMs?: number;
+}
 /** What the photo is waiting for, or why there is none. */
-const photoSays = signal<Said | undefined>(undefined);
+const photoSays = signal<Said | PhotoWaits | undefined>(undefined);
 /** The views this part and this page have, Model always among them. */
 const views = computed(() => {
   const offered: Record<View, boolean> = { model: true, print: layout.value !== undefined, photo: photographed.value };
@@ -97,7 +103,7 @@ export function mountControls(
   marksLine: HTMLElement,
   onRequestDisplayMode: ((mode: McpUiDisplayMode) => void) | undefined,
   /** Traces photos of the part into `canvas`. */
-  photograph: (canvas: HTMLCanvasElement, says: (what: Said | undefined) => void, offers: (what: DressOffer) => void) => Photographer,
+  photograph: (canvas: HTMLCanvasElement, says: (what: Said | PhotoWaits | undefined) => void, offers: (what: DressOffer) => void) => Photographer,
 ) {
   framed = viewport;
   viewportRef.current = viewport;
@@ -408,7 +414,7 @@ function PhotoTools() {
       )}
       {photoSays.value && (
         <Glass variant="hud" layout="max-w-60 px-2.5 py-1.5 text-tiny text-ink-dim">
-          {said(photoSays.value, words.value)}
+          {typeof photoSays.value === "object" ? <PhotoWait key={photoSays.value.photo} buildMs={photoSays.value.buildMs} /> : said(photoSays.value, words.value)}
         </Glass>
       )}
     </>

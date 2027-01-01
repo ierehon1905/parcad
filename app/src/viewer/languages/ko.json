@@ -67,6 +67,8 @@
   "stopSharing": "공유 중지",
   "linkNotPassed": "채팅이 요청을 전달하지 않았습니다. 어시스턴트에게 링크를 요청하세요.",
   "photoSetup": "사진 준비 중…",
+  "secondsLeft": "약 {0}초 남음",
+  "secondsSoFar": "{0}초 지남",
   "photoLoading": "사진 불러오는 중… {0}%",
   "noPhoto": "사진을 표시할 수 없음: {0}",
   "photoAgain": "계속하려면 사진을 다시 선택하세요.",

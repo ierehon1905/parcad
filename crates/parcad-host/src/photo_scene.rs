@@ -15,9 +15,6 @@ use std::time::Duration;
 pub(crate) const FORMAT: &str = "parcad-photo/2";
 const ZSTD_LEVEL: i32 = 6;
 
-/// A part of more triangles is photographed at a glance (`MeshFor::Glance`): a
-/// pixel's worth coarser, and as light to set up and to send as any other.
-const WHOLE_MAX_TRIANGLES: usize = 400_000;
 /// The longest scene a page is sent.
 const MAX_BYTES: usize = in_pieces::PIECE_BYTES * in_pieces::MOST_PIECES;
 
@@ -71,7 +68,8 @@ fn set_up(doc: &Doc, dress: photo::Dress, budget: Duration) -> Result<Packed, St
         packed(&World::of(&photo)?)
     };
     let whole = service::evaluate_to_view(doc, budget)?;
-    if whole.indices.len() / 3 <= WHOLE_MAX_TRIANGLES {
+    // A heavier part is photographed at a glance (`MeshFor::Glance`): a pixel's worth coarser, and as light to set up and to send as any other.
+    if whole.indices.len() / 3 <= service::PHOTO_MAX_TRIANGLES {
         let sent = set(&whole)?;
         if sent.scene.len() <= MAX_BYTES {
             return Ok(sent);

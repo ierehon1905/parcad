@@ -404,8 +404,10 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
     [S.hiddenBodies.value, S.view.value] = [hiddenIn(S.openPath.value), S.printView.peek() ? "model" : S.view.peek()];
     focusBodies([]);
   }
+  const longestBefore = S.drawnPath.value === S.openPath.value ? (S.longestBuildMs.peek() ?? 0) : 0;
   // Together: between the two, the last part's numbers would stand under this one's name.
   batch(() => {
+    S.longestBuildMs.value = Math.max(longestBefore, snapshot.kernel_ms);
     S.drawnPath.value = S.openPath.value;
     S.snapshot.value = snapshot;
   });

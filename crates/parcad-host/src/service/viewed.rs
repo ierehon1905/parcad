@@ -26,6 +26,19 @@ pub fn evaluate_at_a_glance(doc: &Doc, budget: Duration) -> Result<Evaluated, St
     parcad_evaluation::evaluated(doc, &success, from.elapsed().as_millis() as u64, false)
 }
 
+/// A mesh of more triangles is not what a photo is set up from: the part is photographed at a glance (`photo_scene.rs`).
+pub(crate) const PHOTO_MAX_TRIANGLES: usize = 400_000;
+
+/// Keep the light mesh a photo of this part needs with its build, while a
+/// worker still holds the part: later, only building all of it again makes one.
+/// For a hosted server, whose window traces its photos itself. A part it
+/// cannot draw so is refused when a photo asks.
+pub(super) fn light_for_a_photo(doc: &Doc, built: &builds::Built, over_triangles: usize, budget: Duration) {
+    if hosted() && built.success.indices.len() / 3 > over_triangles {
+        let _ = evaluate_at_a_glance(doc, budget);
+    }
+}
+
 /// How long the chat viewer's part waits for its checks once it can be drawn:
 /// long enough for a hinge, and a 66-body part with 158 motion pairs, minutes of them, is on screen without.
 const CHECKS_WHILE_WAITING: Duration = Duration::from_secs(2);
@@ -69,4 +82,46 @@ fn checked_soon(doc: &Doc, budget: Duration, within: Duration) -> Result<Option<
     }
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, None);
     Ok(Some(evaluated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::tests::own_build_cache;
+
+    /// What a photo of a heavy part is set up from is kept while a worker holds
+    /// the part, on a server; a machine with a disk of its own makes none.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_heavy_part_is_light_for_a_photo_before_one_is_asked_for() {
+        let tenants = crate::tenant::tests::fresh_root("tenants");
+        let account = crate::tenant::tests::hosted_at("light-for-a-photo", &tenants);
+        let _cache = own_build_cache(&[&account]);
+        let part: Doc = serde_json::from_value(serde_json::json!({
+            "units": "mm", "root": 0, "nodes": [{ "op": "cylinder", "r": 4.0, "h": 9.0 }]
+        }))
+        .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let ask = crate::limits::Ask { tool: "evaluate_part", arguments: b"{}", kind: crate::limits::Kind::Build, exports: false, loops: true };
+        let call = runtime.block_on(crate::limits::admit(&account, &ask)).unwrap();
+        crate::tenant::scope(account, || {
+            crate::limits::enter(Some(call), || {
+                let within = Duration::from_secs(20);
+                let built = build_exact(&part, Some(within), false, Needs::Drawing, MeshFor::Showing).unwrap();
+                let triangles = built.success.indices.len() / 3;
+                light_for_a_photo(&part, &built, triangles, within);
+                assert!(builds::cached_glance(&built.key).is_none(), "light enough as it is");
+                light_for_a_photo(&part, &built, triangles - 1, within);
+                assert!(builds::cached_glance(&built.key).is_some());
+            })
+        });
+        let here = crate::tenant::tests::local_at(&tenants);
+        let _own = own_build_cache(&[&here]);
+        crate::tenant::scope(here, || {
+            let built = build_exact(&part, None, false, Needs::Drawing, MeshFor::Showing).unwrap();
+            light_for_a_photo(&part, &built, 0, Duration::from_secs(20));
+            assert!(builds::cached_glance(&built.key).is_none());
+        });
+        let _ = std::fs::remove_dir_all(&tenants);
+    }
 }

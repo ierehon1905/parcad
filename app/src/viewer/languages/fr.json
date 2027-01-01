@@ -73,6 +73,8 @@
   "stopSharing": "Ne plus partager",
   "linkNotPassed": "Le chat n’a pas transmis la demande. Demandez un lien à l’assistant.",
   "photoSetup": "Préparation de la photo…",
+  "secondsLeft": "encore {0} s environ",
+  "secondsSoFar": "{0} s écoulées",
   "photoLoading": "Chargement de la photo… {0} %",
   "noPhoto": "Pas de photo : {0}",
   "photoAgain": "Choisissez de nouveau Photo pour continuer.",
