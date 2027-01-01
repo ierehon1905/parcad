@@ -63,6 +63,12 @@ and forwards their requests to `parcad serve --hosted` behind it.
   text and nothing else. The secret `OPENAI_APPS_CHALLENGE` is that token
   (`bun x wrangler secret put OPENAI_APPS_CHALLENGE --env production`);
   unset, the path is a 404.
+- **Where to report a vulnerability.** `/.well-known/security.txt`
+  ([RFC 9116](https://www.rfc-editor.org/info/rfc9116)) is a static file, written
+  into `public/` by the `[build]` of `wrangler.toml` before each deploy and each
+  `wrangler dev`. `tools/security-txt.ts` is the one text for this host and
+  parcad.dev. It expires 300 days after the deploy, and
+  `.github/workflows/security-txt.yml` fails once a week from 60 days before that.
 - **A page signs in from every browser.** A sign-in normally ends the
   account's earlier ones through the same client, which suits an app that
   keeps one token. ParCAD web keeps a token in each browser, so the client

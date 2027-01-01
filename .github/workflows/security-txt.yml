@@ -1,0 +1,26 @@
+# Whether parcad.dev and mcp.parcad.dev serve /.well-known/security.txt (RFC 9116)
+# with 60 days left at least. A deploy renews it, and the edge is deployed by hand,
+# so this is what tells that one has waited too long: GitHub mails its failure.
+#
+# Red on parcad.dev: `gh workflow run web.yml -f rebuild=true`. Red on
+# mcp.parcad.dev: deploy the edge (edge/README.md, "To deploy").
+name: security-txt
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  served:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - uses: oven-sh/setup-bun@v2
+      - run: bun tools/security-txt.ts check https://parcad.dev https://mcp.parcad.dev

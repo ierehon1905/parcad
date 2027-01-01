@@ -8,6 +8,10 @@ compatibility_date = "2026-09-01"
 # A file here answers before the Worker runs, so these paths never reach the host.
 assets = { directory = "./public" }
 
+# Before every deploy and `wrangler dev`: /.well-known/security.txt, good for 300 days from then.
+[build]
+command = "bun ../tools/security-txt.ts write public"
+
 [vars]
 # Where clients reach the edge, which the host's --public-host names too.
 PUBLIC_HOST = "https://mcp.parcad.dev"

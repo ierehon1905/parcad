@@ -50,6 +50,10 @@ bun run build                       # and ParCAD web: web/README.md, "The site"
 bun x wrangler dev                  # http://localhost:8787, served as parcad.dev serves it
 ```
 
+`layout.sh` also writes `/.well-known/security.txt`, where to report a
+vulnerability, good for 300 days from that build (`tools/security-txt.ts`, which
+the edge uses too). The deploy refuses a `dist/` without it.
+
 parcad.dev's DNS record and the hosted server's tunnel are OpenTofu in a private
 repository; the record exists only so that the route has a proxied hostname to
 match. The favicons at the root are load-bearing: claude.ai draws the hosted

@@ -47,3 +47,6 @@ edge/.dev.vars
 
 # A tokens file for a local `docker compose up`; the box keeps its own under /srv/parcad.
 packaging/docker/tokens
+
+# Written by each build of the edge (tools/security-txt.ts).
+edge/public/.well-known/

@@ -4,6 +4,7 @@ ParCAD is early — 0.0.1, one author, and the DSL still moves. Issues, question
 and patches are all welcome, including "I tried to model X and gave up here",
 which is the most useful report this project gets:
 [docs/DSL_GAPS.md](docs/DSL_GAPS.md) was written from exactly that.
+A vulnerability goes by email instead: [SECURITY.md](SECURITY.md).
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), then
 [docs/DEV_GOTCHAS.md](docs/DEV_GOTCHAS.md). Most of what looks like a bug here has

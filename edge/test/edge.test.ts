@@ -24,6 +24,7 @@ import type { Env } from "../src/env";
 import { escape } from "../src/pages";
 import { configured } from "../src/providers";
 import { LANGUAGES } from "../src/words";
+import { PATH as SECURITY_TXT, problem } from "../../tools/security-txt";
 import { mockOpenAI } from "./openai-mock";
 
 /** A port the system says is free: one picked at random can belong to another checkout's server, and the tests then talk to that. */
@@ -659,6 +660,13 @@ test("OpenAI's domain challenge is the token alone, as plain text", async () => 
   expect(challenge.headers.get("content-type")).toBe("text/plain; charset=utf-8");
   expect(await challenge.text()).toBe(OPENAI_CHALLENGE);
   expect((await fetch(`${EDGE}/.well-known/openai-apps-challenge`, { method: "HEAD" })).status).toBe(200);
+});
+
+test("the edge says where to report a vulnerability, in the file its build has just dated", async () => {
+  const served = await fetch(`${EDGE}${SECURITY_TXT}`);
+  expect(served.status).toBe(200);
+  expect(served.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+  expect(problem(await served.text())).toBeNull();
 });
 
 /** A sign-in through ChatGPT, with OpenAI's part played by the mock: the claims its ID token carries, and the key it is signed with. */
