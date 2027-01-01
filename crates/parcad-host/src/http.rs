@@ -635,6 +635,7 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
     Sse::new(events).keep_alive(KeepAlive::default())
 }
 
+mod disposition;
 mod evaluated;
 mod photo;
 mod replaced;
@@ -738,10 +739,7 @@ fn download(filename: &str, content_type: &str, bytes: Vec<u8>) -> Response {
     (
         [
             (header::CONTENT_TYPE, content_type.to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("{disposition}; filename=\"{filename}\""),
-            ),
+            (header::CONTENT_DISPOSITION, disposition::naming(disposition, filename)),
         ],
         bytes,
     )
@@ -1601,6 +1599,14 @@ pub(crate) mod tests {
         assert_eq!(render.bytes, b"png");
         let spaced = fetch(&acme, "my%20part.stl");
         assert_eq!((spaced.status, spaced.header("content-type")), (200, Some("model/stl")), "{}", spaced.body);
+
+        // Windows keeps no file with these in its name; a browser there saves one without them.
+        let kept = |name: &str| crate::projects::not_a_name(name).is_none() && !(cfg!(windows) && name.contains(['"', '<', '>', '*']));
+        for (name, header) in disposition::tests::NAMED.iter().filter(|(name, _)| kept(name)) {
+            std::fs::write(exports.join(name), b"model").unwrap();
+            let named = fetch(&acme, &service::percent_encoded(name));
+            assert_eq!((named.status, named.header("content-disposition")), (200, Some(format!("attachment; {header}").as_str())), "{name}");
+        }
 
         let error = |reply: &Reply| serde_json::from_str::<serde_json::Value>(&reply.body).expect("a JSON error")["error"].as_str().expect("a message").to_string();
         let missing = fetch(&bolt, "x.3mf");

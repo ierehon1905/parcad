@@ -29,6 +29,7 @@ import { formatSource } from "./format";
 import { fontKey, runPart, type FontAsked, type FontSource, type PartSource, type RanPart } from "./part-run";
 import * as projectFiles from "./project-files";
 import { describeProjects, label as projectLabel, partAt, projectSourceOf } from "./projects";
+import { savedName } from "./saved-name";
 import { instrumentTreatmentCalls, sourceOffset, treatmentAtCursor, treatmentCallRange } from "./source-link";
 import * as S from "./state";
 import { store, stored } from "./store";
@@ -1058,10 +1059,9 @@ export async function runPhoto() {
   const looking = viewport.lookingFrom();
   // A camera below the floor would photograph the floor's underside (MIN_ELEVATION_DEG in parcad-photo).
   const view = { azimuthDeg: looking.azimuthDeg, elevationDeg: Math.min(89, Math.max(2, looking.elevationDeg)) };
-  const leaf = S.openPath.value?.split("/").pop()?.replace(/\.(parcad|js)$/, "") || "part";
   S.setStatus("taking a photo", "busy");
   try {
-    const name = await backend.photograph(graph, view, `${leaf}-photo`);
+    const name = await backend.photograph(graph, view, savedName(S.openPath.value, "photo"));
     S.setStatus(`photo saved as ${name}`);
     clearError();
   } catch (err) {

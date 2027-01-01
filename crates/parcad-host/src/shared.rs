@@ -719,8 +719,10 @@ impl Page {
         }
         let format = name.strip_prefix("part.")?;
         let format = self.version.formats.iter().find(|known| *known == format)?;
-        let stem = self.slug.strip_suffix(&self.id).unwrap_or_default().trim_end_matches('-');
-        let stem = if stem.is_empty() { "part" } else { stem };
+        let title = &self.version.title;
+        // The address keeps only a title's Latin letters, and a file need not.
+        let stem = if title.is_ascii() { self.slug.strip_suffix(&self.id).unwrap_or_default().trim_end_matches('-').to_string() } else { service::as_file_name(title) };
+        let stem = if stem.is_empty() { "part" } else { &stem };
         Some(File {
             bytes: if packs(name) { zstd::decode_all(read(name)?.as_slice()).ok()? } else { read(name)? },
             content_type: service::media_type(name),

@@ -14,7 +14,8 @@
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Subprocess } from "bun";
-import { mkdtempSync, writeFileSync, readdirSync, existsSync, rmSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -378,6 +379,29 @@ test("the host's own static token passes the edge untouched", async () => {
   const reply = await initialize(staticToken);
   expect(reply.status).toBe(200);
   expect(readdirSync(join(dir, "tenants"))).toContain("acme");
+});
+
+test("a download passes the edge under its own name, in whatever script that is", async () => {
+  const exports = join(dir, "tenants/acme/.exports");
+  mkdirSync(exports, { recursive: true });
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  /** A link as the host signs one (signing.rs), which is the only way the edge opens an export. */
+  const link = (name: string) => {
+    const path = `/api/exports/${encodeURIComponent(name)}`;
+    const sig = createHmac("sha256", readFileSync(join(dir, "tokens.secret"))).update(`acme\n${path}\n${exp}`).digest("base64url");
+    return `${EDGE}${path}?t=acme&exp=${exp}&sig=${sig}`;
+  };
+  for (const [name, named] of [
+    ["bracket.3mf", 'attachment; filename="bracket.3mf"'],
+    ["Кронштейн.3mf", "attachment; filename=\"part.3mf\"; filename*=UTF-8''%D0%9A%D1%80%D0%BE%D0%BD%D1%88%D1%82%D0%B5%D0%B9%D0%BD.3mf"],
+    ["壁掛け M6.stl", "attachment; filename=\"M6.stl\"; filename*=UTF-8''%E5%A3%81%E6%8E%9B%E3%81%91%20M6.stl"],
+    ['5" clamp 🚀.step', "attachment; filename=\"5 clamp.step\"; filename*=UTF-8''5%22%20clamp%20%F0%9F%9A%80.step"],
+    ["полка-studio.png", "inline; filename=\"studio.png\"; filename*=UTF-8''%D0%BF%D0%BE%D0%BB%D0%BA%D0%B0-studio.png"],
+  ]) {
+    writeFileSync(join(exports, name), "model");
+    const fetched = await fetch(link(name));
+    expect([name, fetched.status, fetched.headers.get("content-disposition")]).toEqual([name, 200, named]);
+  }
 });
 
 test("a message to the developer is listed, carried to them, and taken off the reply", async () => {
