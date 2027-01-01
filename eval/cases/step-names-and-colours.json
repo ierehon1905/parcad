@@ -1,0 +1,28 @@
+{
+  "name": "step-names-and-colours",
+  "script": "eval/scripts/step-names-and-colours.js",
+  "why": "Bodies named in the scripts people write in, from Cyrillic and Chinese to Arabic and Hindi, and in quotes, at a length no line holds, with an emoji, a tab and an accent spelt two ways; one mirrored, one in two pieces, one a sheet, several of one shape, and a reference beside them. The STEP file is read back to the same names, colours, faces and volume, its strings in ISO 10303-21's own alphabet, with the reference left out.",
+  "brep": {
+    "size": [
+      118.0,
+      94.999,
+      15.0
+    ],
+    "area_mm2": 10423.192,
+    "triangles": 1130,
+    "bodies": 24,
+    "voids": 0,
+    "faces": 143,
+    "edges": 576,
+    "curves": 286,
+    "tangent_curves": 8,
+    "requires": [
+      "reference-bodies",
+      "surfaces"
+    ],
+    "kind": "mixed",
+    "free_edges": 4,
+    "free_edge_length_mm": 100.0,
+    "step_reads_back": true
+  }
+}

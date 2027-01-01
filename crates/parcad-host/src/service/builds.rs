@@ -21,6 +21,13 @@ pub(super) fn made_by_now() -> MadeBy {
     crate::disk_cache::MadeBy::this_host()
 }
 
+/// A STEP file and the names it was written under, which are in its bytes: another name is another file.
+#[derive(Clone)]
+pub(super) struct StepFile {
+    pub title: parcad_occt::StepTitle,
+    pub bytes: Arc<Vec<u8>>,
+}
+
 /// One exact build of a graph, as the worker returned it.
 pub(super) struct Build {
     key: String,
@@ -36,7 +43,7 @@ pub(super) struct Build {
     /// The script's own checks, once judged on this build.
     pub(super) checks: Option<ChecksReport>,
     /// The STEP file, once something has asked for it.
-    step: Option<Arc<Vec<u8>>>,
+    step: Option<StepFile>,
     /// The part meshed light, once a chat was sent it so; in memory only.
     glance: Option<Arc<parcad_occt::Success>>,
     wall_ms: u64,
@@ -116,7 +123,7 @@ pub(super) struct Built {
     pub key: String,
     pub success: Arc<parcad_occt::Success>,
     measures: Option<Arc<MeshMeasures>>,
-    pub step: Option<Arc<Vec<u8>>>,
+    pub step: Option<StepFile>,
     pub wall_ms: u64,
     pub reused: bool,
     /// Read back from disk just now, so no worker holds the part.
@@ -126,7 +133,7 @@ pub(super) struct Built {
 impl Build {
     fn bytes(&self) -> usize {
         let glance = self.glance.as_ref().map_or(0, |glance| weight(glance));
-        self.key.len() + weight(&self.success) + glance + self.step.as_ref().map_or(0, |step| step.len())
+        self.key.len() + weight(&self.success) + glance + self.step.as_ref().map_or(0, |step| step.bytes.len())
     }
 
     fn held(&self, from_disk: bool) -> Built {
@@ -169,21 +176,22 @@ fn put_first(build: Build) {
 }
 
 /// The build kept under `key`, if its mesh is as fine as `mesh_for` asks and
-/// it has the STEP file where one is wanted.
-pub(super) fn found(key: &str, want_step: bool, mesh_for: MeshFor) -> Option<Built> {
+/// it has the STEP file by that name where one is wanted.
+pub(super) fn found(key: &str, want_step: Option<&parcad_occt::StepTitle>, mesh_for: MeshFor) -> Option<Built> {
     let shown = parcad_occt::Options::default().deflection;
     let fine_enough = |success: &parcad_occt::Success| mesh_for == MeshFor::Overview || success.deflection_mm <= shown;
+    let has_step = |build: &Build| want_step.is_none_or(|title| build.step.as_ref().is_some_and(|step| step.title == *title));
     let in_memory = with_builds(|builds| {
         let i = builds
             .iter()
-            .position(|b| b.key == key && (b.step.is_some() || !want_step) && fine_enough(&b.success))?;
+            .position(|b| b.key == key && has_step(b) && fine_enough(&b.success))?;
         let mut hit = builds.remove(i).expect("the index was just found");
         hit.used = Instant::now();
         let built = hit.held(false);
         builds.push_front(hit);
         Some(built)
     });
-    if in_memory.is_some() || want_step {
+    if in_memory.is_some() || want_step.is_some() {
         return in_memory;
     }
     #[cfg(target_os = "emscripten")]
@@ -233,7 +241,7 @@ pub(super) fn take_mesh(reply: &mut parcad_occt::Success, held: &parcad_occt::Su
 }
 
 /// A build the kernel has just made, kept for the next caller.
-pub(super) fn keep(key: String, made_by: MadeBy, success: parcad_occt::Success, step: Option<Arc<Vec<u8>>>, wall_ms: u64) -> Built {
+pub(super) fn keep(key: String, made_by: MadeBy, success: parcad_occt::Success, step: Option<StepFile>, wall_ms: u64) -> Built {
     let build = Build {
         key,
         made_by,
@@ -336,8 +344,9 @@ pub fn patience_of_a_window() -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_the_used, let_go_of_the_oldest, take_mesh, Build, BUILDS_KEPT, HOSTED_KEPT, UNUSED_FOR};
+    use super::{keep_the_used, let_go_of_the_oldest, take_mesh, Build, StepFile, BUILDS_KEPT, HOSTED_KEPT, UNUSED_FOR};
     use crate::disk_cache::tests::sample_cube_success;
+    use crate::service;
     use std::collections::VecDeque;
     use std::sync::Arc;
     use std::time::Instant;
@@ -385,8 +394,33 @@ mod tests {
 
     #[test]
     fn a_step_file_weighs_what_it_is_long() {
-        let exported = Build { step: Some(Arc::new(vec![0; 5_000])), ..cube(0) };
+        let exported = Build { step: Some(StepFile { title: Default::default(), bytes: Arc::new(vec![0; 5_000]) }), ..cube(0) };
         assert_eq!(exported.bytes(), cube(0).bytes() + 5_000);
+    }
+
+    /// The build's STEP file is kept with it, and its name is inside: the same
+    /// export again is the same bytes, and one by another name is not.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_step_file_kept_with_its_build_is_not_handed_out_under_another_name() {
+        crate::projects::tests::scoped(|_| {
+            let part = service::parse_graph(serde_json::json!({
+                "units": "mm", "root": 0,
+                "nodes": [{ "op": "cuboid", "size": { "x": 11, "y": 12, "z": 13 } }]
+            }))
+            .unwrap();
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            let export = |file: &str| {
+                let export = service::export_step(&part, None, &parcad_occt::StepTitle::of_file(file)).expect("the part should export");
+                assert_eq!(export.content_type, "model/step");
+                (String::from_utf8(export.bytes).unwrap(), export.measured.reused_build)
+            };
+            let (hook, _) = export("hook.step");
+            assert!(hook.contains("FILE_NAME('hook.step',") && hook.contains("PRODUCT('hook',"), "{hook}");
+            assert_eq!(export("hook.step"), (hook, true));
+            let (bracket, _) = export("bracket.step");
+            assert!(bracket.contains("FILE_NAME('bracket.step',") && !bracket.contains("hook"), "{bracket}");
+        });
     }
 
     /// A worker that never drew this part's overview may hold its bodies meshed finer.

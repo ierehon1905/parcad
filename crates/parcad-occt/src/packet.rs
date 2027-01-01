@@ -223,6 +223,7 @@ mod tests {
             deflection: 0.05,
             mesh_for: Default::default(),
             step_path: Some("/tmp/out.step".into()),
+            step_title: Default::default(),
             stl_path: None,
             uncached: false,
             pairs: Default::default(),

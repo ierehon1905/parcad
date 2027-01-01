@@ -2425,14 +2425,34 @@ and 3MF come from the mesh and were whole. An inset of arcs, lines or one closed
 never makes an offset curve, which is why no case saw it.
 
 Patch 0052 writes the offset curve as a B-spline within 1e-7 mm. STEP has an entity for an
-offset curve, but ISO 10303-511 does not let one bound a face. And `Shape::write_step`
-now asks the writer for an entity for every face of the part and writes no file when one
+offset curve, but ISO 10303-511 does not let one bound a face. And `step::write_step`
+asks the writer for an entity for every face of the part and writes no file when one
 lacks it, so the next kind it cannot write is a refusal. A case with `step_reads_back`
-writes its STEP, reads it back and compares faces and volume, and `parcad-eval --step`
-asks that of every case. Two parts of 423 fail it, both the same in 0.0.107 and neither
-diagnosed: `dome-pointed-at-its-top` has its four faces in the file and the reader brings
-back none, and `union-ellipsoids-round-a-point` comes back with all twelve faces and
-122 mm³ of its 730, where the line two ellipsoids cross on crosses itself.
+writes its STEP, reads it back and compares faces, volume, place, names and colours, and
+`parcad-eval --step` asks that of every case. Three parts fail it, as they did before the
+file had names, and none is diagnosed: `dome-pointed-at-its-top` has its four faces in the
+file and the reader brings back none; `union-ellipsoids-round-a-point` comes back with all
+twelve faces and 122 mm³ of its 730, where the line two ellipsoids cross on crosses itself;
+and the dome of `cap-on-a-fitted-loft`, an arc turned to a point on its axis as the first
+part's are, comes back as a face no mesh can be made of, at 70 mm of the part's 78.3.
+
+### A name in a STEP file that is not plain English
+
+ISO 10303-21 allows 95 characters in a string; any other is its code in hexadecimal between
+`\X2\` and `\X0\`. OCCT 8.0's writer sends UTF-8 as it is, which OCCT reads back and the
+standard does not allow. Given the codes instead, it ends a line past 72 characters at the
+nearest space, `\` or `_`, which for sixteen Cyrillic letters is inside the directive, and its
+own reader then gets another name. So the model holds a short mark for each text, and
+`vendor/opencascade/src/step.rs` puts the encoded one in its place in the finished file.
+
+`STEPCAFControl_Writer`, the usual way to names and colours, has the same two faults, leaves
+the solids themselves unnamed, and adds 1.06 MB to a kernel a browser downloads. Ours takes
+its actor alone, for saying which compound is an assembly: OCCT's plain one makes an
+assembly of every compound, so a body in two pieces came out as two parts.
+
+OrcaSlicer, opened on 2027-01-01 with the file of `step-names-and-colours`, lists every
+body under its name, Arabic, Hindi and emoji too, and gives all of them the first filament
+whatever their colour. FreeCAD, Fusion and Onshape have not been tried.
 
 ### An outward offset that leaves a hole out
 

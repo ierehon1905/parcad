@@ -64,7 +64,7 @@ pub fn evaluate_to_play(doc: &Doc, budget: Duration) -> Result<Evaluated, String
 fn checked_soon(doc: &Doc, budget: Duration, within: Duration) -> Result<Option<Evaluated>, String> {
     let from = std::time::Instant::now();
     let left = || within.saturating_sub(from.elapsed());
-    let mut built = build_exact(doc, Some(budget), false, Needs::Drawing, MeshFor::Overview)?;
+    let mut built = build_exact(doc, Some(budget), None, Needs::Drawing, MeshFor::Overview)?;
     let opts = parcad_occt::Options { timeout: budget, mesh_for: MeshFor::Overview, ..pair_options(doc) };
     if built.success.drawing {
         built = finished(doc, built, parcad_occt::Pairs::Held, &opts)?;
@@ -107,7 +107,7 @@ mod tests {
         crate::tenant::scope(account, || {
             crate::limits::enter(Some(call), || {
                 let within = Duration::from_secs(20);
-                let built = build_exact(&part, Some(within), false, Needs::Drawing, MeshFor::Showing).unwrap();
+                let built = build_exact(&part, Some(within), None, Needs::Drawing, MeshFor::Showing).unwrap();
                 let triangles = built.success.indices.len() / 3;
                 light_for_a_photo(&part, &built, triangles, within);
                 assert!(builds::cached_glance(&built.key).is_none(), "light enough as it is");
@@ -118,7 +118,7 @@ mod tests {
         let here = crate::tenant::tests::local_at(&tenants);
         let _own = own_build_cache(&[&here]);
         crate::tenant::scope(here, || {
-            let built = build_exact(&part, None, false, Needs::Drawing, MeshFor::Showing).unwrap();
+            let built = build_exact(&part, None, None, Needs::Drawing, MeshFor::Showing).unwrap();
             light_for_a_photo(&part, &built, 0, Duration::from_secs(20));
             assert!(builds::cached_glance(&built.key).is_none());
         });

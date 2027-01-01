@@ -11,7 +11,6 @@ use crate::backend::{self, BuildCache};
 use crate::backstop::{self, Backstop};
 use crate::motion;
 use crate::perceive;
-use crate::STEP_LEFT_FACES_OUT;
 use crate::protocol::{
     breadcrumb, deflection_refused, note, AnchorMeasured, BodyKind, BodySpan, EdgeCurve, ExactMass,
     FaceRun, FaceSummary, FitReport, MechanismSpec, MeshFor, MotionSpec, MotionsLeft, Overhang, Pairs, PairsFitted, Request,
@@ -30,6 +29,7 @@ mod overhang;
 #[cfg(test)]
 mod motion_tests;
 mod pairs;
+mod step;
 use edges::{edge_curves, EdgeKey, KeyedEdge};
 use finish::{edge_finishes_of, finish_cached};
 use openings::{openings_of, KeptOpenings};
@@ -409,24 +409,10 @@ pub fn run(request: Request, cache: &mut BuildCache) -> Response {
     let mut step_path = None;
     if let Some(path) = &request.step_path {
         breadcrumb("writing STEP");
-        match shape.write_step(path) {
-            Ok(()) => step_path = Some(path.clone()),
-            Err(e @ opencascade::Error::StepLeftFacesOut { .. }) => {
-                return Response::Error {
-                    stage: "writing STEP".into(),
-                    message: format!(
-                        "{e}, {STEP_LEFT_FACES_OUT}: it would be open there. Export 3mf or stl, which hold the \
-                         whole part, or draw that face another way"
-                    ),
-                }
-            }
-            Err(e) => {
-                return Response::Error {
-                    stage: "writing STEP".into(),
-                    message: format!("cannot write {}: {e}", path.display()),
-                }
-            }
+        if let Err(refusal) = step::write(path, &request.step_title, &doc, &part) {
+            return refusal;
         }
+        step_path = Some(path.clone());
     }
 
     let mut stl_path = None;
@@ -2380,6 +2366,7 @@ mod tests {
             deflection: crate::protocol::SHOWN_DEFLECTION_MM,
             mesh_for: Default::default(),
             step_path: None,
+            step_title: Default::default(),
             stl_path: None,
             uncached: false,
             pairs: Default::default(),

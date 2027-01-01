@@ -850,7 +850,7 @@ pub(crate) fn media_type(filename: &str) -> &'static str {
     match filename.rsplit_once('.').map(|(_, extension)| extension) {
         Some("3mf") => "model/3mf",
         Some("stl") => "model/stl",
-        Some("step") => "application/step",
+        Some("step") => "model/step",
         Some("png") => "image/png",
         _ => "application/octet-stream",
     }
@@ -1057,7 +1057,7 @@ pub fn evaluate(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Evalua
 /// says whether anything draws or writes the mesh it reads its numbers off.
 pub fn evaluate_naming(doc: &Doc, budget: Option<Duration>, bodies: &[String], mesh_for: MeshFor) -> Result<Evaluated, String> {
     let t0 = std::time::Instant::now();
-    let mut built = build_exact(doc, budget, false, Needs::Everything, mesh_for)?;
+    let mut built = build_exact(doc, budget, None, Needs::Everything, mesh_for)?;
     if !bodies.is_empty() && built.success.pairs_left == 0 {
         let exactly = parcad_evaluation::pairs_exactly(doc, bodies);
         if built.success.pairs_wanted(&exactly) > 0 {
@@ -1115,7 +1115,7 @@ pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, 
 }
 
 fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) -> Result<Evaluated, String> {
-    let built = build_exact(doc, budget, false, Needs::Drawing, mesh_for)?;
+    let built = build_exact(doc, budget, None, Needs::Drawing, mesh_for)?;
     let measures = built.measures()?;
     let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));
@@ -1163,7 +1163,7 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     let t0 = std::time::Instant::now();
     let patience = builds::patience_of_a_window();
     let opts = parcad_occt::Options { timeout: patience, ..pair_options(doc) };
-    let mut built = build_exact(doc, Some(patience), false, Needs::Drawing, MeshFor::Showing)?;
+    let mut built = build_exact(doc, Some(patience), None, Needs::Drawing, MeshFor::Showing)?;
     let mut pairs = None;
     let stepped = built.success.drawing || built.success.pairs_left > 0;
     if built.success.drawing {
@@ -1533,7 +1533,7 @@ enum Needs {
 fn build_exact(
     doc: &Doc,
     budget: Option<std::time::Duration>,
-    want_step: bool,
+    want_step: Option<&parcad_occt::StepTitle>,
     needs: Needs,
     mesh_for: MeshFor,
 ) -> Result<Built, String> {
@@ -1559,7 +1559,7 @@ fn build_exact(
 
     let made_by = builds::made_by_now();
     let t0 = std::time::Instant::now();
-    if needs == Needs::Drawing && !want_step {
+    if needs == Needs::Drawing && want_step.is_none() {
         opts.drawing = true;
         opts.on_drawn = arriving::on_drawn();
         opts.pairs = parcad_occt::Pairs::Held;
@@ -1567,14 +1567,15 @@ fn build_exact(
         opts.pairs = parcad_occt::Pairs::Within(pairs_within.as_millis() as u64);
     }
     let (success, step) = kernel(|| {
-        if want_step {
+        if let Some(title) = want_step {
             let mut success = None;
+            opts.step_title = title.clone();
             let bytes = with_scratch_file("step", |path| {
                 opts.step_path = Some(path.to_path_buf());
                 success = Some(parcad_occt::evaluate(doc, &opts).map_err(said)?);
                 Ok(())
             })?;
-            Ok((success.expect("the export ran"), Some(std::sync::Arc::new(bytes))))
+            Ok((success.expect("the export ran"), Some(builds::StepFile { title: title.clone(), bytes: std::sync::Arc::new(bytes) })))
         } else {
             Ok((parcad_occt::evaluate(doc, &opts).map_err(said)?, None))
         }
@@ -1637,7 +1638,7 @@ pub fn inspect_edge_target(doc: &Doc, node: usize) -> Result<parcad_occt::Target
 /// times the bytes — and, until the tolerance was passed through, re-meshed
 /// every face at a micron on the way.
 pub fn export_stl(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Export, String> {
-    let built = build_exact(doc, budget, false, Needs::Everything, MeshFor::Showing)?;
+    let built = build_exact(doc, budget, None, Needs::Everything, MeshFor::Showing)?;
     let (bytes, measured) = parcad_evaluation::stl(doc, &built.success, built.reused)?;
     Ok(Export::named("part.stl", bytes, measured))
 }
@@ -1650,7 +1651,7 @@ pub fn export_3mf(
     name: &str,
     description: Option<&str>,
 ) -> Result<Export, String> {
-    let built = build_exact(doc, budget, false, Needs::Everything, MeshFor::Showing)?;
+    let built = build_exact(doc, budget, None, Needs::Everything, MeshFor::Showing)?;
     let (bytes, measured) = parcad_evaluation::three_mf(doc, &built.success, built.reused, name, description)?;
     Ok(Export::named("part.3mf", bytes, measured))
 }
@@ -1688,15 +1689,12 @@ pub fn mark_step(bytes: &mut Vec<u8>, note: &str) {
     bytes.splice(after..after, comment.into_bytes());
 }
 
-/// Produce the current part as STEP, the exact surfaces.
-pub fn export_step(doc: &Doc) -> Result<Export, String> {
-    export_step_within(doc, None)
-}
-
-/// The file carries exact surfaces; the mesh is read only for `measured`.
-pub fn export_step_within(doc: &Doc, budget: Option<std::time::Duration>) -> Result<Export, String> {
-    let built = build_exact(doc, budget, true, Needs::Everything, MeshFor::Overview)?;
-    let bytes = built.step.as_ref().expect("asked for STEP").as_ref().clone();
+/// Produce the current part as STEP: the exact surfaces, each body under its
+/// name and in its colour, and `title` in the header. The mesh is read only for
+/// `measured`.
+pub fn export_step(doc: &Doc, budget: Option<std::time::Duration>, title: &parcad_occt::StepTitle) -> Result<Export, String> {
+    let built = build_exact(doc, budget, Some(title), Needs::Everything, MeshFor::Overview)?;
+    let bytes = built.step.as_ref().expect("asked for STEP").bytes.as_ref().clone();
     if bytes.is_empty() {
         return Err("the step export produced no bytes; the kernel returned without writing a file".into());
     }
@@ -3634,7 +3632,7 @@ pub(crate) mod tests {
                 "nodes": [{ "op": "cuboid", "size": { "x": 10, "y": 12, "z": 14 } }]
             }));
             let _cache = own_build_cache(&[&tenant::current()]);
-            let built = build_exact(&part, None, false, Needs::Everything, MeshFor::Showing).expect("the part should build");
+            let built = build_exact(&part, None, None, Needs::Everything, MeshFor::Showing).expect("the part should build");
             builds::with_builds(|builds| builds.clear());
             let evaluated = judged(&part, &built, None).expect("the part should be judged");
             assert_eq!(evaluated.snapshot.verdicts.checks.as_ref().map(|c| c.verdict), Some("passed"));
@@ -3667,7 +3665,7 @@ pub(crate) mod tests {
             };
             let _cache = own_build_cache(&[&tenant::current()]);
             let print_of = |part: &Doc| {
-                let built = build_exact(part, None, false, Needs::Everything, MeshFor::Showing).expect("the part should build");
+                let built = build_exact(part, None, None, Needs::Everything, MeshFor::Showing).expect("the part should build");
                 judged(part, &built, None).expect("the part should be judged").snapshot.verdicts.print_check.expect("a solid is judged")
             };
             let drawn = print_of(&bored(5));

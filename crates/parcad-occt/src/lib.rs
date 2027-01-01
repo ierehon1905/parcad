@@ -68,7 +68,7 @@ pub use host::{
 };
 pub use protocol::{
     AnchorMeasured, BodyFit, BodyKind, BodySpan, SurfaceMeasure, CurveProbe, EdgeCurve, ExactMass, Exactly, FaceProbe, FitReport, HoleMeasure, MeshFor, Pairs, PairsFitted, Perceive, Perceived,
-    PointResult, PressFit, RayHitResult, RayLine, RayResult, SolidProbe, StepProbe, Success, SurfaceProbe,
+    PointResult, PressFit, RayHitResult, RayLine, RayResult, SolidProbe, StepProbe, StepTitle, Success, SurfaceProbe,
     TagBounds, TargetPreview, TargetVertex, ThicknessResult, ThicknessSample, ThicknessSpec, ThinKind,
     Timings, Topology, WireProbe,
 };

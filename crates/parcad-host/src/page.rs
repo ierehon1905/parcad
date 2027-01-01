@@ -742,11 +742,18 @@ fn route(method: &str, path: &str, body: Value) -> Reply {
             json_of(&service::inspect_edge_target(&doc, request.node)?)
         }
         ("POST", "export") => {
-            let doc = service::parse_graph(field(body, "graph")?)?;
+            #[derive(Deserialize)]
+            struct Exported {
+                graph: Value,
+                #[serde(default)]
+                title: parcad_occt::StepTitle,
+            }
+            let request: Exported = parse(body)?;
+            let doc = service::parse_graph(request.graph)?;
             let export = match rest {
                 "stl" => service::export_stl(&doc, None),
                 "3mf" => service::export_3mf(&doc, None, "part", None),
-                "step" => service::export_step(&doc),
+                "step" => service::export_step(&doc, None, &request.title),
                 other => {
                     return Err(format!(
                         "no export format {other:?}; expected stl, 3mf or step"

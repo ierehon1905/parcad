@@ -98,7 +98,7 @@ fn drawn(
 /// [`card`] of the build of `doc` still kept, and `None` where none is: no part is built for its picture.
 pub fn card_of_kept(doc: &Doc, width: u32) -> Option<Vec<u8>> {
     let graph = serde_json::to_string(doc).ok()?;
-    let built = builds::found(&crate::tenant::key(&graph), false, MeshFor::Overview)?;
+    let built = builds::found(&crate::tenant::key(&graph), None, MeshFor::Overview)?;
     let measures = built.measures().ok()?;
     let evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused).ok()?;
     card(&evaluated, width).ok()

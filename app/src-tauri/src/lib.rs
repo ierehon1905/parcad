@@ -100,7 +100,9 @@ fn export_3mf(graph: serde_json::Value, project: String, variant: Option<String>
 /// Write the current part out as STEP.
 #[tauri::command]
 fn export_step(graph: serde_json::Value, project: String, variant: Option<String>) -> Result<String, String> {
-    let export = service::export_step(&service::parse_graph(graph)?)?;
+    let path = projects::export_path(&project, variant.as_deref(), "step")?;
+    let title = parcad_occt::StepTitle::of_file(&path.file_name().unwrap_or_default().to_string_lossy());
+    let export = service::export_step(&service::parse_graph(graph)?, None, &title)?;
     write_and_reveal(&export, &project, variant.as_deref(), "step")
 }
 

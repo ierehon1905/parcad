@@ -920,8 +920,10 @@ export async function exportStep(graph: unknown, project: string | undefined, va
   if (inTauri && project) {
     return invoke<string>("export_step", { graph, project, variant });
   }
-  const name = `part${variant === undefined ? "" : `-${variant}`}.step`;
-  save(await download("export/step", { graph }), name);
+  const ending = variant === undefined ? "" : `-${variant}`;
+  const name = `part${ending}.step`;
+  const title = { part: `${project?.split("/").pop() || "part"}${ending}`, file: name };
+  save(await download("export/step", { graph, title }), name);
   return name;
 }
 

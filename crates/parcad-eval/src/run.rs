@@ -236,33 +236,93 @@ fn expect_of(f: &parcad_occt::BodyFit, loosest: &[LoosestGap]) -> BetweenExpect 
     }
 }
 
-/// The part written as STEP and read back, held to the built part's faces
-/// and volume. See `Expect::step_reads_back`.
+/// The part written as STEP and read back, held to the built part's faces,
+/// volume, area and place, and its text to the graph's names and colours.
+/// See `Expect::step_reads_back`.
 pub fn step_read_back(doc: &Doc, timeout: std::time::Duration, built: &Observed) -> Vec<Mismatch> {
-    /// How far a file's volume may be from the part's, as a share of it: the
-    /// writer holds a curve it has to convert to 1e-7 mm.
-    const SAME_VOLUME: f64 = 1e-5;
+    /// How far a file's volume and area may be from the part's, as a share of
+    /// it: the writer holds a curve it has to convert to 1e-7 mm.
+    const SAME_SHARE: f64 = 1e-5;
+    /// And the middle of its faces, in mm.
+    const SAME_PLACE_MM: f64 = 1e-3;
+    let title = parcad_occt::StepTitle { part: NAMED_TO_ESCAPE.into(), file: "корпус 'левый' 🙂.step".into() };
     let path = std::env::temp_dir().join(format!("parcad-eval-{}-{:p}.step", std::process::id(), built));
-    let opts = parcad_occt::Options { timeout, step_path: Some(path.clone()), ..Default::default() };
-    let read = parcad_occt::evaluate(doc, &opts).and_then(|_| parcad_occt::probe_step(&path, &parcad_occt::Options { timeout, ..Default::default() }));
+    let opts = parcad_occt::Options { timeout, step_path: Some(path.clone()), step_title: title.clone(), ..Default::default() };
+    let read = parcad_occt::evaluate(doc, &opts)
+        .and_then(|part| Ok((part, parcad_occt::probe_step(&path, &parcad_occt::Options { timeout, ..Default::default() })?)));
+    let text = std::fs::read_to_string(&path);
     let _ = std::fs::remove_file(&path);
     let fail = |detail: String| vec![Mismatch { field: "step_reads_back".into(), detail }];
-    let read = match read {
-        Ok(read) => read,
+    let (part, read) = match read {
+        Ok(both) => both,
         Err(e) => return fail(e.to_string()),
     };
     let faces = read.free_faces + read.solids.iter().map(|solid| solid.faces.len()).sum::<usize>();
     let volume = read.solids.iter().map(|solid| solid.volume_mm3).sum::<f64>();
     // A mesh's volume is reported where the integral misreads a face, and the file's is the integral.
     let encloses = built.kind == "solid" && !built.volume_from_mesh;
-    if built.faces != Some(faces) || (encloses && (volume - built.volume_mm3).abs() > SAME_VOLUME * built.volume_mm3.abs()) {
+    if built.faces != Some(faces) || (encloses && (volume - built.volume_mm3).abs() > SAME_SHARE * built.volume_mm3.abs()) {
         return fail(format!(
             "the file holds {faces} faces and {volume:.3} mm³; the part has {} and {:.3} mm³",
             built.faces.unwrap_or_default(),
             built.volume_mm3
         ));
     }
-    Vec::new()
+    // Not by its box, which the kernel draws up to 4 mm wide of a fitted face. A probe lists no face of no solid.
+    if read.free_faces == 0 {
+        let references = part.reference_bodies();
+        let of_part = part.faces.iter().filter(|face| !face.body.as_deref().is_some_and(|body| references.contains(&body)));
+        let (area, middle) = area_and_middle(of_part.map(|face| (face.area_mm2, face.centroid)));
+        let (read_area, read_middle) = area_and_middle(read.solids.iter().flat_map(|solid| &solid.faces).map(|face| (face.area_mm2, face.centroid)));
+        if (read_area - area).abs() > SAME_SHARE * area || (0..3).any(|axis| (read_middle[axis] - middle[axis]).abs() > SAME_PLACE_MM) {
+            return fail(format!("the file's faces are {read_area:.3} mm² about {read_middle:.4?}; the part's are {area:.3} mm² about {middle:.4?}"));
+        }
+    }
+    match text.map_err(anyhow::Error::from).and_then(|text| says_what_it_holds(&text, doc, &title)) {
+        Ok(()) => Vec::new(),
+        Err(e) => fail(format!("{e:#}")),
+    }
+}
+
+/// The faces' area together, and the point it balances on.
+fn area_and_middle(faces: impl Iterator<Item = (f64, [f64; 3])>) -> (f64, [f64; 3]) {
+    let (area, moment) = faces.fold((0.0, [0.0; 3]), |(area, moment), (face, at)| (area + face, [0, 1, 2].map(|axis| moment[axis] + face * at[axis])));
+    (area, moment.map(|m| m / area))
+}
+
+/// A name ISO 10303-21 has to encode, and once encoded longer than a line of OCCT's writer.
+const NAMED_TO_ESCAPE: &str = r"Корпус прибора с крышкой, 'левый' \X2\ 🙂";
+
+/// Hold a STEP file's text to `title` and to the names and colours of `doc`'s bodies.
+fn says_what_it_holds(text: &str, doc: &Doc, title: &parcad_occt::StepTitle) -> Result<()> {
+    use crate::step_text::{read, StepBody, StepText};
+    let file = read(text)?;
+    let colours = doc.body_materials().into_iter().map(|material| material.and_then(|material| material.rgb()));
+    let wanted: Vec<(String, Option<[u8; 3]>)> = match doc.bodies() {
+        None => vec![title.part.clone()].into_iter().zip(colours).collect(),
+        Some(bodies) => bodies.iter().zip(colours).filter(|(body, _)| !body.reference).map(|(body, colour)| (body.name.clone(), colour)).collect(),
+    };
+    let several = wanted.len() > 1;
+    let expected = StepText {
+        description: vec![title.part.clone(), "Made with ParCAD, parcad.dev".into()],
+        file: title.file.clone(),
+        author: vec![String::new()],
+        organization: vec![String::new()],
+        system: format!("ParCAD {}", parcad_core::envelope::HOST_VERSION),
+        assembly: several.then(|| title.part.clone()),
+        placed: if several { wanted.iter().map(|(name, _)| name.clone()).collect() } else { Vec::new() },
+        // As many solids as the body is in pieces, each in its colour.
+        bodies: wanted
+            .into_iter()
+            .zip(file.bodies.iter().map(|body| body.colours.len()).chain(std::iter::repeat(1)))
+            .map(|((name, colour), pieces)| StepBody { name, colours: vec![colour; pieces] })
+            .collect(),
+        time: file.time.clone(),
+    };
+    anyhow::ensure!(file == expected, "the file says {file:?}; the part is {expected:?}");
+    let shape: String = file.time.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    anyhow::ensure!(shape == "0000-00-00T00:00:00+00:00", "{:?} is no time ISO 8601 writes in UTC", file.time);
+    Ok(())
 }
 
 /// The body pairs measured as a host measures them — the nearest and the

@@ -24,6 +24,7 @@
 mod case;
 mod render;
 mod run;
+mod step_text;
 
 use anyhow::{Context, Result};
 use case::{Case, Expect, Mismatch, RefusalKind, Tolerance};

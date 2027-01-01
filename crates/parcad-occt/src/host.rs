@@ -127,6 +127,8 @@ pub struct Options {
     pub mesh_for: crate::protocol::MeshFor,
     pub timeout: Duration,
     pub step_path: Option<PathBuf>,
+    /// See [`Request::step_title`].
+    pub step_title: crate::protocol::StepTitle,
     pub stl_path: Option<PathBuf>,
     /// See [`Request::uncached`].
     pub uncached: bool,
@@ -152,6 +154,7 @@ impl Default for Options {
             mesh_for: Default::default(),
             timeout: default_timeout(),
             step_path: None,
+            step_title: Default::default(),
             stl_path: None,
             uncached: false,
             pairs: Default::default(),
@@ -288,6 +291,31 @@ fn out_of_memory(stage: &str, said: &str) -> Option<OcctError> {
     })
 }
 
+/// A request with nothing asked yet: no part, no file, no question.
+fn asks_nothing(opts: &Options) -> Request {
+    Request {
+        doc: None,
+        probe_step: None,
+        fit_against: None,
+        inspect_target: None,
+        perceive: None,
+        deflection: opts.deflection,
+        mesh_for: Default::default(),
+        step_path: None,
+        step_title: Default::default(),
+        stl_path: None,
+        uncached: false,
+        pairs: Default::default(),
+        drawing: false,
+        omit_mesh: false,
+        exactly: None,
+        fit_pairs: None,
+        one_at_a_time: false,
+        within_ms: None,
+        drawn_to: None,
+    }
+}
+
 /// Evaluate a document through the B-rep kernel.
 pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
     match run_worker(
@@ -300,6 +328,7 @@ pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
             deflection: opts.deflection,
             mesh_for: opts.mesh_for,
             step_path: opts.step_path.clone(),
+            step_title: opts.step_title.clone(),
             stl_path: opts.stl_path.clone(),
             uncached: opts.uncached,
             pairs: opts.pairs,
@@ -330,24 +359,8 @@ pub fn evaluate(doc: &Doc, opts: &Options) -> Result<Success, OcctError> {
 pub fn probe_step(path: &std::path::Path, opts: &Options) -> Result<crate::protocol::StepProbe, OcctError> {
     match run_worker(
         Request {
-            doc: None,
             probe_step: Some(path.to_path_buf()),
-            fit_against: None,
-            inspect_target: None,
-            perceive: None,
-            deflection: opts.deflection,
-            mesh_for: Default::default(),
-            step_path: None,
-            stl_path: None,
-            uncached: false,
-            pairs: Default::default(),
-            drawing: false,
-            omit_mesh: false,
-            exactly: None,
-            fit_pairs: None,
-            one_at_a_time: false,
-            within_ms: None,
-            drawn_to: None,
+            ..asks_nothing(opts)
         },
         opts,
     )? {
@@ -370,23 +383,8 @@ pub fn check_fit(
     match run_worker(
         Request {
             doc: Some(doc.clone()),
-            probe_step: None,
             fit_against: Some(reference.clone()),
-            inspect_target: None,
-            perceive: None,
-            deflection: opts.deflection,
-            mesh_for: Default::default(),
-            step_path: None,
-            stl_path: None,
-            uncached: false,
-            pairs: Default::default(),
-            drawing: false,
-            omit_mesh: false,
-            exactly: None,
-            fit_pairs: None,
-            one_at_a_time: false,
-            within_ms: None,
-            drawn_to: None,
+            ..asks_nothing(opts)
         },
         opts,
     )? {
@@ -409,23 +407,8 @@ pub fn perceive(
     match run_worker(
         Request {
             doc: Some(doc.clone()),
-            probe_step: None,
-            fit_against: None,
-            inspect_target: None,
             perceive: Some(spec.clone()),
-            deflection: opts.deflection,
-            mesh_for: Default::default(),
-            step_path: None,
-            stl_path: None,
-            uncached: false,
-            pairs: Default::default(),
-            drawing: false,
-            omit_mesh: false,
-            exactly: None,
-            fit_pairs: None,
-            one_at_a_time: false,
-            within_ms: None,
-            drawn_to: None,
+            ..asks_nothing(opts)
         },
         opts,
     )? {
@@ -453,28 +436,15 @@ pub fn fit_pairs(
     match run_worker(
         Request {
             doc: Some(doc.clone()),
-            probe_step: None,
-            fit_against: None,
-            inspect_target: None,
-            perceive: None,
-            deflection: opts.deflection,
             // The pairs reply carries no mesh: a body this worker does not hold is meshed only to be measured.
             mesh_for: crate::protocol::MeshFor::Overview,
-            step_path: None,
-            stl_path: None,
             uncached: opts.uncached,
-            pairs: Default::default(),
-            drawing: false,
-            omit_mesh: false,
-            exactly: None,
             fit_pairs: Some(crate::protocol::FitPairs {
                 within_ms: within.map(|d| d.as_millis() as u64),
                 known,
                 exactly: opts.exactly.clone(),
             }),
-            one_at_a_time: false,
-            within_ms: None,
-            drawn_to: None,
+            ..asks_nothing(opts)
         },
         opts,
     )? {
@@ -495,23 +465,8 @@ pub fn inspect_edge_target(
     match run_worker(
         Request {
             doc: Some(doc.clone()),
-            probe_step: None,
-            fit_against: None,
             inspect_target: Some(node),
-            perceive: None,
-            deflection: opts.deflection,
-            mesh_for: Default::default(),
-            step_path: None,
-            stl_path: None,
-            uncached: false,
-            pairs: Default::default(),
-            drawing: false,
-            omit_mesh: false,
-            exactly: None,
-            fit_pairs: None,
-            one_at_a_time: false,
-            within_ms: None,
-            drawn_to: None,
+            ..asks_nothing(opts)
         },
         opts,
     )? {

@@ -12,11 +12,13 @@ use serde::{Deserialize, Serialize};
 mod breadcrumbs;
 mod exactly;
 mod mesh_for;
+mod step_title;
 mod thickness;
 
 pub use breadcrumbs::{about, breadcrumb, note, on_thread, thread_waits, BREADCRUMB, DRAWN, NOTE, REPLY, RESIDENT, THREAD_BREADCRUMB};
 pub use exactly::{Exactly, SETTLED_BY_MM};
 pub use mesh_for::MeshFor;
+pub use step_title::StepTitle;
 pub use thickness::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -56,6 +58,9 @@ pub struct Request {
     #[serde(default, skip_serializing_if = "MeshFor::is_showing")]
     pub mesh_for: MeshFor,
     pub step_path: Option<PathBuf>,
+    /// What the file at `step_path` is called and says it describes.
+    #[serde(default)]
+    pub step_title: StepTitle,
     pub stl_path: Option<PathBuf>,
     /// Build in a cache of its own, leaving the worker's alone: a background
     /// build of another part must not age out the one being edited.

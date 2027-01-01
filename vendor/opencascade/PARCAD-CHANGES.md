@@ -973,6 +973,29 @@ and returns `Error::StepLeftFacesOut`, with how many it lacks and the middle of 
 before the file is written. The writer returns `IFSelect_RetDone` for a shape it made
 nothing of some faces of.
 
+## A STEP file says what it holds (`step::write_step`)
+
+`step::write_step` takes the bodies with a name and a colour to each and what the header
+says. `ParcadStepOut` runs `STEPControl_Writer` with a `STEPCAFControl_Controller` of its
+own, set on the session, so the registered `STEP` norm is as it was: its actor makes an
+assembly of the compounds it is told to, and here that is the whole alone. Each body goes in
+a compound of its own, so two bodies of one `TShape` are two products, and a body in several
+pieces is one. After the transfer a body's name is set on its product, its place in the
+assembly and each of its items, and its colour is a `STYLED_ITEM` on each item, one
+presentation style to a colour.
+
+`STEPCAFControl_Writer` was not taken. It names products and no solids, needs an XCAF
+document, and linked 1.06 MB more into a small test program where this links 0.06.
+
+The header's fields are in the order of ISO 10303-21: the file's name, the time in UTC,
+an empty author and organisation, the preprocessor OCCT names, the system the caller names,
+and no authorisation. Texts go into the model as marks and are put in their place, encoded,
+in the finished text: `StepData_StepWriter` breaks a long string over two lines inside a
+`\X2\` directive, and sends UTF-8 as it is.
+
+`Shape::write_step` is unchanged, for a shape with nothing to say. Both ask for the faces
+left out before a file is written.
+
 ## An inset that left a loop out is measured (`ParcadInsetMeasure`)
 
 `BRepOffsetAPI_MakeOffset` stepped outward round a pocket behind a narrow neck returns

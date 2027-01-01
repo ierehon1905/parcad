@@ -20,7 +20,8 @@ pub(super) fn of(doc: &Doc, evaluated: &Evaluated, kernel: Duration, title: &str
         files.push(("part.stl".to_string(), service::export_stl(doc, Some(kernel))?.bytes));
         formats.extend(["3mf".to_string(), "stl".to_string()]);
     }
-    match service::export_step_within(doc, Some(kernel)) {
+    let named = parcad_occt::StepTitle { part: title.to_string(), ..Default::default() };
+    match service::export_step(doc, Some(kernel), &named) {
         Ok(step) => {
             files.push(("part.step".to_string(), step.bytes));
             formats.push("step".to_string());

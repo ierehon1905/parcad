@@ -60,6 +60,7 @@ fn main() {
         deflection: SHOWN_DEFLECTION_MM,
         mesh_for,
         step_path: None,
+        step_title: Default::default(),
         stl_path: None,
         uncached: false,
         pairs: Pairs::Every,

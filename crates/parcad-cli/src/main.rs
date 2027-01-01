@@ -905,6 +905,7 @@ fn run_brep(args: &Args, doc: &Doc) -> Result<()> {
     let opts = parcad_occt::Options {
         deflection: args.deflection.unwrap_or(parcad_occt::protocol::SHOWN_DEFLECTION_MM),
         step_path: args.step.clone(),
+        step_title: args.step.as_deref().and_then(|path| path.file_name()).map(|file| parcad_occt::StepTitle::of_file(&file.to_string_lossy())).unwrap_or_default(),
         timeout: args
             .timeout
             .map(Duration::from_secs_f64)

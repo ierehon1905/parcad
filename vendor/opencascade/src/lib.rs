@@ -9,7 +9,7 @@ pub mod memory;
 pub mod mesh;
 pub mod primitives;
 pub mod skin;
-pub(crate) mod step;
+pub mod step;
 pub mod surfacing;
 pub mod sweep;
 pub mod workplane;

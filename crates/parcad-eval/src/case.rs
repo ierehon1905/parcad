@@ -390,8 +390,9 @@ pub struct Expect {
     pub timeout_s: Option<f64>,
 
     /// Write the part as STEP too, read the file back, and hold it to the
-    /// part's own faces and volume: a writer that leaves a face out reports
-    /// success (docs/DEV_GOTCHAS.md, "A STEP file with faces missing").
+    /// part's own faces, volume and place, and to each body's name and colour:
+    /// a writer that leaves a face out reports success (docs/DEV_GOTCHAS.md, "A
+    /// STEP file with faces missing").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub step_reads_back: bool,
 

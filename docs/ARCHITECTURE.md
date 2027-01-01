@@ -113,8 +113,9 @@ is a design error the number states outright. Two bodies whose enclosing
 boxes are apart share no volume, so that pair goes straight to the distance
 and skips the boolean that would have said so. The verdict alone is not the
 answer either way: a volume is not a depth, and `touching` is the same word
-for a seated face and a corner (docs/PERCEPTION.md §20). STEP writes the compound, which
-OCCT's writer turns into one solid per body; 3MF writes each body's welded
+for a seated face and a corner (docs/PERCEPTION.md §20). STEP writes
+each body as a product of its own, its solids under the body's name and in its
+material's colour, placed in one assembly (`opencascade::step::write_step`); 3MF writes each body's welded
 triangles as its own named object, so a slicer can place the halves apart
 (`parcad_occt::body_meshes`, `parcad_core::threemf`); STL writes every body's
 triangles into one file, and `export_part`'s `body` picks one body out by
@@ -285,7 +286,7 @@ alone and against every other body, and its faces wear
 `Material::reference()`, a translucent blue the window draws as it draws any
 material and an agent's render draws at the same opacity whether or not a
 view asked for materials. Everything that says what the *part* is leaves it out:
-`BuiltPart::shape` (so STEP, `check_fit` and the compound), `Success::
+`BuiltPart::shape` (so `check_fit` and the compound), the STEP file, `Success::
 part_indices` (so `measure_brep`, STL, 3MF and the corpus read the same
 triangles), `Assembled`'s topology and kinds (so `faces`, `edges` and `kind`),
 `describe`'s volume, watertightness and centroid, and `perceive::bodies_of`

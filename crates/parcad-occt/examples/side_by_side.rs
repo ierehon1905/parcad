@@ -40,6 +40,7 @@ fn reply_to(name: &str, doc: &Doc, one_at_a_time: bool) -> Said {
         deflection: SHOWN_DEFLECTION_MM,
         mesh_for: MeshFor::Showing,
         step_path: None,
+        step_title: Default::default(),
         stl_path: None,
         uncached: false,
         pairs: Pairs::Every,

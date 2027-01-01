@@ -77,6 +77,8 @@ struct InspectRequest {
 #[derive(Deserialize)]
 struct StepRequest {
     graph: serde_json::Value,
+    #[serde(default)]
+    title: parcad_occt::StepTitle,
 }
 
 /// Host the application on `address` until the listener stops, saying on
@@ -701,7 +703,7 @@ async fn export_3mf(Json(request): Json<EvaluateRequest>) -> Result<Response, Fa
 
 async fn export_step(Json(request): Json<StepRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let export = blocking(move || counted(service::export_step(&doc)?)).await?;
+    let export = blocking(move || counted(service::export_step(&doc, None, &request.title)?)).await?;
     Ok(download(export.filename, export.content_type, export.bytes))
 }
 

@@ -908,25 +908,7 @@ advancement for continuous collision (FCL; Tang, Kim and Manocha).
 8. *`.ts` modules.* Sucrase's `typescript` transform erases types line for
    line; the window would check them, the sandbox only erase them.
 
-## STEP with body names and colours — next, its own session
+## A GLB export, and a field case not yet run
 
-`vendor/opencascade`'s `write_step` uses a plain `STEPControl_Writer`, so a
-part's bodies arrive in other CAD programs unnamed and grey. The XCAF toolkits
-that carry names, colours and assemblies (`TKXCAF`, `TKDESTEP` via
-`STEPCAFControl_Writer`) are already linked in `vendor/opencascade-sys/build.rs`
-— it is a binding change, recorded in `PARCAD-CHANGES.md`, with no new
-dependency.
-
-- **Names:** each `Op::Bodies` entry's name on its solid; for a one-solid part,
-  the project name.
-- **Colours:** from `.material()`, as the 3MF has them.
-- **Units:** write millimetres explicitly. The classic STEP failure is a
-  25.4× or 1000× scale from a misread header unit, so a corpus case re-reads
-  each export with `probe_step` and holds its volume and bounds to the build.
-- **What importers show (unverified here):** FreeCAD reads colours through
-  OCCT, Fusion keeps simple RGB, Onshape reportedly stopped importing STEP
-  colours in 2024, and whether Fusion keeps body names is unconfirmed. So the
-  docs say "where the importer supports it". Estimate 2–3 days.
-
-Beside it: a GLB export, which `<model-viewer>` embeds and iOS AR Quick Look
-would use; and `eval/field/one-file-for-the-slicer`, written and not yet run.
+A GLB export, which `<model-viewer>` embeds and iOS AR Quick Look would use;
+and `eval/field/one-file-for-the-slicer`, written and not yet run.
