@@ -1,5 +1,5 @@
 import { isObject, list, normalize, spelled, unknownKeys } from "../selectors";
-import { askHole, drawnAsHole, fastener, holeName, nearestMicron, readHoleName, sidewaysHint, standardHole, threadDiameter, type HoleKind } from "./holes";
+import { askHole, drawnAsHole, fastener, holeName, nearestMicron, readHoleName, sidewaysHint, standardHole, threadDiameter, threadOf, type HoleKind } from "./holes";
 import { box, cone, cylinder, union } from "./primitives";
 import { describeArgument } from "./selections";
 import { Shape } from "./shape";
@@ -175,13 +175,17 @@ function couponTrial(kind: HoleKind, thread: string, trial: number, through: num
   }
   if (kind === "countersink") {
     const r = trial / 2;
-    const sink = drawnAsHole(cone(0, r + over, r + over), ask).at(0, 0, over - (r + over) / 2);
+    const { csinkAngle } = fastener(thread);
+    // A 90° cone is as wide as it is deep: tan(45°) is not quite 1 in binary.
+    const slope = csinkAngle === 90 ? 1 : Math.tan((csinkAngle / 2) * (Math.PI / 180));
+    const deep = r / slope + over;
+    const sink = drawnAsHole(cone(0, r + over * slope, deep), ask).at(0, 0, over - deep / 2);
     return union(sink, bore(fastener(thread).normal));
   }
   return drawnAsHole(cylinder(trial / 2, length), ask).at(0, 0, over - length / 2);
 }
 
-/** A thread named from `METRIC_FASTENERS` ("M8", coarse pitch) or given outright. */
+/** A thread by name, `"M8"` (coarse pitch) or `"1/4-20"`, or given outright in mm. */
 export type ThreadSize = string | { diameter: number; pitch: number };
 
 /** Options shared by `threadedRod` and `threadedHole`. */
@@ -219,9 +223,8 @@ function threadForm(size: ThreadSize, options: ThreadOptions, fn: string) {
   let diameter: number;
   let pitch: number;
   if (typeof size === "string") {
-    const entry = fastener(size);
-    diameter = Number(size.trim().toUpperCase().replace("M", "").replace("_", "."));
-    pitch = options.pitch ?? entry.pitch;
+    diameter = threadDiameter(size);
+    pitch = options.pitch ?? threadOf(size).pitch;
   } else if (size && typeof size === "object") {
     diameter = size.diameter;
     pitch = options.pitch ?? size.pitch;
@@ -243,7 +246,7 @@ function threadForm(size: ThreadSize, options: ThreadOptions, fn: string) {
 
 /**
  * An external ISO 68-1 thread along Z, centred on the origin like `cylinder`;
- * union a head or shank onto it. `size` is `"M8"` (coarse pitch) or
+ * union a head or shank onto it. `size` is `"M8"` (coarse), `"1/4-20"` or
  * `{ diameter, pitch }`.
  *
  * - `chamfer` every free end: `"top"` with a head on the bottom, `true` for a
@@ -265,9 +268,8 @@ function threadForm(size: ThreadSize, options: ThreadOptions, fn: string) {
  * @remarks
  * The basic profile: 60° flanks, a core at the basic minor diameter (6.647 mm
  * for M8), flats of P/8 at the crest and P/4 at the root. A 1/4"-20 tripod
- * screw is `threadedRod({ diameter: 6.35, pitch: 25.4 / 20 }, 9)`. A hole out
- * of phase can also be turned about Z by 360° × offset / pitch. The hole
- * cutter spans z = +0.5 down to −depth (−depth − 0.5 with `through`); moving a
+ * screw is `threadedRod("1/4-20", 9)`. A hole out of phase can also be turned
+ * about Z by 360° × offset / pitch. The hole cutter spans z = +0.5 down to −depth (−depth − 0.5 with `through`); moving a
  * nut off the thread fixes neither mistake. `between_bodies` reads a good pair
  * clear by the clearance across the flanks. The kernel measures every thread
  * against its closed-form volume, the cones included, and refuses one more

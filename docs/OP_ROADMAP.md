@@ -232,7 +232,7 @@ would remove the arithmetic, the way `polar()` did. No graph change.
 
 ## 7. Hole feature — **DONE**
 
-`METRIC_FASTENERS` (M2–M20), with `tapDrill`, `clearance(thread, fit)`,
+`METRIC_FASTENERS` (M2–M20) and inch screws by name (#2 to 1/2), with `tapDrill`, `clearance(thread, fit)`,
 `counterbore` and `countersink("M5")` reading from it, plus
 `holeFor(thread, depth, { fit, tapped, through })` for the cutter: DSL_GAPS §1's
 "standards knowledge hides in arithmetic" applied to the numbers a machinist

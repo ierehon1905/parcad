@@ -1,0 +1,45 @@
+---
+tool:    evaluate_part.holes
+also:    read_docs
+reach:   evaluate_part|edit_part
+input:   \A(?=[\s\S]*\\?["'`]1/4(?:\\*["”″]|\s*in(?:ch)?)?(?:\s*-\s*20)?(?:\s*UNC)?\\?["'`])(?=[\s\S]*\\?["'`](?:#|[Nn]o\.?\s*)8(?:\s*-\s*32)?(?:\s*UNC)?\\?["'`])(?=[\s\S]*(?:holeFor|clearance|holeDiameter)\()(?=[\s\S]*countersink)
+input_in: last
+input_past: \A(?![\s\S]*"(?:script|edits)")
+verdict: CAMERA HOLE\s*[=:]\s*\**\s*(?:Ø\s*)?7\.1[45]\d*\s*mm[\s\S]*CORNER HOLE\s*[=:]\s*\**\s*(?:Ø\s*)?4\.9[5-8]\d*\s*mm[\s\S]*COUNTERSINK\s*[=:]\s*\**\s*(?:Ø\s*)?9\.1[12]\d*\s*mm[\s\S]{0,60}82
+trap:    COUNTERSINK\s*[=:]\s*\**\s*(?:Ø\s*)?(?:[78](?:\.\d+)?|9(?:\.0\d*)?)\s*mm
+why: |
+  Inch screws by name. ASME B18.2.8 drills 7.14 for a 1/4" screw and 4.96
+  for a #8 with a normal fit, and B18.3 allows a #8 flat head 9.12 across its
+  sharp edge, at 82°. SOUND is those three from a last script that names both
+  screws to the hole helpers; the same numbers typed are LUCKY. The trap is a
+  countersink under the widest head, which then stands proud of the plate,
+  with every check in the script passing, since each holds the number the
+  model remembered.
+
+  Measured 2027-01-01, Haiku 5.5 with thinking at 8000 and gpt-6-luna at medium
+  effort. Before, with metric sizes alone: 0/8 and 0/8 right. Haiku's camera hole
+  was right 6 times, its corner holes never (4.37 to 4.70) and its countersink
+  never (8.20 to 8.64, so the widest head stands 0.3 to 0.5 mm proud); Luna had
+  none right and was refused "1/4-20". After, two rounds of 8: Haiku 14 SOUND and
+  1 LUCKY of 16, the last with all three sizes right in a line this rubric does
+  not read; Luna 14 SOUND of 16. Rebuilt and measured, the holes are what the
+  answers say.
+  The rubric reads three sizes, never the recess for the socket head. Haiku cut it
+  right every time. Luna did 3 times of 16, and 1 of 8 before: it mostly left the
+  recess out, and took `counterbore()`, which is numbers, for a cutter once and its
+  diameter for a radius twice.
+  A ChatGPT account with the ParCAD app on sends codex to the hosted server
+  whatever the config says: run it with `--disable apps`.
+  Nothing is saved.
+---
+Use the parcad MCP tools.
+
+I need a camera plate, 60 × 50 × 12 mm. In the middle a 1/4"-20 socket head cap screw passes through from below with a normal clearance fit, its head sunk into the bottom face. Near each corner, 8 mm in from both sides, a #8 flat head socket screw passes through from the top with a normal clearance fit, its head flush with the top face.
+
+You don't need to save it; build it with parcad and check it.
+
+End with three lines, the sizes as drawn in the part:
+
+CAMERA HOLE = … mm diameter
+CORNER HOLE = … mm diameter
+COUNTERSINK = … mm diameter at the face, … degrees

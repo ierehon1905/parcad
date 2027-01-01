@@ -2,7 +2,7 @@ import { isObject, spelled, unknownKeys } from "../selectors";
 import { type Frame, boxFaces, capFaces, capHull, extrudeFaces, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
 import { drawnOn, noteStrayKeys, refuseNamedPoints } from "./drawing-plane";
 import { Group, refuseGroupAsSolid } from "./group";
-import { askHole, drawnAsHole, roundPrimitive, sizeHole } from "./holes";
+import { askHole, drawnAsHole, fastener, roundPrimitive, sizeHole } from "./holes";
 import { checkSection, revolve, type SectionEntry, type SectionPoint } from "./section";
 import { EdgeSelection, VertexSelection, describeArgument } from "./selections";
 import { Shape } from "./shape";
@@ -159,28 +159,30 @@ export function cone(r1: number, r2: number, h: number): Shape {
  * A countersink cutter for a screw head: the frustum a drill leaves, sized by
  * the head diameter and the included angle.
  *
- * 90° is the ISO metric countersink and the default here; 82° is the imperial
- * one. The cutter is returned positioned so its wide end sits at z = 0 — cut it
- * where the hole breaks out, `.at(x, y, faceZ)`.
+ * A named screw brings its own angle, 90° for `"M5"` and 82° for an inch one,
+ * `"#8"`; a diameter in mm gets 90° unless you give the angle. The cutter is
+ * returned positioned so its wide end sits at z = 0 — cut it where the hole
+ * breaks out, `.at(x, y, faceZ)`.
  *
- * A size cuts the widest head ISO 10642 allows, `"M4"` Ø8.96 at its sharp edge,
- * so a hex socket screw sits flush or below the face. Cross-recess and slotted
- * heads (ISO 7721) are narrower and sit below it, but for M4's, which is wider:
- * `countersink(9.4)`.
+ * A size cuts the widest head its standard allows, so a hex socket screw sits
+ * flush or below the face: ISO 10642, `"M4"` Ø8.96 at its sharp edge, and ASME
+ * B18.3, `"#8"` Ø9.12. Metric cross-recess and slotted heads (ISO 7721) are
+ * narrower and sit below it, but for M4's, which is wider: `countersink(9.4)`.
  */
-export function countersink(head: number | string, includedAngle = 90): Shape {
+export function countersink(head: number | string, includedAngle?: number): Shape {
   // A thread designation looks the size up rather than making the caller carry
   // it: `countersink("M5")` is the same call with the number it stands for.
   const sized = typeof head === "string" ? sizeHole(head, "countersink") : undefined;
   const headDia = sized ? sized.drawn : (head as number);
   if (headDia <= 0) throw new Error("countersink head diameter must be positive");
-  if (includedAngle <= 0 || includedAngle >= 180) {
+  const angle = includedAngle ?? (typeof head === "string" ? fastener(head).csinkAngle : 90);
+  if (angle <= 0 || angle >= 180) {
     throw new Error("countersink included angle must be between 0 and 180 degrees");
   }
   // The cone's half-angle is half the included angle, so the depth follows from
   // the head radius: depth = r / tan(half).
   const r = headDia / 2;
-  const slope = Math.tan((includedAngle / 2) * (Math.PI / 180));
+  const slope = Math.tan((angle / 2) * (Math.PI / 180));
   const depth = r / slope;
 
   // Built 0.5 mm taller than the countersink actually is, and widened along its

@@ -15,13 +15,15 @@ use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 /// A mistake by its name, and what a refusal of it says. The first that fits is counted.
-const NAMED: [(&str, &str); 19] = [
+const NAMED: [(&str, &str); 21] = [
     ("ran_too_long", "and was stopped"),
     ("name_hides_a_call", "which hides parcad's"),
     ("checks_called", "checks is not defined"),
     ("name_not_defined", " is not defined"),
     ("name_not_defined", " is not initialized"),
     ("no_such_method", "not a function"),
+    ("size_not_listed", "no fastener data for "),
+    ("size_not_listed", "no thread data for "),
     ("value_undefined", "of undefined"),
     ("value_undefined", "invalid property access"),
     ("query_form", "edge query"),
@@ -196,6 +198,8 @@ mod tests {
             ("return bracket(1);", "name_not_defined"),
             ("return box(a, 1, 1);\nconst a = 1;", "name_not_defined"),
             ("return box(1, 1, 1).hollow(1);", "no_such_method"),
+            ("return box(9, 9, 9).cut(holeFor('M7', 3));", "size_not_listed"),
+            ("return box(tapDrill('1/4-24'), 1, 1);", "size_not_listed"),
             ("const size = {};\nreturn box(size.base.x, 1, 1);", "value_undefined"),
             ("return box(9, 9, 9).fillet(1, '>Z or <Z');", "selector_or_not"),
             ("return box(9, 9, 9).edges('not |Z').fillet(1);", "selector_or_not"),
