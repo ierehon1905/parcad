@@ -389,9 +389,7 @@ export class Viewport {
   setPicking(on: boolean) {
     this.picking = on;
     if (on) return;
-    this.setHoveredEdge();
-    this.setHoveredVertex();
-    this.setHoveredFace(undefined);
+    this.clearHover();
     this.setSelectedEdge(undefined);
     this.setSelectedVertex(undefined);
   }
@@ -447,8 +445,7 @@ export class Viewport {
     // `setHovered…` is idempotent, so a browser emitting both does no extra work.
     this.renderer.domElement.addEventListener("mousemove", this.pickEntity);
     this.renderer.domElement.addEventListener("pointerleave", () => {
-      this.setHoveredEdge();
-      this.setHoveredVertex();
+      this.clearHover();
       this.pointedFace = undefined;
       this.edgeCallbacks.onPoint?.(undefined, false);
     });
@@ -857,6 +854,12 @@ export class Viewport {
     return undefined;
   }
 
+  private clearHover() {
+    this.setHoveredEdge();
+    this.setHoveredVertex();
+    this.setHoveredFace();
+  }
+
   private setHoveredFace(next?: FacePick) {
     if (next?.face === this.hoveredFace?.face) return;
     this.hoveredFace = next;
@@ -1261,9 +1264,7 @@ export class Viewport {
     const body = this.bodies.find((b) => b.name === name);
     if (!body || body.group.visible === !hidden) return;
     body.group.visible = !hidden;
-    this.setHoveredEdge();
-    this.setHoveredVertex();
-    this.setHoveredFace();
+    this.clearHover();
     this.bodiesChanged();
   }
 

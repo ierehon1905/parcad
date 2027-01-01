@@ -111,6 +111,13 @@ describe("suggestFaceSelector", () => {
     expect(suggestFaceSelector(mid, [low, mid, high])).toBeUndefined();
   });
 
+  test("does not call a face an extreme the kernel would not", () => {
+    const top = plane([0, 0, 10], [0, 0, 1]);
+    const justBelow = plane([5, 0, 10 - 5e-5], [0, 0, 1]);
+    const underIt = plane([5, 0, 0], [0, 0, 1]);
+    expect(suggestFaceSelector(justBelow, [top, justBelow, underIt])).toBeUndefined();
+  });
+
   test("does not invent a cardinal facing for a tilted plane", () => {
     const tilted = plane([0, 0, 5], [0, Math.SQRT1_2, Math.SQRT1_2]);
     const tilted2 = plane([0, 0, 0], [0, Math.SQRT1_2, Math.SQRT1_2]);

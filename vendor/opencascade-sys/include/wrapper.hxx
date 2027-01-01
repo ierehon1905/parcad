@@ -2831,6 +2831,13 @@ inline gp_Dir face_axis(const TopoDS_Face &face, gp_Dir axis) {
   return face.Orientation() == TopAbs_REVERSED ? axis.Reversed() : axis;
 }
 
+// A mirrored plane keeps its axis and turns its frame left-handed, and its
+// normal is du x dv: the axis reversed.
+inline gp_Dir plane_normal(const TopoDS_Face &face, const gp_Pln &pln) {
+  const gp_Dir axis = pln.Axis().Direction();
+  return face_axis(face, pln.Direct() ? axis : axis.Reversed());
+}
+
 inline void write_surface(std::ostringstream &out, const TopoDS_Face &face) {
   Handle(Geom_Surface) surf = BRep_Tool::Surface(face);
   while (!surf.IsNull() && surf->DynamicType() == STANDARD_TYPE(Geom_RectangularTrimmedSurface)) {
@@ -2845,7 +2852,7 @@ inline void write_surface(std::ostringstream &out, const TopoDS_Face &face) {
     out << "{\"kind\":\"plane\",\"origin\":";
     write_pnt(out, pln.Location());
     out << ",\"normal\":";
-    write_dir(out, face_axis(face, pln.Axis().Direction()));
+    write_dir(out, plane_normal(face, pln));
     out << "}";
   } else if (surf->DynamicType() == STANDARD_TYPE(Geom_CylindricalSurface)) {
     const gp_Cylinder cyl = Handle(Geom_CylindricalSurface)::DownCast(surf)->Cylinder();
@@ -3012,7 +3019,7 @@ inline void write_surface_placement(std::ostringstream &out, const TopoDS_Face &
   if (surf->DynamicType() == STANDARD_TYPE(Geom_Plane)) {
     const gp_Pln pln = Handle(Geom_Plane)::DownCast(surf)->Pln();
     out << "{\"kind\":\"plane\",\"direction\":";
-    write_dir(out, face_axis(face, pln.Axis().Direction()));
+    write_dir(out, plane_normal(face, pln));
     out << "}";
   } else if (surf->DynamicType() == STANDARD_TYPE(Geom_CylindricalSurface)) {
     const gp_Cylinder cyl = Handle(Geom_CylindricalSurface)::DownCast(surf)->Cylinder();

@@ -90,6 +90,10 @@ later release of it exists, so there is no version to bump to.
   descending into a B-spline's poles, plus a compact `write_surface_placement`
   that reports only kind, direction and radius.
 
+  A plane's normal allows for a left-handed frame (`plane_normal`, which
+  `Shape_geometry_json` uses too). A mirrored plane keeps its axis and has one,
+  and until 2027-01 every flat face of a mirrored part was reported facing in.
+
   It exists because the full report travels on every rebuild otherwise, behind
   a 120 ms editor debounce. Measured, best of 25 in-process: a drilled plate of
   18 planes and cylinders costs 2.09 ms and 13043 bytes through

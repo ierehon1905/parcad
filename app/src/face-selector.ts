@@ -13,8 +13,10 @@ import type { FaceSummary } from "./state";
 const AXES = ["x", "y", "z"] as const;
 /** Matches `PARALLEL_TOLERANCE` in `crates/parcad-occt/src/backend/selectors.rs`. */
 const PARALLEL_TOLERANCE = 1 - 1e-6;
-/** 10× looser than the kernel's `EXTREME_TOLERANCE_MM` so near-ties stay conservative. */
-const EXTREME_EPSILON = 1e-4;
+/** How near an extreme the face must be: inside the kernel's `EXTREME_TOLERANCE_MM` (1e-5), or the kernel drops it. */
+const OWN_EXTREME_EPSILON = 5e-6;
+/** How near one another face counts as sharing it: 10× looser than the kernel, so a near-tie is never called unique. */
+const RIVAL_EXTREME_EPSILON = 1e-4;
 
 type SurfaceKind = "plane" | "cylinder" | "cone" | "sphere" | "torus" | "bspline";
 type AxisName = (typeof AXES)[number];
@@ -114,10 +116,10 @@ function shortestAt(
       : [preferredAxis, ...[0, 1, 2].filter((a) => a !== preferredAxis)];
   const choices: Array<{ axis: number; extreme: "min" | "max"; value: number }> = [];
   for (const axis of axisOrder) {
-    if (Math.abs(face.centroid[axis]! - span[axis]!.max) <= EXTREME_EPSILON) {
+    if (Math.abs(face.centroid[axis]! - span[axis]!.max) <= OWN_EXTREME_EPSILON) {
       choices.push({ axis, extreme: "max", value: span[axis]!.max });
     }
-    if (Math.abs(face.centroid[axis]! - span[axis]!.min) <= EXTREME_EPSILON) {
+    if (Math.abs(face.centroid[axis]! - span[axis]!.min) <= OWN_EXTREME_EPSILON) {
       choices.push({ axis, extreme: "min", value: span[axis]!.min });
     }
   }
@@ -126,7 +128,7 @@ function shortestAt(
   const isUnique = (picked: typeof choices) => {
     let hits = 0;
     for (const candidate of surviving) {
-      if (picked.every((c) => Math.abs(candidate.centroid[c.axis]! - c.value) <= EXTREME_EPSILON)) {
+      if (picked.every((c) => Math.abs(candidate.centroid[c.axis]! - c.value) <= RIVAL_EXTREME_EPSILON)) {
         hits++;
         if (hits > 1) return false;
       }
