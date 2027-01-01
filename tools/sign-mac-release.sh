@@ -92,7 +92,8 @@ echo "                  $tag's $zip opens quarantined: accepted, notarised"
 gh release view "$tag" --json body -q .body > "$work/notes.md"
 grep -q '<!-- mac -->' "$work/notes.md" \
   || { echo "the draft's notes have no <!-- mac --> paragraph: say by hand that the Mac app is notarised" >&2; exit 1; }
-SIGNED='The Mac app is signed with a Developer ID and notarised by Apple: unzip it, drag it to Applications and open it.' \
+SIGNED='The Mac app is signed with a Developer ID and notarised by Apple: unzip it, drag it to Applications and open it.
+Apple signed after the build, so `gh attestation verify` refuses the Mac app, its update, the Mac CLI archive, `latest.json` and `SHA256SUMS.txt`.' \
   perl -0pi -e 's{<!-- mac -->.*?<!-- /mac -->}{<!-- mac -->\n$ENV{SIGNED}\n<!-- /mac -->}s' "$work/notes.md"
 gh release edit "$tag" --notes-file "$work/notes.md"
 echo "notes:            the Mac paragraph now says notarised"
