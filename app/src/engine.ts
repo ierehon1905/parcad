@@ -612,7 +612,7 @@ function discardShownPart() {
   S.visibleEdges.value = [];
   S.visibleVertices.value = [];
   S.lastFaces.value = undefined;
-  S.hoveredFace.value = undefined;
+  S.hoveredFace.value = S.selectedFace.value = undefined;
   S.hoveredEdge.value = undefined;
   S.selectedEdge.value = undefined;
   S.hoveredVertex.value = undefined;

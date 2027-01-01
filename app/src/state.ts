@@ -371,6 +371,8 @@ export interface FaceSummary {
   material?: FaceMaterial;
   /** The named body the face is on, for a part that returns several. */
   body?: string;
+  /** Live feature tags carried by this face (nearest first), used by `on`. */
+  tags?: string[];
 }
 
 export interface Evaluated {
@@ -571,6 +573,9 @@ export const kernelLoad = signal<KernelLoad | undefined>(undefined);
  * something to write into a script.
  */
 export const hoveredFace = signal<{ face: number; triangles: number } | undefined>(undefined);
+
+/** Face pinned by clicking in the viewport, so its selector can be copied. */
+export const selectedFace = signal<{ face: number; triangles: number } | undefined>(undefined);
 
 /** What the hovered face is, when the kernel described it. */
 export const hoveredFaceSummary = computed(() =>

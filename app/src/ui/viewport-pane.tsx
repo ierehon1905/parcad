@@ -44,6 +44,11 @@ export function ViewportPane() {
       onFaceHover: (face) => {
         S.hoveredFace.value = face && { face: face.face, triangles: face.triangles };
       },
+      onFaceClick: (face) => {
+        const hovered = S.hoveredFace.value;
+        S.selectedFace.value =
+          face !== undefined && hovered?.face === face ? hovered : undefined;
+      },
       onPoint: madeBy.point,
       onCommandClick: madeBy.commandClick,
       onHover: (edge) => {
