@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { waited } from "./photo-wait";
+import { waited } from "./waited";
 
 test("a short wait says nothing, and a long one how much is left of the build", () => {
   expect(waited(900, 9_000)).toBeUndefined();

@@ -23,7 +23,7 @@ import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
 import { MovementRows } from "../ui/movement-rows";
 import { TooltipLayer, tip } from "../ui/tooltip";
-import { PhotoWait } from "../ui/photo-wait";
+import { PhotoWait } from "../ui/timed-wait";
 import { PhotoDress, type DressOffer, type DressSignals } from "../ui/photo-dress";
 import { useDismiss } from "../ui/use-dismiss";
 import { said, words, type Said } from "../words";

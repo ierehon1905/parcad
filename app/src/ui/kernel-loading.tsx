@@ -11,43 +11,37 @@
  */
 
 import * as arriving from "../arriving";
-import { fmt } from "../engine";
+import type { KernelLoad } from "../backend";
+import { titleFor } from "../engine";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
-import { ProgressBar } from "./components/ProgressBar";
+import { Waiting } from "./components/Waiting";
+import { TimedWait } from "./timed-wait";
 
-const mb = (bytes: number) => fmt(bytes / 1_000_000);
+const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+
+/** The kernel on its way into this tab: to the person waiting, ParCAD itself. */
+function Starting({ phase, received, total, error }: KernelLoad) {
+  if (phase === "failed") return <>ParCAD could not start. Reload the page, or update your browser. {error && `(${error})`}</>;
+  if (phase === "compiling") return <Waiting label="Starting ParCAD…" />;
+  return <Waiting label="Loading ParCAD…" far={`${mb(received)} of ${mb(total)} MB`} share={Math.min(1, received / total)} />;
+}
 
 export function KernelLoading() {
   const load = S.kernelLoad.value;
   const nothingOfIt = !S.snapshot.value || arriving.late.value;
   const building = !load && nothingOfIt && !arriving.picture.value && !arriving.begun.value && S.status.value.tone === "busy";
   if (!load && !building) return null;
-
-  const text = load
-    ? load.phase === "failed"
-      ? `The geometry kernel could not start: ${load.error ?? "unknown error"}`
-      : load.phase === "compiling"
-        ? `Compiling the geometry kernel — ${mb(load.total)} MB of WebAssembly, OpenCASCADE and parcad's own measurements`
-        : `Downloading the geometry kernel — ${mb(load.received)} of ${mb(load.total)} MB of WebAssembly. It runs in this tab; nothing is sent anywhere.`
-    : `Building ${S.openPath.value ?? "the part"} on the exact kernel — every face measured, not previewed`;
-
-  const progress = load?.phase === "downloading" ? Math.min(1, load.received / load.total) : undefined;
-  const waiting = load?.phase === "compiling" || building;
+  const path = S.openPath.value;
 
   return (
     <Glass
       variant="hud"
       id="kernel-loading"
-      layout="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(28rem,80%)] px-4 py-3
+      layout="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[min(20rem,80%)] px-4 py-3
               text-ink-dim text-small leading-relaxed pointer-events-none"
     >
-      <div>{text}</div>
-      {(progress !== undefined || waiting) && (
-        <div class="mt-2">
-          <ProgressBar share={progress} />
-        </div>
-      )}
+      {load ? <Starting {...load} /> : <TimedWait key={path} label={`Building ${path ? titleFor(path) : "the part"}…`} />}
     </Glass>
   );
 }

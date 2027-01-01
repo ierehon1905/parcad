@@ -13,7 +13,7 @@ import { Glass } from "./components/Glass";
 import { Segments } from "./components/Segments";
 import { Icon } from "./icons";
 import { PhotoDress } from "./photo-dress";
-import { PhotoWait } from "./photo-wait";
+import { PhotoWait } from "./timed-wait";
 import { tip } from "./tooltip";
 
 const CANVAS_ID = "photo";

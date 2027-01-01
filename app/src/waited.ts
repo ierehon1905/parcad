@@ -1,8 +1,8 @@
 /**
- * How far a photo's wait is. Nearly all of a long one is the part being built
- * again, by a server that has let go of the build on screen, so what that
- * build took is how long this one is expected to. It is an estimate: past it
- * the wait says how long it has been, and the bar stands short of its end.
+ * How far a wait for a build is. Nearly all of a photo's long one is the part
+ * being built again, by a server that has let go of the build on screen, so
+ * what that build took is how long this one is expected to. It is an estimate:
+ * past it the wait says how long it has been, and the bar stands short of its end.
  */
 
 /** A wait shorter than this says nothing of how long it is. */

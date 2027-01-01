@@ -47,7 +47,7 @@ function compile(): Promise<WebAssembly.Module> {
     const url = new URL(__PARCAD_KERNEL__.wasm, document.baseURI).href;
     const response = await fetch(url);
     if (!response.ok || !response.body) {
-      throw new Error(`the geometry kernel did not download (${response.status} from ${url}); reload the page to try again`);
+      throw new Error(`the download failed: ${response.status}`);
     }
     const total = __PARCAD_KERNEL__.bytes;
     const reader = response.body.getReader();
