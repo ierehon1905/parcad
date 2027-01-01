@@ -33,6 +33,10 @@ Read with the root [CLAUDE.md](../CLAUDE.md).
 - **CodeMirror's floating cards are styled in `src/intellisense/theme.ts`**, through
   `EditorView.theme` with each class named twice. A rule in `style.css` ties with One Dark
   and loses by mount order. The rest of what CodeMirror draws stays in `style.css`.
+- **Whatever opens over the page is a `Popup`** (`src/ui/components/Popup.tsx`): a menu, a
+  panel under its button, a tooltip. It measures the window and its button and stays whole
+  in view. Never place one by hand with `absolute` or `fixed`: a parent clips the first, and
+  neither knows where the window ends.
 - Tooltips come from `tip()` in `src/ui/tooltip.tsx`; operation icons from `src/ui/icons.tsx`.
 
 ## The DSL, `src/dsl.ts` and `src/dsl/`

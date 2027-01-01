@@ -16,6 +16,7 @@ import { Button } from "../ui/components/Button";
 import { sayCopied } from "../ui/components/Copyable";
 import { Glass } from "../ui/components/Glass";
 import { IconButton } from "../ui/components/IconButton";
+import { Popup } from "../ui/components/Popup";
 import { tip } from "../ui/tooltip";
 import { useDismiss } from "../ui/use-dismiss";
 import { said, words, type Said } from "../words";
@@ -165,7 +166,7 @@ function ShareOf({ of }: { of: string }) {
   const known = link.value;
 
   return (
-    <div ref={host} class="contents">
+    <div ref={host}>
       <Glass variant="hud" layout="pointer-events-auto p-1">
         <IconButton
           icon="share"
@@ -184,7 +185,7 @@ function ShareOf({ of }: { of: string }) {
         />
       </Glass>
       {open.value && (
-        <Glass variant="menu" layout="pointer-events-auto absolute top-full right-0 mt-1.5 flex w-[min(300px,calc(100vw-1rem))] flex-col gap-3 p-3.5 text-small leading-[1.5] text-ink-dim">
+        <Popup from={host} align="end" layout="pointer-events-auto flex w-[300px] flex-col gap-3 p-3.5 text-small leading-[1.5] text-ink-dim">
           {guest.value ? (
             <SignInToKeep why={signInToShare} />
           ) : known?.taken_down ? (
@@ -204,7 +205,7 @@ function ShareOf({ of }: { of: string }) {
             </>
           )}
           {failed.value && <p role="alert" class="m-0 text-bad [overflow-wrap:anywhere]">{said(failed.value, words.value)}</p>}
-        </Glass>
+        </Popup>
       )}
     </div>
   );

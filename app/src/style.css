@@ -68,6 +68,11 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* A browser gives what it draws in the top layer a text colour of its own. */
+  [popover] {
+    color: inherit;
+  }
+
   /* Form controls do not inherit the page font, and every one of them in this
      app should. Set once here rather than on each. */
   button,

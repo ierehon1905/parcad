@@ -21,7 +21,7 @@ import * as S from "../state";
 import { BarButton } from "./components/BarButton";
 import { Button } from "./components/Button";
 import { Copyable, sayCopied } from "./components/Copyable";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Switch } from "./components/Switch";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
@@ -109,17 +109,13 @@ function ShareOf({ part }: { part: ProjectPart }) {
       </BarButton>
 
       {open.value && (
-        <Glass
-          variant="menu"
-          layout="absolute top-full left-0 z-40 mt-1.5 w-[min(380px,86vw)] p-3.5
-                  max-md:fixed max-md:top-12 max-md:inset-x-2 max-md:w-auto"
-        >
+        <Popup from={host} layout="w-[380px] p-3.5 max-md:w-full">
           <div class="flex flex-col gap-3 text-small text-ink-dim leading-[1.5]">
             {link.value !== undefined && <Panel link={link.value} busy={busy.value} copied={copied} onShare={share} onChange={change} path={part.path} />}
             {link.value === undefined && !failed.value && <p class="m-0">Reading the part’s link…</p>}
             {failed.value && <p role="alert" class="m-0 text-bad whitespace-pre-wrap [overflow-wrap:anywhere]">{failed.value}</p>}
           </div>
-        </Glass>
+        </Popup>
       )}
     </div>
   );

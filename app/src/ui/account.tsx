@@ -21,7 +21,7 @@ import * as engine from "../engine";
 import * as S from "../state";
 import { Button } from "./components/Button";
 import { Copyable } from "./components/Copyable";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Icon } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
@@ -79,7 +79,7 @@ export function Account({ door }: { door: AccountDoor }) {
         </span>
       </button>
       {open.value && state === "in" && (
-        <Glass variant="menu" layout="absolute top-full right-0 z-40 mt-1.5 w-[min(340px,92vw)] p-3">
+        <Popup from={host} align="end" layout="w-[340px] p-3">
           <div class="flex flex-col gap-2.5 text-small text-ink-dim">
             <div class="flex flex-col">
               {email.value && <span class="text-ink [overflow-wrap:anywhere]">{email.value}</span>}
@@ -99,7 +99,7 @@ export function Account({ door }: { door: AccountDoor }) {
               Sign out
             </Button>
           </div>
-        </Glass>
+        </Popup>
       )}
     </div>
   );
