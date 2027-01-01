@@ -66,6 +66,15 @@ describe("a hole sized for the printer the brief describes", () => {
     expect([holeDiameter("M2", "self-tap"), clearance("M3"), tapDrill("M6"), holeDiameter("M3", "counterbore")]).toEqual([1.6, 3.4, 5, 6.5]);
   });
 
+  test("a countersink is ISO 10642's head at its sharp edge, for every size", () => {
+    // Read from fastener makers' tables of that paid standard; one of them lists M2 and M2.5.
+    const WIDEST_HEAD_MM = { M2: 4.7, "M2.5": 5.88, M3: 6.72, M4: 8.96, M5: 11.2, M6: 13.44, M8: 17.92, M10: 22.4, M12: 26.88, M16: 33.6, M20: 40.32 };
+    const sizes = Object.keys(dsl.METRIC_FASTENERS).map((key) => key.replace("_", "."));
+    const { holes } = run(() => plate().cut(...sizes.map((size) => countersink(size).at(0, 0, 5))));
+    expect(Object.fromEntries(holes.map((h) => [h.hole.split(" ")[0], h.drawn_mm]))).toEqual(WIDEST_HEAD_MM);
+    expect(new Set(holes.map((h) => h.standard))).toEqual(new Set(["ISO 10642 head"]));
+  });
+
   test("adds the stated shrink on the diameter, to the micron, and never to a depth", () => {
     brief({ holesPrintSmallerByMm: 0.1, drawHolesLarger: true });
     expect(clearance("M2", "free")).toBe(2.7);
@@ -157,8 +166,8 @@ describe("which primitive is which hole", () => {
   });
 
   test("a countersink named by its thread is one; a cone given a number is the script's", () => {
-    const { holes } = run(() => plate().cut(countersink("M3").at(0, 0, 5)).cut(countersink(6).at(8, 0, 5)));
-    expect(holes.map((h) => [h.hole, h.drawn_mm, h.nodes?.length])).toEqual([["M3 countersink", 6, 1]]);
+    const { holes } = run(() => plate().cut(countersink("M3").at(0, 0, 5)).cut(countersink(6.72).at(8, 0, 5)));
+    expect(holes.map((h) => [h.hole, h.drawn_mm, h.nodes?.length])).toEqual([["M3 countersink", 6.72, 1]]);
   });
 
   test("a trace leaves the run it traced as it was", () => {
@@ -266,7 +275,7 @@ describe("holeCoupon", () => {
     for (const h of holes) rows.set(h.hole, [...(rows.get(h.hole) ?? []), h.drawn_mm]);
     expect([...rows.keys()]).toEqual(["M2 self-tap", "M2 self-tap sideways", "M3 countersink", "M3 countersink sideways"]);
     expect(rows.get("M2 self-tap")).toEqual([1.6, 1.7, 1.8, 1.9, 2, 2.1, 2.2]);
-    expect(rows.get("M3 countersink sideways")).toEqual([6, 6.1, 6.2, 6.3, 6.4, 6.5, 6.6]);
+    expect(rows.get("M3 countersink sideways")).toEqual([6.72, 6.82, 6.92, 7.02, 7.12, 7.22, 7.32]);
     expect(holes.every((h) => h.from === "coupon" && h.nodes?.length === 1 && doc.nodes[h.nodes[0]])).toBe(true);
   });
 
