@@ -1,0 +1,378 @@
+Keep what a build is working with apart for each thread that builds.
+
+What it fixes
+  Two fillets, or two booleans of the kind a fillet makes, on two threads at
+  once. 8.0 made most of the file-level state behind them thread_local; these
+  were left, and are shared by every thread:
+
+  - TopOpeBRepBuild, which ChFi3d_Builder hands each finished blend to: the
+    maps of edges and vertices already met (mySDEdgeMap, processedEdges,
+    theUsedVertexMap, theUnkStateVer, stabuild_*), the configurations beside
+    them (static_CONF1, static_CONF2), and the flags one routine sets for the
+    next (GLOBAL_faces2d, GLOBAL_classifysplitedge, GLOBAL_revownsplfacori,
+    GLOBAL_lfrtoprocess, GLOBAL_issp, GLOBAL_hassd, and what GLOBAL_DS2d,
+    GLOBAL_lfr1 and GLOBAL_SplitAnc point at). The three pointed at were made
+    once and never freed; each thread now owns its own and frees it.
+  - FEmTool_LinearTension, LinearFlexion and LinearJerk: a table and the order
+    it was worked out for. Two orders at once would read each other's table,
+    which is a wrong number and no error.
+  - BRepLib::Plane(): made on the first call, now made at load.
+  - BOPAlgo's own message texts: marked loaded before they were, so a second
+    thread could name an error by its key; now it waits for them.
+
+  On one thread nothing changes: each was already set before it was read.
+
+How it was measured
+  parcad's worker builds the bodies of a part side by side. The globals were
+  read off the linked binary (`nm`, writable data that is not thread-local),
+  not off the sources, and a build of the kernel under ThreadSanitizer then
+  built every graph of parcad's corpus side by side: what it still reports is
+  within one algorithm's own parallel loop. docs/ARCHITECTURE.md, "Built side by side", says what
+  holds the result; crates/parcad-occt/examples/side_by_side.rs builds graphs
+  beside each other and compares every reply with the one built alone.
+
+Upstream status
+  Not yet offered.
+
+--- a/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_Options.cxx
++++ b/src/ModelingAlgorithms/TKBO/BOPAlgo/BOPAlgo_Options.cxx
+@@ -27,20 +27,13 @@
+ 
+ // Initialize textual messages for errors and warnings defined in BOPAlgo
+ #include "BOPAlgo_BOPAlgo_msg.pxx"
+-bool BOPAlgo_InitMessages = false;
+ 
+ void BOPAlgo_LoadMessages()
+ {
+-  if (BOPAlgo_InitMessages)
+-  {
+-    return;
+-  }
+-  BOPAlgo_InitMessages = true;
+-
+-  if (!Message_MsgFile::HasMsg("BOPAlgo_LOAD_CHECKER"))
+-  {
+-    Message_MsgFile::LoadFromString(BOPAlgo_BOPAlgo_msg);
+-  }
++  // Made once, and waited for by a thread that comes while another is at it.
++  static const bool THE_LOADED = Message_MsgFile::HasMsg("BOPAlgo_LOAD_CHECKER")
++                                 || Message_MsgFile::LoadFromString(BOPAlgo_BOPAlgo_msg);
++  (void)THE_LOADED;
+ }
+ } // namespace
+ 
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Builder1.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Builder1.cxx
+@@ -48,7 +48,7 @@
+ // define parameter division number as 10*e^(-PI) = 0.43213918
+ const double PAR_T = 0.43213918;
+ 
+-static NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> mySDEdgeMap;
++static thread_local NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> mySDEdgeMap;
+ 
+ static TopAbs_State ClassifyEdgeToFaceByOnePoint(const TopoDS_Edge& E, const TopoDS_Face& F);
+ 
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Builder1_1.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Builder1_1.cxx
+@@ -52,11 +52,11 @@
+ //         : and a Tool.                    Thu Oct  7 09:38:29 1999
+ //=======================================================================
+ 
+-static NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> processedEdges;
+-static NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> theUsedVertexMap;
+-static NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>        theUnkStateVer;
++static thread_local NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> processedEdges;
++static thread_local NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> theUsedVertexMap;
++static thread_local NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>        theUnkStateVer;
+ 
+-extern bool GLOBAL_faces2d;
++extern thread_local bool GLOBAL_faces2d;
+ 
+ //=================================================================================================
+ 
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_BuilderON2d.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_BuilderON2d.cxx
+@@ -59,7 +59,7 @@
+                                  const TopAbs_State             TB2);
+ Standard_EXPORT void FUN_coutmess(const TCollection_AsciiString& m);
+ 
+-Standard_EXPORTEXTERN TopOpeBRepDS_PDataStructure GLOBAL_DS2d;
++Standard_EXPORTEXTERN thread_local TopOpeBRepDS_PDataStructure GLOBAL_DS2d;
+ 
+ //=================================================================================================
+ 
+@@ -78,7 +78,8 @@
+   const TopOpeBRepDS_DataStructure& BDS = myPB->DataStructure()->DS();
+   if (GLOBAL_DS2d == nullptr)
+   {
+-    GLOBAL_DS2d = (TopOpeBRepDS_PDataStructure) new TopOpeBRepDS_DataStructure();
++    static thread_local TopOpeBRepDS_DataStructure anDS2d;
++    GLOBAL_DS2d = &anDS2d;
+   }
+   const NCollection_List<occ::handle<TopOpeBRepDS_Interference>>& lFEI =
+     GLOBAL_DS2d->ShapeInterferences(FOR);
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_GridEE.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_GridEE.cxx
+@@ -292,14 +292,14 @@
+ #endif
+ 
+ // Standard_IMPORT extern bool GLOBAL_faces2d;
+-extern bool GLOBAL_faces2d;
++extern thread_local bool GLOBAL_faces2d;
+ 
+ // Standard_IMPORT extern bool GLOBAL_IEtoMERGE; // xpu240498
+ Standard_IMPORT bool GLOBAL_IEtoMERGE; // xpu240498
+ // Standard_IMPORT extern int GLOBAL_issp;
+-extern int GLOBAL_issp;
++extern thread_local int GLOBAL_issp;
+ // Standard_IMPORT extern int GLOBAL_hassd;
+-Standard_IMPORT int GLOBAL_hassd;
++Standard_IMPORT thread_local int GLOBAL_hassd;
+ 
+ static bool FUN_isonbound(const occ::handle<TopOpeBRepDS_HDataStructure>& HDS,
+                           const occ::handle<TopOpeBRepDS_Interference>&   I)
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_GridFF.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_GridFF.cxx
+@@ -85,8 +85,8 @@
+                                 const TCollection_AsciiString&      str2);
+ #endif
+ 
+-bool                 GLOBAL_faces2d           = false;
+-Standard_EXPORT bool GLOBAL_classifysplitedge = false;
++thread_local bool                 GLOBAL_faces2d           = false;
++Standard_EXPORT thread_local bool GLOBAL_classifysplitedge = false;
+ 
+ #define M_IN(st) (st == TopAbs_IN)
+ #define M_OUT(st) (st == TopAbs_OUT)
+@@ -328,7 +328,7 @@
+ 
+ //=================================================================================================
+ 
+-Standard_EXPORT TopOpeBRepDS_PDataStructure GLOBAL_DS2d = nullptr;
++Standard_EXPORT thread_local TopOpeBRepDS_PDataStructure GLOBAL_DS2d = nullptr;
+ 
+ //=================================================================================================
+ 
+@@ -342,7 +342,8 @@
+   }
+   if (GLOBAL_DS2d == nullptr)
+   {
+-    GLOBAL_DS2d = (TopOpeBRepDS_PDataStructure) new TopOpeBRepDS_DataStructure();
++    static thread_local TopOpeBRepDS_DataStructure anDS2d;
++    GLOBAL_DS2d = &anDS2d;
+   }
+   GLOBAL_DS2d->Init();
+ 
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_GridSS.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_GridSS.cxx
+@@ -715,18 +715,18 @@
+   }
+ }
+ 
+-static NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> stabuild_IMELF1;
+-static NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> stabuild_IMELF2;
+-static NCollection_IndexedDataMap<TopoDS_Shape,
++static thread_local NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> stabuild_IMELF1;
++static thread_local NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> stabuild_IMELF2;
++static thread_local NCollection_IndexedDataMap<TopoDS_Shape,
+                                   NCollection_List<TopoDS_Shape>,
+                                   TopTools_ShapeMapHasher>
+   stabuild_IDMEALF1;
+-static NCollection_IndexedDataMap<TopoDS_Shape,
++static thread_local NCollection_IndexedDataMap<TopoDS_Shape,
+                                   NCollection_List<TopoDS_Shape>,
+                                   TopTools_ShapeMapHasher>
+                            stabuild_IDMEALF2;
+-static TopOpeBRepDS_Config static_CONF1;
+-static TopOpeBRepDS_Config static_CONF2;
++static thread_local TopOpeBRepDS_Config static_CONF1;
++static thread_local TopOpeBRepDS_Config static_CONF2;
+ 
+ // ----------------------------------------------------------------------
+ Standard_EXPORT void FUNBUILD_ANCESTORRANKPREPARE(TopOpeBRepBuild_Builder&              B,
+@@ -743,7 +743,7 @@
+   FUNBUILD_MAPANCSPLSHAPES(B, stabuild_IMELF2, stabuild_IDMEALF2);
+ }
+ 
+-static NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> stabuild_IMEF;
++static thread_local NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> stabuild_IMEF;
+ 
+ // ----------------------------------------------------------------------
+ Standard_EXPORT void FUNBUILD_ANCESTORRANKGET(TopOpeBRepBuild_Builder& /*B*/,
+@@ -803,7 +803,7 @@
+   }
+ }
+ 
+-Standard_EXPORT bool GLOBAL_revownsplfacori = false;
++Standard_EXPORT thread_local bool GLOBAL_revownsplfacori = false;
+ // GLOBAL_REVerseOWNSPLittedFACeORIentation = True : dans GSplitFaceSFS on
+ // applique le retournement d'orientation de la face splittee FS de F
+ // a l'orientation de FS elle-meme (au lieu de l'appliquer a l'orientation
+@@ -811,7 +811,7 @@
+ 
+ // Standard_IMPORT extern NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>*
+ // GLOBAL_SplitAnc; //xpu260598
+-Standard_EXPORTEXTERN NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>*
++Standard_EXPORTEXTERN thread_local NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>*
+                       GLOBAL_SplitAnc; // xpu260598
+ // static TopAbs_Orientation FUN_intTOori(const int Iori)
+ //{
+@@ -823,9 +823,9 @@
+ // }
+ 
+ // Standard_IMPORT extern NCollection_List<TopoDS_Shape>* GLOBAL_lfr1;
+-Standard_EXPORTEXTERN NCollection_List<TopoDS_Shape>* GLOBAL_lfr1;
++Standard_EXPORTEXTERN thread_local NCollection_List<TopoDS_Shape>* GLOBAL_lfr1;
+ // Standard_IMPORT extern bool GLOBAL_lfrtoprocess;
+-Standard_EXPORTEXTERN bool GLOBAL_lfrtoprocess;
++Standard_EXPORTEXTERN thread_local bool GLOBAL_lfrtoprocess;
+ 
+ //=================================================================================================
+ 
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Section.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_Section.cxx
+@@ -917,11 +917,11 @@
+ #define TheIN (1)
+ #define TheON (2)
+ #define TheOUT (3)
+-int GLOBAL_issp = 0; //++
++thread_local int GLOBAL_issp = 0; //++
+ 
+ #define HASSD2d (2)
+ #define HASSD3d (3)
+-Standard_EXPORT int GLOBAL_hassd = 0; //++
++Standard_EXPORT thread_local int GLOBAL_hassd = 0; //++
+ 
+ //=================================================================================================
+ 
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_ffsfs.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_ffsfs.cxx
+@@ -76,9 +76,9 @@
+ }
+ 
+ // Standard_IMPORT extern bool GLOBAL_classifysplitedge;
+-Standard_EXPORTEXTERN bool GLOBAL_classifysplitedge;
++Standard_EXPORTEXTERN thread_local bool GLOBAL_classifysplitedge;
+ // Standard_IMPORT extern bool GLOBAL_revownsplfacori;
+-Standard_EXPORTEXTERN bool GLOBAL_revownsplfacori;
++Standard_EXPORTEXTERN thread_local bool GLOBAL_revownsplfacori;
+ Standard_EXPORT void       FUNBUILD_ANCESTORRANKPREPARE(TopOpeBRepBuild_Builder&              B,
+                                                         const NCollection_List<TopoDS_Shape>& LF1,
+                                                         const NCollection_List<TopoDS_Shape>& LF2,
+@@ -229,7 +229,7 @@
+   return 0;
+ }
+ 
+-Standard_EXPORT NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>* GLOBAL_SplitAnc =
++Standard_EXPORT thread_local NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>* GLOBAL_SplitAnc =
+   nullptr; // xpu260598
+ 
+ static void FUN_getAncestorFsp(
+@@ -280,8 +280,8 @@
+   } // itsp
+ }
+ 
+-Standard_EXPORT NCollection_List<TopoDS_Shape>* GLOBAL_lfr1         = nullptr;
+-Standard_EXPORT bool                            GLOBAL_lfrtoprocess = false;
++Standard_EXPORT thread_local NCollection_List<TopoDS_Shape>* GLOBAL_lfr1         = nullptr;
++Standard_EXPORT thread_local bool                            GLOBAL_lfrtoprocess = false;
+ 
+ // Standard_IMPORT extern NCollection_List<TopoDS_Shape>* GLOBAL_lfr1;
+ // Standard_IMPORT NCollection_List<TopoDS_Shape>* GLOBAL_lfr1;
+@@ -363,7 +363,8 @@
+         {
+           if (GLOBAL_lfr1 == nullptr)
+           {
+-            GLOBAL_lfr1 = (NCollection_List<TopoDS_Shape>*)new NCollection_List<TopoDS_Shape>();
++            static thread_local NCollection_List<TopoDS_Shape> anlfr1;
++            GLOBAL_lfr1 = &anlfr1;
+           }
+           GLOBAL_lfr1->Clear();
+         }
+@@ -374,11 +375,8 @@
+       //              . fanc hsdm is the unique ancestor face
+       if (GLOBAL_SplitAnc == nullptr)
+       {
+-        GLOBAL_SplitAnc =
+-          (NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>*)new NCollection_DataMap<
+-            TopoDS_Shape,
+-            int,
+-            TopTools_ShapeMapHasher>();
++        static thread_local NCollection_DataMap< TopoDS_Shape, int, TopTools_ShapeMapHasher> anSplitAnc;
++        GLOBAL_SplitAnc = &anSplitAnc;
+       }
+       GLOBAL_SplitAnc->Clear();
+ 
+@@ -446,7 +444,7 @@
+ 
+         // ici : GLOBAL_lfrtoprocess = t
+         // clang-format off
+-	if (GLOBAL_lfr1==nullptr) { GLOBAL_lfr1=(NCollection_List<TopoDS_Shape>*)new NCollection_List<TopoDS_Shape>(); //flo150998
++	if (GLOBAL_lfr1==nullptr) { static thread_local NCollection_List<TopoDS_Shape> anlfr1; GLOBAL_lfr1 = &anlfr1; //flo150998
+ }
+         // clang-format on
+         GLOBAL_lfr1->Clear();
+--- a/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_on.cxx
++++ b/src/ModelingAlgorithms/TKBool/TopOpeBRepBuild/TopOpeBRepBuild_on.cxx
+@@ -21,7 +21,7 @@
+ #include <TopOpeBRepDS_CurveIterator.hxx>
+ 
+ // Standard_IMPORT extern bool GLOBAL_faces2d;
+-extern bool GLOBAL_faces2d;
++extern thread_local bool GLOBAL_faces2d;
+ 
+ //=================================================================================================
+ 
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepLib/BRepLib.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepLib/BRepLib.cxx
+@@ -82,7 +82,7 @@
+ 
+ // TODO - not thread-safe static variables
+ static double                  thePrecision = Precision::Confusion();
+-static occ::handle<Geom_Plane> thePlane;
++static occ::handle<Geom_Plane> thePlane     = new Geom_Plane(gp::XOY());
+ 
+ static void InternalUpdateTolerances(const TopoDS_Shape& theOldShape,
+                                      const bool          IsVerifyTolerance,
+--- a/src/ModelingData/TKGeomBase/FEmTool/FEmTool_LinearFlexion.cxx
++++ b/src/ModelingData/TKGeomBase/FEmTool/FEmTool_LinearFlexion.cxx
+@@ -39,8 +39,9 @@
+                                              const GeomAbs_Shape ConstraintOrder)
+     : RefMatrix(0, WorkDegree, 0, WorkDegree)
+ {
+-  static int         Order = -333, WDeg = 14;
+-  static math_Vector MatrixElemts(0, ((WDeg + 2) * (WDeg + 1)) / 2 - 1);
++  static const int                WDeg  = 14;
++  static thread_local int         Order = -333;
++  static thread_local math_Vector MatrixElemts(0, ((WDeg + 2) * (WDeg + 1)) / 2 - 1);
+ 
+   myOrder = PLib::NivConstr(ConstraintOrder);
+ 
+--- a/src/ModelingData/TKGeomBase/FEmTool/FEmTool_LinearJerk.cxx
++++ b/src/ModelingData/TKGeomBase/FEmTool/FEmTool_LinearJerk.cxx
+@@ -36,8 +36,9 @@
+ FEmTool_LinearJerk::FEmTool_LinearJerk(const int WorkDegree, const GeomAbs_Shape ConstraintOrder)
+     : RefMatrix(0, WorkDegree, 0, WorkDegree)
+ {
+-  static int         Order = -333, WDeg = 14;
+-  static math_Vector MatrixElemts(0, ((WDeg + 2) * (WDeg + 1)) / 2 - 1);
++  static const int                WDeg  = 14;
++  static thread_local int         Order = -333;
++  static thread_local math_Vector MatrixElemts(0, ((WDeg + 2) * (WDeg + 1)) / 2 - 1);
+ 
+   myOrder = PLib::NivConstr(ConstraintOrder);
+ 
+--- a/src/ModelingData/TKGeomBase/FEmTool/FEmTool_LinearTension.cxx
++++ b/src/ModelingData/TKGeomBase/FEmTool/FEmTool_LinearTension.cxx
+@@ -38,8 +38,9 @@
+     : RefMatrix(0, WorkDegree, 0, WorkDegree)
+ 
+ {
+-  static int         Order = -333, WDeg = 14;
+-  static math_Vector MatrixElemts(0, ((WDeg + 2) * (WDeg + 1)) / 2 - 1);
++  static const int                WDeg  = 14;
++  static thread_local int         Order = -333;
++  static thread_local math_Vector MatrixElemts(0, ((WDeg + 2) * (WDeg + 1)) / 2 - 1);
+ 
+   myOrder = PLib::NivConstr(ConstraintOrder);
+ 

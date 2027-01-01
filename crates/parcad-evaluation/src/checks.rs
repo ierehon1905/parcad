@@ -7,196 +7,125 @@
 //! first in the reply, and a failure carries the measurement and where it was
 //! taken: what the author asked and what the kernel found, in one place.
 
-use crate::{openings, round_mm, round_point, BodyFit, EvaluationSnapshot};
-use parcad_core::checks::{dimensions, Check, CheckKind, Motion as CheckMotion, MATCH_MM};
+use crate::{round_mm, round_point, BodyFit, EvaluationSnapshot};
+use parcad_core::checks::{dimensions, Check, CheckKind, Motion as CheckMotion, Names, MATCH_MM};
 use parcad_core::graph::Doc;
-use parcad_core::mechanism::{JointKind, Linkage};
 use parcad_core::view::Axis;
 use parcad_occt::protocol::{
     HoleMeasure, MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionMeasure, MotionReading, MotionSpec,
-    MotionsLeft, OpeningMeasure, ThicknessResult, ThicknessSample, ThinKind,
+    ThicknessResult, ThicknessSample, ThinKind,
 };
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
+mod asked;
+mod holes;
+mod mechanism;
 mod wall;
+use asked::so_far;
+pub use asked::{Judged, Measures, Moved};
+use holes::judge_holes;
+use mechanism::{judge_movements, mechanism_check};
+pub use mechanism::{JointPath, MechanismPath, MechanismReport};
 use wall::judge_wall;
+
+type StaticStr = &'static str;
+
+fn de_check_verdict<'de, D: Deserializer<'de>>(d: D) -> Result<StaticStr, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "passed" => Ok("passed"),
+        "failed" => Ok("failed"),
+        other => Err(serde::de::Error::custom(format!("unknown check verdict {other:?}"))),
+    }
+}
+
+fn de_motion_verdict<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "passed" => Ok("passed"),
+        "failed" => Ok("failed"),
+        "uncertified" => Ok("uncertified"),
+        other => Err(serde::de::Error::custom(format!("unknown motion verdict {other:?}"))),
+    }
+}
 
 /// Every check the part carries, judged: `passed` when nothing failed —
 /// four words when there is nothing to say — or `failed` with each failure
 /// named, measured and located.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ChecksReport {
     /// `passed` or `failed`.
-    pub verdict: &'static str,
+    #[serde(deserialize_with = "de_check_verdict")]
+    pub verdict: StaticStr,
     /// How many of the part's checks hold.
     pub passed: usize,
     /// The ones that do not, worst first in the script's order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<FailedCheck>,
+    /// On a report that fails before everything is measured: how much was, and what has no verdict.
+    /// Out of the schema, which is held to a budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub so_far: Option<String>,
     /// Every `turns` and `slides` check, measured, whether it held or not:
     /// the motion and the pose it came nearest at, which is what a viewer
     /// needs to show it moving.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motions: Vec<MotionReport>,
-    /// Every `moves` and `pushes` check, measured over the whole drive
-    /// whether it held or not: the pair and drive value it is worst at, and
+    /// Every `moves` and `pushes` check, measured over the whole drive of
+    /// each movement it reads whether it held or not: the pair and drive value it is worst at, and
     /// every moving body's pose there, which is what a viewer jumps to.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mechanism: Vec<MechanismReport>,
-}
-
-/// One mechanism check as measured along the drive. Every number is the
-/// kernel's at a pose the bodies were put in; `poses` are the transforms a
-/// viewer applies to each moving body as drawn to show that pose.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-pub struct MechanismReport {
-    /// The check as the script wrote it.
-    pub check: String,
-    /// `passed`, `failed`, or `uncertified` — the drive could not be proven
-    /// within the sweep's budget, which fails the check.
-    pub verdict: &'static str,
-    /// `moves` or `pushes`.
-    pub kind: &'static str,
-    /// The pair the numbers below are about: the worst of a `moves` check's
-    /// pairs, or the pair `pushes` names.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub a: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub b: Option<String>,
-    /// For `moves`: the least clearance of any pair at any drive value, mm.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub least_clearance_mm: Option<f64>,
-    /// For `pushes`: the widest the two stood apart at any drive value, mm.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub widest_gap_mm: Option<f64>,
-    /// How deep one reaches into the other at the pose reported, mm; present
-    /// when they interfere somewhere in the drive.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub deepest_mm: Option<f64>,
-    /// The drive value the numbers above were measured at.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub at_drive: Option<f64>,
-    /// A point on `a` at that pose, then one on `b`; or where the bite is
-    /// deepest, twice.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub closest_mm: Option<[[f64; 3]; 2]>,
-    /// Every moving body's pose at `at_drive`, row-major 4×4.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub poses: BTreeMap<String, [f64; 16]>,
-    /// For `moves`: a clearance proven for every pair at every drive value.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub certified_above_mm: Option<f64>,
-    /// For `pushes`: a gap, and a depth, proven never exceeded.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub certified_gap_below_mm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub certified_depth_below_mm: Option<f64>,
-    /// Why the sweep could not finish, when it could not.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub uncertified: Option<String>,
-    /// How many exact measurements the sweep took.
-    pub measurements: usize,
-}
-
-/// The part's mechanism as the reply carries it: every joint resolved to a
-/// unit axis, its parent and its knots, so a viewer plays it without reading
-/// the script, checked or not.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-pub struct MechanismPath {
-    pub drive: [f64; 2],
-    pub joints: Vec<JointPath>,
-}
-
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-pub struct JointPath {
-    pub body: String,
-    /// The body this one is carried by.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-    /// `turn`, `slide` or `rides`.
-    pub kind: &'static str,
-    /// Unit: a turn's axis or a slide's direction. Absent for a ride.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub axis: Option<[f64; 3]>,
-    /// A point on a turn's axis.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub at: Option<[f64; 3]>,
-    /// `[t, value]` pairs, the value in degrees or mm, straight between them.
-    pub knots: Vec<[f64; 2]>,
-}
-
-impl From<&Linkage> for MechanismPath {
-    fn from(linkage: &Linkage) -> Self {
-        Self {
-            drive: linkage.drive,
-            joints: linkage
-                .joints
-                .iter()
-                .map(|j| JointPath {
-                    body: j.body.clone(),
-                    parent: j.parent.clone(),
-                    kind: match j.kind {
-                        JointKind::Turn => "turn",
-                        JointKind::Slide => "slide",
-                        JointKind::Rides => "rides",
-                    },
-                    axis: j.axis.map(crate::round_dir),
-                    at: j.at.map(round_point),
-                    knots: j.knots.clone(),
-                })
-                .collect(),
-        }
-    }
 }
 
 /// One motion check as measured over its whole range. Every number is the
 /// kernel's at a pose the body was put in; `worst_pose` is the transform a
 /// viewer applies to the body as drawn to show that pose.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MotionReport {
     /// The check as the script wrote it.
     pub check: String,
     /// `passed`, `failed`, or `uncertified` — the range could not be proven
     /// within the sweep's budget, which fails the check.
-    pub verdict: &'static str,
+    #[serde(deserialize_with = "de_motion_verdict")]
+    pub verdict: StaticStr,
     /// The body that moves.
     pub body: String,
     #[serde(flatten)]
     pub path: MotionPath,
     /// The least clearance measured at any pose of the range, mm, and the
     /// body it is to; absent when the body interferes.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub least_clearance_mm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub against: Option<String>,
     /// The pose that clearance, or the deepest interference, was measured at.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_degrees: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_mm: Option<f64>,
     /// A point on the moving body at that pose, then one on `against`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closest_mm: Option<[[f64; 3]; 2]>,
     /// A clearance proven at every pose of the range, mm.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certified_above_mm: Option<f64>,
     /// How deep the body reaches into `against` at the pose above, mm, and
     /// where; present when it interferes somewhere in the range.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepest_mm: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deepest_at_mm: Option<[f64; 3]>,
     /// The pose the two first meet at, coming from the start of the range.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touches_from_degrees: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub touches_from_mm: Option<f64>,
     /// Row-major 4×4, taking the body as drawn to the pose reported.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worst_pose: Option<[f64; 16]>,
     /// Why the sweep could not finish, when it could not.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncertified: Option<String>,
     /// How many exact measurements the sweep took.
     pub measurements: usize,
@@ -204,7 +133,7 @@ pub struct MotionReport {
 
 /// The motion itself, as the check resolved it: a unit axis or direction and
 /// the range, so a viewer never reads the script to animate it.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MotionPath {
     Turn { axis: [f64; 3], at: [f64; 3], degrees: [f64; 2] },
@@ -220,6 +149,25 @@ impl From<&Motion> for MotionPath {
     }
 }
 
+/// A motion as its check writes it, not yet swept: what a viewer moves the body by before it is told how near it comes.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeclaredMotion {
+    pub body: String,
+    #[serde(flatten)]
+    pub path: MotionPath,
+}
+
+/// Every `turns` and `slides` check's motion, in order, but for one whose axis is a frame only the kernel can resolve.
+pub fn declared_motions(doc: &Doc) -> Vec<DeclaredMotion> {
+    let names = doc.names();
+    doc.checks
+        .iter()
+        .filter_map(|check| motion_spec(check, &names))
+        .filter(|spec| spec.frame.is_none())
+        .map(|spec| DeclaredMotion { path: MotionPath::from(&spec.motion), body: spec.body })
+        .collect()
+}
+
 impl ChecksReport {
     pub fn failing(&self) -> bool {
         !self.failed.is_empty()
@@ -227,7 +175,7 @@ impl ChecksReport {
 }
 
 /// One check that did not hold, with what was measured in its place.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FailedCheck {
     /// The check as the script wrote it: `clear top↔stacks atLeast 0.2`.
     pub check: String,
@@ -235,6 +183,14 @@ pub struct FailedCheck {
     /// what differs from it, in words: `2 Ø6 holes along z, not 4`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mismatch: Option<String>,
+    /// For a check on a group: the pair the numbers are about, the worst of
+    /// those it stands for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub between: Option<[String; 2]>,
+    /// For a check on a group: how many of its other pairs fail too; for one
+    /// over several movements, how many of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub also_failing: Option<String>,
     /// What was measured, for a check about a distance: the clearance found,
     /// the thinnest wall, in mm.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -271,6 +227,8 @@ impl FailedCheck {
             measured_mm2: None,
             measured: None,
             mismatch: None,
+            between: None,
+            also_failing: None,
             at: None,
             surface_of: None,
             opposite_surface_of: None,
@@ -293,44 +251,12 @@ impl FailedCheck {
         } else {
             "not measurable on this build".to_string()
         };
+        let between = self.between.as_ref().map(|[a, b]| format!(" between {a} and {b}")).unwrap_or_default();
+        let also = self.also_failing.as_ref().map(|also| format!(", and {also} fail")).unwrap_or_default();
+        let measured = format!("{measured}{between}{also}");
         match &self.why {
             Some(why) => format!("{} {measured} ({why})", self.check),
             None => format!("{} {measured}", self.check),
-        }
-    }
-}
-
-/// What a check asks the worker that made the build, and only when one asks.
-pub struct Measures<'a> {
-    /// The thickness sweep at a threshold: once per `wall` check.
-    pub wall: &'a mut dyn FnMut(f64) -> Result<ThicknessResult, String>,
-    /// Every round hole: once, for any number of `holes` checks.
-    pub holes: &'a mut dyn FnMut() -> Result<Vec<HoleMeasure>, String>,
-    /// Every motion swept and the mechanism driven through its range, in one
-    /// request: once, for any number of `turns`, `slides`, `moves` and
-    /// `pushes` checks, one answer per spec and per mechanism check in order.
-    pub moving: &'a mut dyn FnMut(&[MotionSpec], Option<&MechanismSpec>) -> Result<Moved, String>,
-}
-
-/// What the worker answers for the checks that move a body.
-pub enum Moved {
-    Measured { motions: Vec<MotionMeasure>, mechanism: Vec<MechanismMeasure> },
-    /// Its time ran out first: no check that moves a body is judged yet.
-    Waiting(MotionsLeft),
-}
-
-/// Every check judged, or what the checks that move a body are still waiting on.
-pub enum Judged {
-    Done(ChecksReport),
-    Waiting(MotionsLeft),
-}
-
-impl Judged {
-    /// The report, for a caller that gave the worker all the time it needed.
-    pub fn done(self) -> Result<ChecksReport, String> {
-        match self {
-            Judged::Done(report) => Ok(report),
-            Judged::Waiting(left) => Err(format!("{} of {} motion pairs are still to sweep, with no time limit given", left.of - left.swept, left.of)),
         }
     }
 }
@@ -339,49 +265,59 @@ impl Judged {
 /// the snapshot does not carry.
 pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Result<Judged, String> {
     let Measures { wall, holes, moving } = measure;
-    let body_names: Vec<&str> = doc.bodies().map(|bodies| bodies.iter().map(|b| b.name.as_str()).collect()).unwrap_or_default();
-    let specs: Vec<MotionSpec> = doc.checks.iter().filter_map(|check| motion_spec(check, &body_names)).collect();
-    let linkage = match (&doc.mechanism, doc.checks.iter().any(|c| c.moves.is_some() || c.pushes.is_some())) {
-        (Some(declared), true) => Some(declared.resolve()?),
-        _ => None,
-    };
-    let mechanism_spec = linkage.as_ref().map(|linkage| {
-        let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &body_names, &doc.checks)).collect();
-        MechanismSpec { linkage: linkage.clone(), checks }
-    });
-    let (motions, mechanism) = if specs.is_empty() && mechanism_spec.is_none() {
-        (Vec::new(), Vec::new())
+    let names = doc.names();
+    let specs: Vec<MotionSpec> = doc.checks.iter().filter_map(|check| motion_spec(check, &names)).collect();
+    let driven = doc.checks.iter().any(|c| c.moves.is_some() || c.pushes.is_some());
+    let linkages = if driven { doc.linkages()? } else { Vec::new() };
+    let mechanism_specs: Vec<MechanismSpec> = linkages
+        .iter()
+        .map(|linkage| {
+            let checks = doc.checks.iter().filter_map(|check| mechanism_check(check, linkage, &names, &doc.checks)).collect();
+            MechanismSpec { linkage: linkage.clone(), checks }
+        })
+        .collect();
+    let (motions, mechanism, left) = if specs.is_empty() && mechanism_specs.is_empty() {
+        (Vec::new(), Vec::new(), None)
     } else {
-        match moving(&specs, mechanism_spec.as_ref())? {
-            Moved::Measured { motions, mechanism } => (motions, mechanism),
-            Moved::Waiting(left) => return Ok(Judged::Waiting(left)),
+        match moving(&specs, &mechanism_specs)? {
+            Moved::Measured { motions, mechanism } => (motions.into_iter().map(Some).collect(), mechanism.into_iter().map(Some).collect(), None),
+            Moved::Waiting { left, motions, mechanism } => (motions, mechanism, Some(left)),
         }
     };
     let mut measured_motions = motions.into_iter();
-    let mut measured_mechanism = mechanism.into_iter();
-    let found_holes = if doc.checks.iter().any(|check| check.holes.is_some()) { holes()? } else { Vec::new() };
+    let mut answers = mechanism.into_iter();
+    // The worker answers movement by movement; the checks below are read the other way round.
+    let mut measured_movements: Vec<_> =
+        mechanism_specs.iter().map(|spec| answers.by_ref().take(spec.checks.len()).collect::<Vec<_>>().into_iter()).collect();
+    // What asks the kernel for more waits until the motions are in, so an unfinished answer costs no more than they did.
+    let found_holes = if left.is_none() && doc.checks.iter().any(|check| check.holes.is_some()) { holes()? } else { Vec::new() };
     let mut reports = Vec::new();
     let mut mechanism_reports = Vec::new();
     let mut failed = Vec::new();
+    let mut not_judged = 0;
     for check in &doc.checks {
         let kind = check.kind().map_err(|why| format!("check {}: {why}", check.sentence()))?;
         let failure = match kind {
-            CheckKind::Clear | CheckKind::Interferes | CheckKind::Touching => judge_pair(check, kind, snapshot),
+            CheckKind::Wall | CheckKind::Holes if left.is_some() => {
+                not_judged += 1;
+                None
+            }
+            CheckKind::Clear | CheckKind::Interferes | CheckKind::Touching => judge_pairs(check, kind, &names, snapshot),
             CheckKind::Turns | CheckKind::Slides => {
                 let measured = measured_motions
                     .next()
                     .ok_or_else(|| format!("the kernel answered fewer motions than were asked; none for {}", check.sentence()))?;
-                let (report, failure) = judge_motion(check, &measured);
-                reports.push(report);
-                failure
+                let judged = measured.map(|measured| judge_motion(check, &measured));
+                not_judged += usize::from(judged.is_none());
+                judged.and_then(|(report, failure)| {
+                    reports.push(report);
+                    failure
+                })
             }
             CheckKind::Moves | CheckKind::Pushes => {
-                let measured = measured_mechanism
-                    .next()
-                    .ok_or_else(|| format!("the kernel answered fewer mechanism checks than were asked; none for {}", check.sentence()))?;
-                let linkage = linkage.as_ref().ok_or_else(|| format!("{} needs a mechanism, and the part declares none", check.sentence()))?;
-                let (report, failure) = judge_mechanism(check, linkage, &measured);
-                mechanism_reports.push(report);
+                let (reports, failure, whole) = judge_movements(check, &linkages, &mut measured_movements, &names, &doc.checks)?;
+                mechanism_reports.extend(reports);
+                not_judged += usize::from(!whole && failure.is_none());
                 failure
             }
             CheckKind::Wall => judge_wall(check, wall)?,
@@ -419,128 +355,24 @@ pub fn judge(doc: &Doc, snapshot: &EvaluationSnapshot, measure: Measures) -> Res
         };
         failed.extend(failure);
     }
-    Ok(Judged::Done(ChecksReport {
+    let report = ChecksReport {
         verdict: if failed.is_empty() { "passed" } else { "failed" },
-        passed: doc.checks.len() - failed.len(),
+        passed: doc.checks.len() - failed.len() - not_judged,
         failed,
+        so_far: left.map(|left| so_far(left, not_judged)),
         motions: reports,
         mechanism: mechanism_reports,
-    }))
-}
-
-/// What the kernel is asked to sweep for a mechanism check: the pairs a
-/// `moves` check reads once the pushed pairs are out, or the pair `pushes`
-/// names, each with its limit. `None` for every other kind of check.
-fn mechanism_check(check: &Check, linkage: &Linkage, bodies: &[&str], checks: &[Check]) -> Option<MechanismCheck> {
-    if check.moves.is_some() {
-        let pairs = check.moving_pairs(linkage, bodies, checks).into_iter().map(|[a, b]| [a.to_owned(), b.to_owned()]).collect();
-        return Some(MechanismCheck::Moves { pairs, at_least_mm: check.at_least.unwrap_or(0.0) });
-    }
-    let pair = check.pushes.clone()?;
-    Some(MechanismCheck::Pushes { pair, within_mm: check.within.unwrap_or(0.0) })
-}
-
-
-/// The pose a mechanism check is worst at, and what it measured there.
-enum Worst<'a> {
-    Bite(&'a parcad_occt::protocol::PairInterference),
-    Gap(&'a parcad_occt::protocol::PairClearance),
-}
-
-/// A mechanism check against what its sweep measured: the report every
-/// reply carries, and the failure when it did not hold.
-fn judge_mechanism(check: &Check, linkage: &Linkage, measured: &MechanismMeasure) -> (MechanismReport, Option<FailedCheck>) {
-    let pushing = check.pushes.is_some();
-    let at_least = check.at_least.unwrap_or(0.0);
-    let within = check.within.unwrap_or(0.0);
-    let at = |t: f64| format!("drive {}", round_mm(t));
-    // The pose a viewer should show and the sentence that fails the check:
-    // a bite past the limit, a gap past it, a clearance under it; else the
-    // nearest pose measured, which a passing check still reports.
-    let bite = measured.deepest.as_ref().filter(|deep| !pushing || deep.depth_mm > within);
-    let gap = measured.widest_gap.as_ref().filter(|gap| gap.clearance_mm > within);
-    let near = measured.least.as_ref().filter(|least| least.clearance_mm < at_least);
-    let (worst, mismatch) = match (bite, gap, near) {
-        (Some(deep), _, _) => {
-            let past = if pushing { format!(", past {within}") } else { String::new() };
-            (Some(Worst::Bite(deep)), Some(format!("{} bites {} mm into {} at {}{past}", deep.a, round_mm(deep.depth_mm), deep.b, at(deep.at_drive))))
-        }
-        (None, Some(gap), _) => (
-            Some(Worst::Gap(gap)),
-            Some(format!("{} and {} open {} mm apart at {}, past {within}", gap.a, gap.b, round_mm(gap.clearance_mm), at(gap.at_drive))),
-        ),
-        (None, None, Some(least)) => (
-            Some(Worst::Gap(least)),
-            Some(format!("{} and {} come within {} mm at {}, under {at_least}", least.a, least.b, round_mm(least.clearance_mm), at(least.at_drive))),
-        ),
-        (None, None, None) => {
-            let shown = measured.least.as_ref().or(measured.widest_gap.as_ref()).map(Worst::Gap).or(measured.deepest.as_ref().map(Worst::Bite));
-            let proven = match pushing {
-                true => measured.certified_gap_below_mm.is_some() && measured.certified_depth_below_mm.is_some(),
-                false => measured.certified_above_mm.is_some(),
-            };
-            let unproven = measured
-                .uncertified
-                .clone()
-                .or_else(|| (!proven).then(|| "the sweep reported no bound for the drive, so nothing is proven".to_string()));
-            (shown, unproven)
-        }
     };
-    let mut report = MechanismReport {
-        check: check.sentence(),
-        verdict: "passed",
-        kind: if pushing { "pushes" } else { "moves" },
-        a: None,
-        b: None,
-        least_clearance_mm: measured.least.as_ref().map(|l| round_mm(l.clearance_mm)),
-        widest_gap_mm: measured.widest_gap.as_ref().map(|g| round_mm(g.clearance_mm)),
-        deepest_mm: measured.deepest.as_ref().map(|d| round_mm(d.depth_mm)),
-        at_drive: None,
-        closest_mm: None,
-        poses: BTreeMap::new(),
-        certified_above_mm: measured.certified_above_mm.filter(|c| c.is_finite()).map(round_mm),
-        certified_gap_below_mm: measured.certified_gap_below_mm.map(round_mm),
-        certified_depth_below_mm: measured.certified_depth_below_mm.map(round_mm),
-        uncertified: measured.uncertified.clone(),
-        measurements: measured.measurements,
-    };
-    let measured_mm = match &worst {
-        Some(Worst::Bite(deep)) => {
-            report.a = Some(deep.a.clone());
-            report.b = Some(deep.b.clone());
-            report.at_drive = Some(round_mm(deep.at_drive));
-            report.closest_mm = Some([round_point(deep.deepest_mm); 2]);
-            Some(round_mm(deep.depth_mm))
-        }
-        Some(Worst::Gap(gap)) => {
-            report.a = Some(gap.a.clone());
-            report.b = Some(gap.b.clone());
-            report.at_drive = Some(round_mm(gap.at_drive));
-            report.closest_mm = Some([round_point(gap.closest_mm[0]), round_point(gap.closest_mm[1])]);
-            Some(round_mm(gap.clearance_mm))
-        }
-        None => None,
-    };
-    if let Some(t) = report.at_drive {
-        report.poses = linkage.poses(t).into_iter().collect();
-    }
-    let Some(mismatch) = mismatch else {
-        return (report, None);
-    };
-    let budget_ran_out = bite.is_none() && gap.is_none() && near.is_none() && measured.uncertified.is_some();
-    report.verdict = if budget_ran_out { "uncertified" } else { "failed" };
-    let mut failure = FailedCheck::of(check);
-    failure.mismatch = Some(mismatch);
-    failure.measured_mm = measured_mm;
-    failure.at = report.closest_mm;
-    (report, Some(failure))
+    Ok(match left {
+        None => Judged::Done(report),
+        Some(left) => Judged::Waiting { left, failing: report.failing().then_some(report) },
+    })
 }
-
 
 /// What the kernel is asked to sweep for a motion check: the motion with
 /// its axis resolved to a unit vector, the bodies it is read against, and
 /// which reading. `None` for every other kind of check.
-fn motion_spec(check: &Check, bodies: &[&str]) -> Option<MotionSpec> {
+fn motion_spec(check: &Check, names: &Names) -> Option<MotionSpec> {
     let motion = check.motion()?;
     // Validated by the envelope before the build; an unreadable axis here
     // is a motion the kernel is not asked about, and the judge says so.
@@ -562,7 +394,7 @@ fn motion_spec(check: &Check, bodies: &[&str]) -> Option<MotionSpec> {
         body: motion.body().to_owned(),
         motion: path,
         frame,
-        against: check.against(bodies).into_iter().map(str::to_owned).collect(),
+        against: check.against(names).into_iter().map(str::to_owned).collect(),
         reading,
     })
 }
@@ -681,192 +513,6 @@ fn judge_size(check: &Check, snapshot: &EvaluationSnapshot) -> Option<FailedChec
     })
 }
 
-/// A failure lists at most this many holes; a plate of 200 is not a reply.
-const MAX_HOLES_LISTED: usize = 16;
-
-/// One hole a check counts, round or not.
-struct Counted<'a> {
-    body: Option<&'a str>,
-    center: [f64; 3],
-    through: Option<bool>,
-}
-
-/// The holes of the check's size along its axis: how many, whether each goes
-/// through, and whether one stands at every place it names. A failure lists
-/// every hole the part has, so a Ø12 read for a Ø6, or a slit read for a
-/// D-bore, is in front of the reader rather than a count of zero.
-fn judge_holes(check: &Check, found: &[HoleMeasure], openings: &[OpeningMeasure]) -> Option<FailedCheck> {
-    let want = check.holes.as_ref().expect("holes");
-    let axis = want.axis();
-    // What one drill makes in one body is one hole, whatever gap it crosses, and it stops in one place at most.
-    let one_hole = |a: (Option<&str>, [f64; 3]), b: (Option<&str>, [f64; 3])| {
-        let ([ax, ay], [bx, by]) = (axis.across(a.1), axis.across(b.1));
-        a.0 == b.0 && (ax - bx).hypot(ay - by) <= MATCH_MM
-    };
-    let (sized, another_bar): (Vec<&OpeningMeasure>, Vec<&OpeningMeasure>) = openings
-        .iter()
-        .filter(|o| openings::runs_along(o.axis, axis) && openings::is_sized(want, o))
-        .partition(|o| want.bar.is_none_or(|bar| (o.bar_mm - bar).abs() <= MATCH_MM));
-    let mut matching: Vec<Counted> = Vec::new();
-    if let (Some(d), None) = (want.diameter, want.bar) {
-        let rimmed = found.iter().filter(|h| runs_along(h, axis) && (h.diameter_mm - d).abs() <= MATCH_MM);
-        matching.extend(rimmed.map(|h| {
-            // One rim does not say where the other end is; the hole's walls do.
-            let walls = || sized.iter().find(|o| one_hole((o.body.as_deref(), o.center), (h.body.as_deref(), h.center))).map(|o| o.through);
-            Counted { body: h.body.as_deref(), center: h.center, through: h.through.or_else(walls) }
-        }));
-    }
-    let rimmed = matching.len();
-    for o in sized {
-        let body = o.body.as_deref();
-        let one_drill = |(i, h): (usize, &Counted)| {
-            one_hole((h.body, h.center), (body, o.center)) && (i < rimmed || o.through || h.through == Some(true))
-        };
-        match matching.iter().enumerate().position(one_drill) {
-            // Its rims have said already.
-            Some(i) if i < rimmed => {}
-            Some(i) => matching[i].through = matching[i].through.map(|through| through && o.through),
-            // A hole that is not round, or is between curved faces, has no rim.
-            None => matching.push(Counted { body, center: o.center, through: Some(o.through) }),
-        }
-    }
-    let holes = |n: usize| {
-        let noun = if n == 1 { "hole" } else { "holes" };
-        let bar = want.bar.map_or(String::new(), |bar| format!(" letting a Ø{bar} bar in"));
-        if want.across.is_some() { format!("{noun} {}{bar}", want.size()) } else { format!("{} {noun}{bar}", want.size()) }
-    };
-    let mut wrong = Vec::new();
-    match want.wanted() {
-        Some(n) if matching.len() != n => {
-            wrong.push(format!("{} {} along {}, not {n}", matching.len(), holes(matching.len()), axis.name()))
-        }
-        None if matching.is_empty() => wrong.push(format!("no {} along {}", holes(1), axis.name())),
-        _ => {}
-    }
-    if let Some(through) = want.through {
-        for h in matching.iter().filter(|h| h.through != Some(through)) {
-            let [a, b] = axis.across(h.center).map(crate::round_mm);
-            let end = match h.through {
-                Some(true) => "goes through",
-                Some(false) => "is blind",
-                None => "has one circular rim, its other end on a slanted or curved face, so through is not measured",
-            };
-            wrong.push(format!("the one at ({a}, {b}) {end}"));
-        }
-    }
-    for [a, b] in &want.at {
-        let here = |h: &Counted| {
-            let [x, y] = axis.across(h.center);
-            (x - a).hypot(y - b) <= MATCH_MM
-        };
-        if !matching.iter().any(here) {
-            wrong.push(format!("none at ({a}, {b})"));
-        }
-    }
-    if wrong.is_empty() {
-        return None;
-    }
-    wrong.extend(another_bar.iter().take(MAX_HOLES_LISTED).map(|o| {
-        let [a, b] = axis.across(o.center).map(crate::round_mm);
-        format!("the one at ({a}, {b}) lets a Ø{} bar in", crate::round_mm(o.bar_mm))
-    }));
-    let not_round: Vec<&OpeningMeasure> = openings.iter().filter(|o| !o.round).collect();
-    if matching.is_empty() && another_bar.is_empty() {
-        match want.diameter {
-            Some(_) if !not_round.is_empty() => wrong.push(
-                "a hole that is not round is checked by its two widths, the ones asked for: \
-                 { holes: { across: [least width, the width square to it] } }"
-                    .to_string(),
-            ),
-            None if want.across.is_some_and(|[a, b]| (a - b).abs() <= MATCH_MM) && not_round.len() < openings.len() => {
-                wrong.push("a round hole is checked as { holes: { diameter } }".to_string())
-            }
-            _ => {}
-        }
-    }
-    let mut f = FailedCheck::of(check);
-    let mut round: Vec<serde_json::Value> = found.iter().map(|h| described(h, openings.iter().find(|o| is_its_rim(h, o)))).collect();
-    let on_no_rim = |o: &&OpeningMeasure| o.round && !found.iter().any(|h| is_its_rim(h, o));
-    round.extend(openings.iter().filter(on_no_rim).map(described_opening));
-    let other: Vec<serde_json::Value> = not_round.into_iter().map(described_opening).collect();
-    let mut listed = if want.diameter.is_some() { [round, other].concat() } else { [other, round].concat() };
-    listed.truncate(MAX_HOLES_LISTED);
-    f.measured = Some(if listed.is_empty() {
-        serde_json::json!("no round hole: none of the part's circular edges is the rim of one, and it has no opening of another section")
-    } else {
-        serde_json::Value::Array(listed)
-    });
-    f.mismatch = Some(wrong.join("; "));
-    Some(f)
-}
-
-/// Whether a round rim is one end of that opening.
-fn is_its_rim(h: &HoleMeasure, o: &OpeningMeasure) -> bool {
-    let from = [0, 1, 2].map(|i| o.center[i] - h.center[i]);
-    let beside = |i: usize, j: usize| from[i] * h.axis[j] - from[j] * h.axis[i];
-    let off_its_line = beside(0, 1).hypot(beside(1, 2)).hypot(beside(2, 0));
-    o.round && h.body == o.body && off_its_line <= MATCH_MM && (h.diameter_mm - o.across_mm[0]).abs() <= MATCH_MM
-}
-
-/// The bar that goes in, where that is less than the hole is wide.
-fn with_its_bar(out: &mut serde_json::Value, o: &OpeningMeasure) {
-    if o.across_mm[0] - o.bar_mm > MATCH_MM {
-        out["bar"] = serde_json::json!(crate::round_mm(o.bar_mm));
-    }
-}
-
-/// One opening with no circular rim, as [`described`] lists a hole that has one.
-fn described_opening(o: &OpeningMeasure) -> serde_json::Value {
-    let mut out = if o.round {
-        serde_json::json!({ "diameter": crate::round_mm(o.across_mm[0]) })
-    } else {
-        serde_json::json!({ "across": o.across_mm.map(crate::round_mm) })
-    };
-    with_its_bar(&mut out, o);
-    placed(&mut out, o.axis, o.center);
-    out["through"] = serde_json::json!(o.through);
-    out["length_mm"] = serde_json::json!(crate::round_mm(o.depth_mm));
-    if let Some(body) = &o.body {
-        out["body"] = serde_json::json!(body);
-    }
-    out
-}
-
-/// Where a hole stands across its axis when that is a model axis, its centre
-/// and direction otherwise.
-fn placed(out: &mut serde_json::Value, along: [f64; 3], center: [f64; 3]) {
-    match Axis::ALL.into_iter().find(|axis| openings::runs_along(along, *axis)) {
-        Some(axis) => {
-            out["along"] = serde_json::json!(axis.name());
-            out["at"] = serde_json::json!(axis.across(center).map(crate::round_mm));
-        }
-        None => {
-            out["along"] = serde_json::json!(crate::round_dir(along));
-            out["center"] = serde_json::json!(crate::round_point(center));
-        }
-    }
-}
-
-/// Whether a hole's unit axis is this one, either way along it.
-fn runs_along(h: &HoleMeasure, axis: Axis) -> bool {
-    openings::runs_along(h.axis, axis)
-}
-
-/// One round hole as a failure lists it.
-fn described(h: &HoleMeasure, opening: Option<&OpeningMeasure>) -> serde_json::Value {
-    let mut out = serde_json::json!({ "diameter": crate::round_mm(h.diameter_mm) });
-    if let Some(opening) = opening {
-        with_its_bar(&mut out, opening);
-    }
-    placed(&mut out, h.axis, h.center);
-    out["through"] = serde_json::json!(h.through);
-    out["length_mm"] = serde_json::json!(crate::round_mm(h.length_mm));
-    if let Some(body) = &h.body {
-        out["body"] = serde_json::json!(body);
-    }
-    out
-}
-
 /// The tag's own box in the finished part against the size and centre asked.
 fn judge_feature(check: &Check, snapshot: &EvaluationSnapshot) -> Option<FailedCheck> {
     let want = check.feature.as_ref().expect("feature");
@@ -900,13 +546,50 @@ fn judge_feature(check: &Check, snapshot: &EvaluationSnapshot) -> Option<FailedC
     })
 }
 
-fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> Option<FailedCheck> {
-    let [a, b] = check.pair().expect("a pair check names a pair");
-    let fit: Option<&BodyFit> = snapshot
-        .between_bodies
-        .iter()
-        .find(|fit| (&fit.a == a && &fit.b == b) || (&fit.a == b && &fit.b == a));
-    let Some(fit) = fit else {
+/// A check on a pair, or for a group on every pair it stands for: one failure,
+/// the worst pair's, naming it and how many others fail beside it.
+fn judge_pairs(check: &Check, kind: CheckKind, names: &Names, snapshot: &EvaluationSnapshot) -> Option<FailedCheck> {
+    let pairs = check.pairs(names);
+    if let [pair] = pairs.as_slice() {
+        let named = check.pair() == Some(pair);
+        return judge_pair(check, kind, pair, check.at_most, snapshot).map(|mut f| {
+            f.between = (!named).then(|| pair.clone());
+            f
+        });
+    }
+    // Clearest last: the deepest overlap, then a touch, then the least gap, then the widest one round a body in its hole.
+    let badness = |f: &FailedCheck| {
+        let gap = f.measured_mm.unwrap_or(0.0);
+        let is_loose = check.at_most.is_some_and(|most| gap > most);
+        (!is_loose, if is_loose { gap } else { f.measured_mm3.unwrap_or(0.0) - gap })
+    };
+    // A shaft stands in one half of a housing and only passes the other.
+    let in_a_hole = |pair: &[String; 2]| fit_of(pair, snapshot).is_some_and(|fit| fit.loosest_mm.is_some() || fit.is_uncut);
+    let one_stands = pairs.iter().any(in_a_hole);
+    let most = |pair: &[String; 2]| check.at_most.filter(|_| !one_stands || in_a_hole(pair));
+    let failed: Vec<([String; 2], FailedCheck)> =
+        pairs.iter().filter_map(|pair| judge_pair(check, kind, pair, most(pair), snapshot).map(|f| (pair.clone(), f))).collect();
+    let more = failed.len().saturating_sub(1);
+    let of = pairs.len();
+    let (pair, mut worst) = failed.into_iter().max_by(|(_, a), (_, b)| {
+        let ((a_held, a), (b_held, b)) = (badness(a), badness(b));
+        a_held.cmp(&b_held).then(a.total_cmp(&b))
+    })?;
+    if more > 0 {
+        worst.also_failing = Some(format!("{more} more of the {of} pairs"));
+    }
+    worst.between = Some(pair);
+    Some(worst)
+}
+
+fn fit_of<'a>([a, b]: &[String; 2], snapshot: &'a EvaluationSnapshot) -> Option<&'a BodyFit> {
+    snapshot.between_bodies.iter().find(|fit| (&fit.a == a && &fit.b == b) || (&fit.a == b && &fit.b == a))
+}
+
+/// `at_most` is the check's own, or none where this pair of a group has no gap to hold.
+fn judge_pair(check: &Check, kind: CheckKind, pair: &[String; 2], at_most: Option<f64>, snapshot: &EvaluationSnapshot) -> Option<FailedCheck> {
+    let [a, b] = pair;
+    let Some(fit) = fit_of(pair, snapshot) else {
         let mut f = FailedCheck::of(check);
         f.measured = Some(serde_json::json!(format!("no measurement between {a} and {b} on this build")));
         return Some(f);
@@ -926,7 +609,7 @@ fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> 
         None => !asks_gap,
     };
     let within = |most: f64| !fit.is_uncut && fit.loosest_mm.is_some_and(|loosest| loosest <= most + MATCH_MM);
-    let close_enough = check.at_most.is_none_or(within);
+    let close_enough = at_most.is_none_or(within);
     let holds = match kind {
         CheckKind::Clear => fit.verdict == "clear" && fit.clearance_mm.unwrap_or(0.0) >= least,
         CheckKind::Interferes => fit.verdict == "interfering" && fit.interference_mm3 >= least && deep_enough(fit),
@@ -941,7 +624,7 @@ fn judge_pair(check: &Check, kind: CheckKind, snapshot: &EvaluationSnapshot) -> 
         f.measured_mm = fit.loosest_mm;
         f.at = fit.loosest_at_mm;
         f.measured = Some(serde_json::json!(match (fit.loosest_mm, fit.loosest_at_mm) {
-            (loosest, _) if fit.is_uncut && loosest <= check.at_most => format!(
+            (loosest, _) if fit.is_uncut && loosest <= at_most => format!(
                 "the kernel could not cut {a} and {b} across at one of their holes, so the widest gap is not measured: look at \
                  it in a section, and say so to the user"
             ),

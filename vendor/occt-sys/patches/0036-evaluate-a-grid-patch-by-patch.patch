@@ -1,0 +1,250 @@
+Evaluate a grid on a B-spline surface patch by patch.
+
+What it changes
+  GeomGridEval_BSplineSurface keeps the coefficients of one patch, a U span by a V
+  span, and walked a grid row by row: each row crosses every V span, so the
+  coefficients of the same patches were worked out again for every row in one U span.
+  The grid is now walked patch by patch and each patch is worked out once.
+
+Measured
+  37 surfaces, 137196 points, D0, D1 and D2, rational and not, periodic and not:
+  the same bits, in half the time. A tube-and-bell part hollowed to 1 mm: the net
+  IntCurveSurface_HInter lays over a face was four fifths this, and the two steps
+  that ask for it went from 1.36 s to 0.84 and from 1.5 s to 1.3.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingData/TKG3d/GeomGridEval/GeomGridEval_BSplineSurface.cxx
++++ b/src/ModelingData/TKG3d/GeomGridEval/GeomGridEval_BSplineSurface.cxx
+@@ -18,6 +18,7 @@
+ #include <gp_Pnt.hxx>
+ #include <NCollection_Array1.hxx>
+ #include <NCollection_Array2.hxx>
++#include <NCollection_DynamicArray.hxx>
+ 
+ namespace
+ {
+@@ -150,7 +151,66 @@
+   theMid              = aStart + theHalfLen;
+ }
+ 
++//! One grid parameter: its span and its value brought into the knot range.
++struct GridParam
++{
++  double Adjusted = 0.0;
++  int    Span     = 0;
++};
++
++//! A run of consecutive grid parameters in one span.
++struct SpanRun
++{
++  int    First   = 0; //!< index of its first parameter
++  int    Last    = 0; //!< index of its last parameter
++  int    Size    = 0; //!< how many of them count towards the cache threshold
++  double Mid     = 0.0;
++  double HalfLen = 1.0;
++};
++
++//! Locates every parameter and collects the runs that share a span.
++inline void collectRuns(const NCollection_Array1<double>&       theParams,
++                        const NCollection_Array1<double>&       theFlatKnots,
++                        int                                     theDegree,
++                        bool                                    theIsPeriodic,
++                        NCollection_Array1<GridParam>&          theLocated,
++                        NCollection_DynamicArray<SpanRun>&      theRuns)
++{
++  int    aPrevSpan = -1;
++  double aSpanEnd  = 0.0; // upper flat-knot boundary of the current span
++  for (int i = 0; i < theParams.Length(); ++i)
++  {
++    const double aParam = theParams.Value(theParams.Lower() + i);
++    GridParam&   aPlace = theLocated.ChangeValue(i);
++
++    // Skip locateSpan when parameter is still within current span.
++    if (!theIsPeriodic && aPrevSpan >= 0 && aParam < aSpanEnd)
++    {
++      aPlace.Adjusted = aParam;
++      aPlace.Span     = aPrevSpan;
++    }
++    else
++    {
++      locateSpan(aParam, theFlatKnots, theDegree, theIsPeriodic, aPlace.Adjusted, aPlace.Span);
++    }
++
++    if (aPlace.Span != aPrevSpan)
++    {
++      aPrevSpan = aPlace.Span;
++      aSpanEnd  = theFlatKnots.Value(aPlace.Span + 1);
++      SpanRun aRun;
++      aRun.First = i;
++      aRun.Size  = countSpanSize(theParams, theFlatKnots, theDegree, theIsPeriodic, i, aPlace.Span);
++      computeSpanCoeffs(theFlatKnots, aPlace.Span, aRun.Mid, aRun.HalfLen);
++      theRuns.Append(aRun);
++    }
++    theRuns.ChangeLast().Last = i;
++  }
++}
++
+ //! Template helper for cached grid evaluation (D0, D1, D2).
++//! The grid is walked patch by patch, a patch being one U span by one V span, so
++//! the cache of a patch is built once however many rows of the grid cross it.
+ //! @tparam ResultT result type (gp_Pnt, SurfD1, SurfD2)
+ //! @tparam CacheEvalF functor: (cache, localU, localV, result) -> void
+ //! @tparam DirectEvalF functor: (data, adjU, adjV, uSpan, vSpan, result) -> void
+@@ -161,10 +221,8 @@
+                                                CacheEvalF                        theCacheEval,
+                                                DirectEvalF                       theDirectEval)
+ {
+-  const int aNbU  = theUParams.Length();
+-  const int aNbV  = theVParams.Length();
+-  const int aLowU = theUParams.Lower();
+-  const int aLowV = theVParams.Lower();
++  const int aNbU = theUParams.Length();
++  const int aNbV = theVParams.Length();
+ 
+   NCollection_Array2<ResultT> aGrid(1, aNbU, 1, aNbV);
+   occ::handle<BSplSLib_Cache> aCache = new BSplSLib_Cache(theData.UDegree,
+@@ -175,102 +233,56 @@
+                                                           *theData.VFlatKnots,
+                                                           theData.Weights);
+ 
+-  int    aPrevUSpan    = -1;
+-  int    aUSpanSize    = 0;
+-  double aUSpanMid     = 0.0;
+-  double aUSpanHalfLen = 1.0;
+-  double aUSpanEnd     = 0.0; // upper flat-knot boundary of current U span
++  NCollection_Array1<GridParam>     aUPlaces(0, aNbU - 1), aVPlaces(0, aNbV - 1);
++  NCollection_DynamicArray<SpanRun> aURuns, aVRuns;
++  collectRuns(theUParams,
++              *theData.UFlatKnots,
++              theData.UDegree,
++              theData.IsUPeriodic,
++              aUPlaces,
++              aURuns);
++  collectRuns(theVParams,
++              *theData.VFlatKnots,
++              theData.VDegree,
++              theData.IsVPeriodic,
++              aVPlaces,
++              aVRuns);
+ 
+-  for (int ui = 0; ui < aNbU; ++ui)
++  for (const SpanRun& aURun : aURuns)
+   {
+-    const double aU     = theUParams.Value(aLowU + ui);
+-    double       aAdjU  = aU;
+-    int          aUSpan = 0;
+-
+-    // Skip locateSpan when parameter is still within current U span.
+-    if (!theData.IsUPeriodic && aPrevUSpan >= 0 && aU < aUSpanEnd)
++    for (const SpanRun& aVRun : aVRuns)
+     {
+-      aAdjU  = aU;
+-      aUSpan = aPrevUSpan;
+-    }
+-    else
+-    {
+-      locateSpan(aU, *theData.UFlatKnots, theData.UDegree, theData.IsUPeriodic, aAdjU, aUSpan);
+-    }
+-
+-    if (aUSpan != aPrevUSpan)
+-    {
+-      aPrevUSpan = aUSpan;
+-      aUSpanEnd  = theData.UFlatKnots->Value(aUSpan + 1);
+-      aUSpanSize = countSpanSize(theUParams,
+-                                 *theData.UFlatKnots,
+-                                 theData.UDegree,
+-                                 theData.IsUPeriodic,
+-                                 ui,
+-                                 aUSpan);
+-      computeSpanCoeffs(*theData.UFlatKnots, aUSpan, aUSpanMid, aUSpanHalfLen);
+-    }
+-
+-    int    aPrevVSpan    = -1;
+-    int    aVSpanSize    = 0;
+-    double aVSpanMid     = 0.0;
+-    double aVSpanHalfLen = 1.0;
+-    bool   aUseCache     = false;
+-    double aVSpanEnd     = 0.0; // upper flat-knot boundary of current V span
+-
+-    for (int vi = 0; vi < aNbV; ++vi)
+-    {
+-      const double aV     = theVParams.Value(aLowV + vi);
+-      double       aAdjV  = aV;
+-      int          aVSpan = 0;
+-
+-      // Skip locateSpan when parameter is still within current V span.
+-      if (!theData.IsVPeriodic && aPrevVSpan >= 0 && aV < aVSpanEnd)
++      const bool aUseCache = (aURun.Size * aVRun.Size >= THE_CACHE_THRESHOLD);
++      if (aUseCache)
+       {
+-        aAdjV  = aV;
+-        aVSpan = aPrevVSpan;
++        aCache->BuildCache(aUPlaces.Value(aURun.First).Adjusted,
++                           aVPlaces.Value(aVRun.First).Adjusted,
++                           *theData.UFlatKnots,
++                           *theData.VFlatKnots,
++                           *theData.Poles,
++                           theData.Weights);
+       }
+-      else
++      for (int ui = aURun.First; ui <= aURun.Last; ++ui)
+       {
+-        locateSpan(aV, *theData.VFlatKnots, theData.VDegree, theData.IsVPeriodic, aAdjV, aVSpan);
+-      }
+-
+-      if (aVSpan != aPrevVSpan)
+-      {
+-        aPrevVSpan = aVSpan;
+-        aVSpanEnd  = theData.VFlatKnots->Value(aVSpan + 1);
+-        aVSpanSize = countSpanSize(theVParams,
+-                                   *theData.VFlatKnots,
+-                                   theData.VDegree,
+-                                   theData.IsVPeriodic,
+-                                   vi,
+-                                   aVSpan);
+-        computeSpanCoeffs(*theData.VFlatKnots, aVSpan, aVSpanMid, aVSpanHalfLen);
+-
+-        aUseCache = (aUSpanSize * aVSpanSize >= THE_CACHE_THRESHOLD);
+-        if (aUseCache)
++        const GridParam& aU = aUPlaces.Value(ui);
++        for (int vi = aVRun.First; vi <= aVRun.Last; ++vi)
+         {
+-          aCache->BuildCache(aAdjU,
+-                             aAdjV,
+-                             *theData.UFlatKnots,
+-                             *theData.VFlatKnots,
+-                             *theData.Poles,
+-                             theData.Weights);
++          const GridParam& aV = aVPlaces.Value(vi);
++          ResultT          aResult;
++          if (aUseCache)
++          {
++            theCacheEval(aCache,
++                         (aU.Adjusted - aURun.Mid) / aURun.HalfLen,
++                         (aV.Adjusted - aVRun.Mid) / aVRun.HalfLen,
++                         aResult);
++          }
++          else
++          {
++            theDirectEval(theData, aU.Adjusted, aV.Adjusted, aU.Span, aV.Span, aResult);
++          }
++          aGrid.SetValue(ui + 1, vi + 1, aResult);
+         }
+       }
+-
+-      ResultT aResult;
+-      if (aUseCache)
+-      {
+-        const double aLocalU = (aAdjU - aUSpanMid) / aUSpanHalfLen;
+-        const double aLocalV = (aAdjV - aVSpanMid) / aVSpanHalfLen;
+-        theCacheEval(aCache, aLocalU, aLocalV, aResult);
+-      }
+-      else
+-      {
+-        theDirectEval(theData, aAdjU, aAdjV, aUSpan, aVSpan, aResult);
+-      }
+-      aGrid.SetValue(ui + 1, vi + 1, aResult);
+     }
+   }
+ 

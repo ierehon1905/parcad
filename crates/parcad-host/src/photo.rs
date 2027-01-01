@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// The window's body colours (`--color-body-N` in app/src/style.css, held to
+/// The window's body colours (`--color-body-N` in app/src/tokens.css, held to
 /// it by a test), so a body is the colour it is on screen.
 pub const PALETTE: [&str; 8] = ["#e8dcc0", "#6cc04a", "#5ab4e6", "#f29b38", "#e8675a", "#a88be0", "#f2d04b", "#9aa6b4"];
 
@@ -91,6 +91,34 @@ impl Request {
     }
 }
 
+/// How a photo a page traces is dressed (`photo_scene.rs`).
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Dress {
+    scene: Option<String>,
+    material: Option<String>,
+    layer_lines: bool,
+    without: Vec<String>,
+}
+
+impl Dress {
+    pub(crate) fn on(self, doc: &parcad_core::graph::Doc) -> Result<Asked, String> {
+        Ok(Asked {
+            scene: self.scene.as_deref().map(scene_named).transpose()?.unwrap_or_default(),
+            material: self.material.as_deref().map(material_named).transpose()?,
+            colour: None,
+            view: View::default(),
+            width: 1,
+            height: 1,
+            samples: 1,
+            body: None,
+            without: self.without,
+            eye: None,
+            printed: if self.layer_lines { printed(doc) } else { Vec::new() },
+        })
+    }
+}
+
 /// Keeps a photo beside its part, under a name no earlier photo has.
 pub fn keep(project: &str, png: &[u8]) -> Result<std::path::PathBuf, String> {
     if !png.starts_with(b"\x89PNG") {
@@ -161,6 +189,15 @@ pub fn material_name(material: Material) -> String {
     serde_json::to_value(material).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
+/// The scenes and materials there are to pick from.
+pub(crate) fn dresses() -> serde_json::Value {
+    serde_json::json!({
+        "scenes": Scene::ALL.map(scene_word),
+        "materials": Material::ALL.map(material_name),
+        "printed_in_lines": Material::ALL.into_iter().filter(|m| m.printed_in_lines()).map(material_name).collect::<Vec<_>>(),
+    })
+}
+
 /// Whether this host can take photos, and of what: the window shows its
 /// control only where the answer is yes.
 pub fn offered() -> serde_json::Value {
@@ -171,6 +208,8 @@ pub fn offered() -> serde_json::Value {
         "live": cfg!(feature = "gpu-photo") && available && !hosted(),
         "processors": Processor::here().collect::<Vec<_>>(),
         "trace_on": processor(),
+        // The page may trace one itself, on the card of whoever looks: `photo_scene.rs`, by `photo/scene`.
+        "in_page": true,
         "scenes": if available { vec!["studio", "window", "clay", "dark", "outdoor"] } else { vec![] },
         "materials": if available { Material::ALL.iter().map(|m| material_name(*m)).collect::<Vec<_>>() } else { vec![] },
         "printed_in_lines": Material::ALL.iter().filter(|m| m.printed_in_lines()).map(|m| material_name(*m)).collect::<Vec<_>>(),
@@ -380,10 +419,10 @@ mod tests {
 
     #[test]
     fn the_palette_is_the_windows() {
-        let css = include_str!("../../../app/src/style.css");
+        let css = include_str!("../../../app/src/tokens.css");
         for (i, hex) in PALETTE.iter().enumerate() {
             let token = format!("--color-body-{}: {hex};", i + 1);
-            assert!(css.contains(&token), "style.css no longer says {token}");
+            assert!(css.contains(&token), "tokens.css no longer says {token}");
         }
     }
 

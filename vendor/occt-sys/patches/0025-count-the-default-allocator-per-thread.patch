@@ -1,0 +1,66 @@
+Give each thread the default allocator to itself.
+
+What it fixes
+  NCollection_BaseAllocator::CommonBaseAllocator() returned one object for the
+  whole process. It holds nothing: Allocate and Free are the C library's. But
+  every list, map and sequence made without an allocator of its own keeps a
+  handle to it, so making one and dropping it counts up and down one integer
+  that every thread writes. A boolean on fourteen threads makes millions, and
+  the threads wait for that integer in turn.
+
+  Each thread now has an object of its own, freed when the thread ends and the
+  last collection made with it is gone. A thread whose object is gone already,
+  as the main one's is while statics are destroyed, is given the process's.
+
+What changes for a collection
+  Nothing where it is made, grown and freed: any of these objects frees what
+  another allocated. A list or sequence appended whole to one made on another
+  thread is copied rather than relinked, since the two allocators differ, and
+  the source is cleared either way.
+
+How it was measured
+  parcad's worker, on 14 cores, one part a process, wall time and then CPU: 60
+  strips cut by splines into 8 bodies 8.1 to 5.8 s, 53 to 24; a folding fan of
+  26 bodies 4.6 to 3.9 s, 45 to 35; a rocket engine 26.4 to 25.4 s, 145 to 122.
+  Each of the three replies is the same bytes either way.
+
+Upstream status
+  Not yet offered.
+
+--- a/src/FoundationClasses/TKernel/NCollection/NCollection_BaseAllocator.cxx
++++ b/src/FoundationClasses/TKernel/NCollection/NCollection_BaseAllocator.cxx
+@@ -38,13 +38,28 @@
+ 
+ //=======================================================================
+ // function : CommonBaseAllocator
+-// purpose  : Creates the only one BaseAllocator
++// purpose  : One a thread: every collection counts a reference on it, and
++//            threads that share one count wait for each other
+ //=======================================================================
+ const occ::handle<NCollection_BaseAllocator>& NCollection_BaseAllocator::CommonBaseAllocator()
+ {
+-  // Intentionally never destroyed: collection statics in other toolkits may
+-  // free their nodes through this allocator during process finalization.
+-  static occ::handle<NCollection_BaseAllocator>* THE_SINGLETON_ALLOC =
+-    new occ::handle<NCollection_BaseAllocator>(new NCollection_BaseAllocator);
+-  return *THE_SINGLETON_ALLOC;
++  static thread_local bool THE_THREAD_ENDED = false;
++  if (THE_THREAD_ENDED)
++  {
++    // Intentionally never destroyed: collection statics in other toolkits may
++    // still make nodes through this allocator during process finalization.
++    static occ::handle<NCollection_BaseAllocator>* THE_LAST_ALLOC =
++      new occ::handle<NCollection_BaseAllocator>(new NCollection_BaseAllocator);
++    return *THE_LAST_ALLOC;
++  }
++
++  struct ThreadAllocator
++  {
++    occ::handle<NCollection_BaseAllocator> Own = new NCollection_BaseAllocator;
++
++    ~ThreadAllocator() { THE_THREAD_ENDED = true; }
++  };
++
++  static thread_local ThreadAllocator THE_THREAD_ALLOC;
++  return THE_THREAD_ALLOC.Own;
+ }

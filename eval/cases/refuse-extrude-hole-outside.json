@@ -1,0 +1,14 @@
+{
+  "name": "refuse-extrude-hole-outside",
+  "script": "eval/scripts/refuse-extrude-hole-outside.js",
+  "why": "A hole lying strictly outside the outer profile of extrude({ outer, holes }, h) must be refused with an actionable message.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "hole 1",
+        "lies outside the outer profile"
+      ]
+    }
+  }
+}

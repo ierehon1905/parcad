@@ -1,4 +1,6 @@
 //! Print tricks already in a script, named under any verdict.
+//!
+//! docs/PERCEPTION.md §29.
 
 use super::*;
 

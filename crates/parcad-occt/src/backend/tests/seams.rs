@@ -58,3 +58,37 @@ fn pins_stand_in_the_same_places_in_a_half_drawn_elsewhere() {
         assert!((shared - whole).abs() < 1e-3 * whole.sqrt(), "moved by {moved:?}: {shared} of {whole} mm³ alike");
     }
 }
+
+/// A ring's round walls stepped in by the gap leave one volume wherever the ring stands.
+#[test]
+fn a_rounded_ring_is_stepped_in_the_same_wherever_it_stands() {
+    let stepped = |[x, y, z]: [f64; 3]| {
+        let doc: Doc = serde_json::from_value(serde_json::json!({
+            "units": "mm", "root": 5,
+            "nodes": [
+                { "op": "cylinder", "r": 26.0, "h": 3.0 },
+                { "op": "cylinder", "r": 21.0, "h": 5.0 },
+                { "op": "difference", "base": 0, "tools": [1], "blend": 0.0 },
+                { "op": "translate", "child": 2, "by": { "x": x, "y": y, "z": z } },
+                { "op": "fillet", "child": 3, "radius": 0.8, "selector": ">Z" },
+                { "op": "step_in", "child": 4, "gap": 0.2 },
+            ],
+        }))
+        .unwrap();
+        build(&doc).map(|ring| ring.signed_volume().abs()).unwrap_or_else(|e| panic!("at {x}, {y}, {z}: {e:#}"))
+    };
+    // Rings of radius r as tall as the rounded top leaves them, by Simpson's rule on the exact profile.
+    let height = |r: f64| 2.2 + (0.64 - (r - r.clamp(21.8, 25.2)).powi(2)).sqrt();
+    let area = |from: f64, to: f64| {
+        let step = (to - from) / 1000.0;
+        let ring = |i: usize| (from + step * i as f64) * height(from + step * i as f64);
+        let weight = |i: usize| if i == 0 || i == 1000 { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 };
+        2.0 * std::f64::consts::PI * step / 3.0 * (0..=1000).map(|i| weight(i) * ring(i)).sum::<f64>()
+    };
+    let expected = area(21.2, 21.8) + area(21.8, 25.2) + area(25.2, 25.8);
+    let places = (0..24).map(|i| i as f64).map(|i| [(i * 7.919) % 60.0 - 30.0, (i * 13.337) % 60.0 - 30.0, (i * 3.331) % 18.0 - 9.0]);
+    for at in places {
+        let volume = stepped(at);
+        assert!((volume - expected).abs() < 1e-6 * expected, "at {at:?}: {volume} mm³ where the profile gives {expected}");
+    }
+}

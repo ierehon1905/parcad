@@ -39,7 +39,7 @@ names the sitemap; parcad.dev's root is this page, so crawlers find both.
 
 ## Deploying
 
-`.github/workflows/web.yml` publishes this page at <https://parcad.dev/> and
+`.github/workflows/web.yml` builds every push to `main`, and called by a release or dispatched by hand, publishes this page at <https://parcad.dev/> and
 ParCAD web at <https://parcad.dev/app/>, together, as one Cloudflare Worker of
 static files: `layout.sh` lays them out in `dist/`, and `wrangler.toml` deploys
 that and routes `parcad.dev/*` to it. To check a layout by hand:
@@ -72,6 +72,7 @@ number is one it measured.
 | `renders/hole-coupon.webp` | the same, from `eval/scripts/hole-coupon.js` |
 | `public/media/vase-loop.mp4` | cut from the film, rendered in Blender from the meshes ParCAD built. `evaluate_part` on the first vase: 8661.638 mm² facing down under 45° from the bed; on the redrawn one: 0, `passed`. The red is drawn in Blender by the same 45° rule |
 | `public/media/chatgpt-knob.mp4` | one live take of ParCAD in ChatGPT, its waits cut |
+| `public/listing/*.png` | `pictures/listing/shoot.ts`: the chat viewer itself at 2x. See "The pictures on the directory cards" |
 | `media/split-for-print.mp4` | drawn from the meshes of the stem before and after the split; every bubble is quoted from one session |
 | `media/latch.mp4` | a recorded Claude session, its waits cut |
 | `media/versions.mp4`, `media/code-to-part.mp4` | the app's own window, frame by frame |
@@ -80,6 +81,7 @@ number is one it measured.
 | `renders/manifold-section.webp` | the same, `section: { axis: "y" }` |
 | `renders/features.webp`, `agent-view.webp` | `docs/images/*.png` |
 | `public/og.png`, the link preview | `./og-card.sh`, from `pictures/desk-knob.jpg`; rerun it, never edit the PNG |
+| the logo on a shared part's picture, `crates/parcad-host/src/service/link-mark.png` | `bun pictures/link-mark.ts`; rerun it, never edit the PNG |
 
 Each clip has a still beside it under the same name, shown until it plays. To
 redraw the gallery, export each body from a running ParCAD to
@@ -95,3 +97,32 @@ of the tools' own replies, and the refusal text is a real one: the README
 bracket with `.expect({ count: 3 })`. When an example or the kernel changes,
 redraw the picture and copy the new numbers: a stale figure here is the same
 defect as a stale graph in `examples/`.
+
+## The pictures on the directory cards
+
+Claude's directory shows screenshots of the chat viewer on ParCAD's card, each
+with the request it answers, and takes them as addresses on parcad.dev.
+`pictures/listing/pictures.ts` is the one list: the request, the part, what the
+picture is there to show, how the viewer stood, and which card shows which.
+
+An address never changes what it shows, because a directory approves a picture
+at its address. The file is named by a hash of itself, a new picture gets a new
+name, and the old file stays until the card that shows it is replaced.
+
+To add or change one:
+
+1. Edit `pictures.ts`. A new part goes in `pictures/listing/parts/`, built by an
+   agent from the very words of the request.
+2. `PARCAD=target/release/parcad bun pictures/listing/shoot.ts <name>` takes it
+   and writes its address in `addresses.json`. Look at it at full size: a piece
+   standing crooked on the bed shows there and not in a thumbnail.
+3. `bun pictures/listing/card.ts claude` checks the set against what the
+   directory takes and prints the addresses and requests for the form. The
+   site's build runs the same check.
+4. Deploy the site, open each address, then send the form.
+5. When the directory has approved the new card, delete the files `card.ts`
+   says are kept for the old one.
+
+The list of parts also shows a part whose script is not published here: set
+`PARCAD_PRIVATE_PARTS` to the folder that has it. Another directory is another
+entry in `CARDS`.

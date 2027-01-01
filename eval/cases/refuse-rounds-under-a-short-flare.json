@@ -1,0 +1,16 @@
+{
+  "name": "refuse-rounds-under-a-short-flare",
+  "script": "eval/scripts/refuse-rounds-under-a-short-flare.js",
+  "why": "A blend that really runs into itself, beside the ones that only seemed to: the ledge under this cap is met by the same corner patch as in rounds-under-a-flared-cap, and the flare is too short for the round above it and the patch below it. Read off the refused shape's own mesh, with no help from the check, one face passes 0.076 mm through another in 784 places; at 0.7 mm there are none. The largest radius that builds is 1.26 to 1.3 times the flare's height at 0.4, 0.6, 0.8 and 1 mm alike, as a limit set by the shape must be. The check names the first crossing it meets, and which one comes first differs between builds of one kernel, so the case asks only that it found several. If this passes, the check has been weakened.",
+  "brep": {
+    "timeout_s": 40.0,
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "fillets 24 edge(s) by 1 mm",
+        "runs into itself",
+        "such places"
+      ]
+    }
+  }
+}

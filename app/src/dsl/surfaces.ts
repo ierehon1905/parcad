@@ -1,3 +1,5 @@
+import { drawnOn, refuseNamedPoints, strayKeys } from "./drawing-plane";
+import { type Frame } from "./frames";
 import { checkSection, type SectionEntry } from "./section";
 import { Shape } from "./shape";
 import { helixSpine, splineSpine, type HelixPath, type PathPoint, type SplinePath } from "./sweeps";
@@ -76,6 +78,7 @@ function curveOptions(options: object, allowed: string[], fn: string) {
  *
  * - The curve is open unless `closed: true` (see `CurveOptions`).
  * - The normal is to the right of the curve's travel, seen from +Z.
+ * - `on` is the plane the curve is drawn on, as in `extrude`.
  * - A surface has area and free edges, no volume; `.thicken(t)` makes it a
  *   solid.
  *
@@ -84,14 +87,21 @@ function curveOptions(options: object, allowed: string[], fn: string) {
  *     return surfaceExtrude([[0, 0], [30, 0], [30, 20]], 40);
  * @example surfaceExtrude([[0, 0], { spline: [[10, 6], [20, -6]] }, [30, 0]], 40)  // a wavy sheet
  */
-export function surfaceExtrude(curve: SectionEntry[], height: number, options: CurveOptions = {}): Shape {
-  curveOptions(options, ["closed"], "surfaceExtrude");
+export function surfaceExtrude(
+  curve: SectionEntry[],
+  height: number,
+  options: CurveOptions & { on?: "XY" | "XZ" | "YZ" | Frame } = {},
+): Shape {
+  const stray = strayKeys(options, ["on", "closed"], "surfaceExtrude");
+  if (stray) throw new Error(stray);
   const closed = options.closed ?? false;
+  refuseNamedPoints(curve, options.on, "a surfaceExtrude curve");
   const drawn = checkCurve(curve, closed, "surfaceExtrude curve");
   if (!(typeof height === "number" && Number.isFinite(height) && height > 0)) {
     throw new Error(`surfaceExtrude height is a positive length in mm; got ${JSON.stringify(height)}`);
   }
-  return new Shape(() => ({ op: "surface_extrude", curve: drawn, ...(closed ? { closed } : {}), height }), []);
+  const sheet = new Shape(() => ({ op: "surface_extrude", curve: drawn, ...(closed ? { closed } : {}), height }), []);
+  return drawnOn(sheet, options.on, "surfaceExtrude");
 }
 
 /**

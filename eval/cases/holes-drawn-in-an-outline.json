@@ -1,0 +1,228 @@
+{
+  "name": "holes-drawn-in-an-outline",
+  "script": "eval/scripts/holes-drawn-in-an-outline.js",
+  "why": "Holes no cut made, drawn in an `extrude({ outer, holes })`: a D-bore, a slot and a round bore in a panel standing on XZ, and a square hole in a ramp 30° off the bed. The D-bore is 5.7 by 6.2 along y, as drawn, and the slot no check reads is named. The shafts are a group, held to the panel by one check: the D-shaft stands 0.1 mm off its hole all round, and the keyed one 0.1 mm off a round hole wide enough for its key, 1.67 mm at the widest, so the check fails at that pair and names it. The square bar fits its slanted hole, which no `holes` check could read.",
+  "brep": {
+    "size": [
+      100.0,
+      89.49,
+      30.0
+    ],
+    "volume_mm3": 33327.343,
+    "area_mm2": 14455.2,
+    "triangles": 1236,
+    "bodies": 5,
+    "voids": 0,
+    "stands_on_mm2": 800.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 40,
+    "edges": 180,
+    "curves": 86,
+    "tangent_curves": 4,
+    "requires": [
+      "part-checks",
+      "request-checks",
+      "hole-sections",
+      "widest-gap",
+      "body-groups",
+      "section-curves",
+      "extrude-holes"
+    ],
+    "openings": [],
+    "named_bodies": {
+      "bar": {
+        "size": [
+          8.0,
+          18.928,
+          24.785
+        ],
+        "volume_mm3": 1536.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "d_shaft": {
+        "size": [
+          5.996,
+          30.0,
+          5.495
+        ],
+        "volume_mm3": 814.468,
+        "faces": 4,
+        "edges": 12,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "keyed_shaft": {
+        "size": [
+          9.997,
+          30.0,
+          11.4
+        ],
+        "volume_mm3": 2489.039,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "panel": {
+        "size": [
+          100.0,
+          8.0,
+          30.0
+        ],
+        "volume_mm3": 21691.276,
+        "faces": 14,
+        "edges": 72,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "ramp": {
+        "size": [
+          40.0,
+          28.981,
+          20.196
+        ],
+        "volume_mm3": 6796.56,
+        "faces": 10,
+        "edges": 48,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "bar/d_shaft": {
+        "verdict": "clear",
+        "clearance_mm": 45.941,
+        "interference_mm3": 0.0
+      },
+      "bar/keyed_shaft": {
+        "verdict": "clear",
+        "clearance_mm": 44.7,
+        "interference_mm3": 0.0
+      },
+      "d_shaft/keyed_shaft": {
+        "verdict": "clear",
+        "clearance_mm": 62.0,
+        "interference_mm3": 0.0
+      },
+      "panel/bar": {
+        "verdict": "clear",
+        "clearance_mm": 46.536,
+        "interference_mm3": 0.0
+      },
+      "panel/d_shaft": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.1
+      },
+      "panel/keyed_shaft": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 1.674
+      },
+      "panel/ramp": {
+        "verdict": "clear",
+        "clearance_mm": 41.51,
+        "interference_mm3": 0.0
+      },
+      "ramp/bar": {
+        "verdict": "clear",
+        "clearance_mm": 0.1,
+        "interference_mm3": 0.0,
+        "loosest_mm": 0.1
+      },
+      "ramp/d_shaft": {
+        "verdict": "clear",
+        "clearance_mm": 33.078,
+        "interference_mm3": 0.0
+      },
+      "ramp/keyed_shaft": {
+        "verdict": "clear",
+        "clearance_mm": 32.358,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 2,
+      "failed": [
+        {
+          "check": "clear panel↔shafts atLeast 0.05 atMost 0.2",
+          "measured_mm": 1.674
+        }
+      ]
+    },
+    "overhang": {
+      "bar": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 64.0,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0,
+        "support_mm3": 110.851
+      },
+      "d_shaft": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 131.078,
+        "bed_mm2": 10.218,
+        "faces": 1,
+        "bridges": 0
+      },
+      "keyed_shaft": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 235.542,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0
+      },
+      "panel": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 312.633,
+        "bed_mm2": 800.0,
+        "faces": 6,
+        "bridges": 1,
+        "split_mm2": 152.634,
+        "split_pieces": 2,
+        "split_joint_mm2": 511.672,
+        "teardrop_mm2": 228.793
+      },
+      "ramp": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 1132.76,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0,
+        "support_mm3": 7357.492
+      }
+    }
+  }
+}

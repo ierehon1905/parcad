@@ -74,13 +74,13 @@ pub(crate) mod ffi {
         fn is_deleted(self: Pin<&mut ParcadEdgeTreatment>, original: &TopoDS_Shape) -> bool;
 
         fn parcad_unify_with_history(shape: &TopoDS_Shape) -> UniquePtr<ParcadUnify>;
+        fn settled(self: Pin<&mut ParcadUnify>, input: &TopoDS_Shape);
+        fn build(self: Pin<&mut ParcadUnify>);
         fn result(self: &ParcadUnify) -> &TopoDS_Shape;
         fn modified(
             self: &ParcadUnify,
             original: &TopoDS_Shape,
         ) -> UniquePtr<CxxVector<TopoDS_Shape>>;
         fn is_deleted(self: &ParcadUnify, original: &TopoDS_Shape) -> bool;
-
-        fn parcad_tidy_faces_of(shape: &TopoDS_Shape) -> UniquePtr<TopoDS_Shape>;
     }
 }

@@ -1,0 +1,182 @@
+Say so when memory runs out.
+
+What it fixes
+  Standard::AllocateOptimal and AllocateAligned handed a null pointer on where there was no
+  memory, and nobody who calls them looks: NCollection_DynamicArray, NCollection_IncAllocator,
+  the strings and the maps all wrote to it. A process with a limit on its memory
+  died there of a segmentation fault, in a boolean or in the mesh, wherever it stood.
+  Allocate and Reallocate threw Standard_OutOfMemory, and now all four do.
+  Before that each asks the program's own handler, std::set_new_handler, as operator new
+  does. A program that would rather end than go on with half an algorithm sets one: much
+  of the kernel catches Standard_Failure and carries on without what it was making.
+  Nothing asked for, zero bytes, is no failure.
+
+How it was measured
+  Two fluted lofts crossed, on x86-64 Linux under RLIMIT_DATA: built with 600 MB, and a
+  segmentation fault with 450 (meshing), 380 and 340 (the union). The test
+  a_build_past_its_memory_cap_says_so in crates/parcad-occt/src/resident.rs holds it.
+
+Upstream status: not yet reported.
+
+--- a/src/FoundationClasses/TKernel/Standard/Standard.cxx
++++ b/src/FoundationClasses/TKernel/Standard/Standard.cxx
+@@ -16,6 +16,7 @@
+ #include <Standard_OutOfMemory.hxx>
+ 
+ #include <cstdlib>
++#include <new>
+ 
+ #if (defined(_WIN32) || defined(__WIN32__))
+   #include <windows.h>
+@@ -47,7 +48,31 @@
+     Standard::AllocatorType::NATIVE;
+ #endif
+   return aType;
++}
++
++#ifndef OCCT_MMGT_OPT_FLEXIBLE
++//! What theTake returns, by the rule of operator new: where there is no memory the handler of the
++//! program (std::set_new_handler) is called and theTake asked again, and with no handler it throws.
++//! Nothing asked for is no failure, whatever theTake returns.
++template <typename TakerType>
++static void* takeOrThrow(const size_t theSize, const char* theFailure, const TakerType& theTake)
++{
++  for (;;)
++  {
++    void* aPtr = theTake();
++    if (aPtr != nullptr || theSize == 0)
++    {
++      return aPtr;
++    }
++    const std::new_handler aHandler = std::get_new_handler();
++    if (aHandler == nullptr)
++    {
++      throw Standard_OutOfMemory(theFailure);
++    }
++    aHandler();
++  }
+ }
++#endif
+ } // namespace
+ 
+ #ifdef OCCT_MMGT_OPT_JEMALLOC
+@@ -372,23 +397,16 @@
+ {
+ #ifdef OCCT_MMGT_OPT_FLEXIBLE
+   return Standard_MMgrFactory::GetMMgr()->Allocate(theSize);
+-#elif defined OCCT_MMGT_OPT_JEMALLOC
+-  void* aPtr = je_calloc(theSize, sizeof(char));
+-  if (!aPtr)
+-    throw Standard_OutOfMemory("Standard_MMgrRaw::Allocate(): malloc failed");
+-  return aPtr;
+-#elif defined OCCT_MMGT_OPT_TBB
+-  void* aPtr = scalable_calloc(theSize, sizeof(char));
+-  if (!aPtr)
+-    throw Standard_OutOfMemory("Standard_MMgrRaw::Allocate(): malloc failed");
+-  return aPtr;
+-#else
+-  void* aPtr = calloc(theSize, sizeof(char));
+-  if (!aPtr)
+-  {
+-    throw Standard_OutOfMemory("Standard_MMgrRaw::Allocate(): malloc failed");
+-  }
+-  return aPtr;
++#else
++  return takeOrThrow(theSize, "Standard_MMgrRaw::Allocate(): malloc failed", [theSize]() {
++  #if defined OCCT_MMGT_OPT_JEMALLOC
++    return je_calloc(theSize, sizeof(char));
++  #elif defined OCCT_MMGT_OPT_TBB
++    return scalable_calloc(theSize, sizeof(char));
++  #else
++    return calloc(theSize, sizeof(char));
++  #endif
++  });
+ #endif // OCCT_MMGT_OPT_FLEXIBLE
+ }
+ 
+@@ -398,12 +416,16 @@
+ {
+ #ifdef OCCT_MMGT_OPT_FLEXIBLE
+   return Standard_MMgrFactory::GetMMgr()->Allocate(theSize);
+-#elif defined OCCT_MMGT_OPT_JEMALLOC
+-  return je_malloc(theSize);
+-#elif defined OCCT_MMGT_OPT_TBB
+-  return scalable_malloc(theSize);
+ #else
+-  return malloc(theSize);
++  return takeOrThrow(theSize, "Standard::AllocateOptimal(): malloc failed", [theSize]() {
++  #if defined OCCT_MMGT_OPT_JEMALLOC
++    return je_malloc(theSize);
++  #elif defined OCCT_MMGT_OPT_TBB
++    return scalable_malloc(theSize);
++  #else
++    return malloc(theSize);
++  #endif
++  });
+ #endif
+ }
+ 
+@@ -431,23 +453,18 @@
+   // in order to do that we would need using memset..
+ #ifdef OCCT_MMGT_OPT_FLEXIBLE
+   return Standard_MMgrFactory::GetMMgr()->Reallocate(theStorage, theSize);
+-#elif defined OCCT_MMGT_OPT_JEMALLOC
+-  void* aNewStorage = (void*)je_realloc(theStorage, theSize);
+-  if (!aNewStorage)
+-    throw Standard_OutOfMemory("Standard_MMgrRaw::Reallocate(): realloc failed");
+-  return aNewStorage;
+-#elif defined OCCT_MMGT_OPT_TBB
+-  void* aNewStorage = (void*)scalable_realloc(theStorage, theSize);
+-  if (!aNewStorage)
+-    throw Standard_OutOfMemory("Standard_MMgrRaw::Reallocate(): realloc failed");
+-  return aNewStorage;
+ #else
+-  void* aNewStorage = (void*)realloc(theStorage, theSize);
+-  if (!aNewStorage)
+-  {
+-    throw Standard_OutOfMemory("Standard_MMgrRaw::Reallocate(): realloc failed");
+-  }
+-  return aNewStorage;
++  return takeOrThrow(theSize,
++                     "Standard_MMgrRaw::Reallocate(): realloc failed",
++                     [theStorage, theSize]() {
++  #if defined OCCT_MMGT_OPT_JEMALLOC
++                       return je_realloc(theStorage, theSize);
++  #elif defined OCCT_MMGT_OPT_TBB
++                       return scalable_realloc(theStorage, theSize);
++  #else
++                       return realloc(theStorage, theSize);
++  #endif
++                     });
+ #endif
+ }
+ 
+@@ -464,7 +481,7 @@
+ 
+ //=================================================================================================
+ 
+-void* Standard::AllocateAligned(const size_t theSize, const size_t theAlign)
++static void* takeAligned(const size_t theSize, const size_t theAlign)
+ {
+ #ifdef OCCT_MMGT_OPT_JEMALLOC
+   return je_aligned_alloc(theAlign, theSize);
+@@ -491,6 +508,19 @@
+ 
+ //=================================================================================================
+ 
++void* Standard::AllocateAligned(const size_t theSize, const size_t theAlign)
++{
++#ifdef OCCT_MMGT_OPT_FLEXIBLE
++  return takeAligned(theSize, theAlign);
++#else
++  return takeOrThrow(theSize, "Standard::AllocateAligned(): malloc failed", [theSize, theAlign]() {
++    return takeAligned(theSize, theAlign);
++  });
++#endif
++}
++
++//=================================================================================================
++
+ void Standard::FreeAligned(void* thePtrAligned)
+ {
+ #ifdef OCCT_MMGT_OPT_JEMALLOC

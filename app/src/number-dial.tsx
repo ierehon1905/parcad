@@ -30,6 +30,7 @@ import { Decoration, EditorView, WidgetType, keymap } from "@codemirror/view";
 import { render } from "preact";
 
 import { beginDrag } from "./drag";
+import { byHand } from "./editor-marks";
 import { tip } from "./ui/tooltip";
 
 /** The literal being dialled, as a document range. */
@@ -138,6 +139,7 @@ function step(view: EditorView, by: number): boolean {
   if (next === undefined) return false;
   view.dispatch({
     changes: { from: dial.from, to: dial.to, insert: next },
+    annotations: byHand.of(true),
     scrollIntoView: true,
   });
   return true;

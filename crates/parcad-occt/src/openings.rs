@@ -1,5 +1,5 @@
 //! Every opening of a finished body, holes and pockets of any section, and
-//! what each measures: docs/PERCEPTION.md §49.
+//! what each measures: docs/PERCEPTION.md §54.
 //!
 //! An opening is what a face is missing: a loop of edges inside a face whose
 //! far side turns into the material. The faces past that loop, up to the next
@@ -16,12 +16,12 @@ mod rings;
 mod section;
 mod standing;
 
-pub use standing::Found;
+pub use standing::{with_what_stands_in, Opened, PairsHeld};
 
 use crate::perceive::Body;
 use crate::protocol::{FaceSummary, OpeningMeasure};
 use glam::{DVec2, DVec3};
-use opencascade::inspect::{EdgeAdjacentFace, EdgeFaceMap, SurfaceType};
+use opencascade::inspect::{CurveType, EdgeAdjacentFace, EdgeFaceMap, SurfaceType};
 use opencascade::primitives::{Edge, Face, PointState, SolidProbe};
 use bulges::{clear_of, Bulging, BULGE_MM};
 use section::{calipers, circle_through, ribbed_round, round_section, to_segment, widest_bar, within, Hull, Segment, CHORD_MM, RIM_MM, ROUND_MM};
@@ -237,6 +237,12 @@ impl<'a> Skin<'a> {
         !matches!(self.summaries[face].surface.kind.as_str(), "plane" | "cylinder" | "cone" | "sphere" | "torus")
     }
 
+    /// Whether a curve of no closed form bounds `face`: a tapered hole's rim in a dome.
+    fn has_free_rim(&self, face: usize) -> bool {
+        let is_free = |edge: &usize| self.map.edge(*edge).curve_info().is_some_and(|info| !matches!(info.kind, CurveType::Line | CurveType::Circle));
+        self.of_face[face].iter().any(is_free)
+    }
+
     /// Whether `face` is a flat across `axis`, one scaled out of its plane's kind too.
     fn is_square_to(&self, face: usize, axis: DVec3) -> bool {
         let surface = &self.summaries[face].surface;
@@ -415,9 +421,9 @@ impl Onward<'_> {
     }
 }
 
-/// Every opening of `body`, in the order of the faces their mouths are in.
-/// `first_face` is the body's first face in the part's numbering.
-pub fn openings(body: &Body, summaries: &[FaceSummary], first_face: usize) -> Vec<OpeningMeasure> {
+/// Every opening of `body`, in the order of the faces their mouths are in,
+/// their walls numbered from the body's own first face.
+pub fn openings(body: &Body, summaries: &[FaceSummary]) -> Vec<OpeningMeasure> {
     let faces: Vec<Face> = body.shape.faces().collect();
     if body.surface || faces.len() != summaries.len() {
         return Vec::new();
@@ -494,7 +500,7 @@ pub fn openings(body: &Body, summaries: &[FaceSummary], first_face: usize) -> Ve
         let bulging: Vec<Bulging> = walls
             .iter()
             .filter(|&f| skin.summaries[*f].surface.kind != "plane" && !along.contains(f))
-            .map(|&f| Bulging::of(&faces[f], skin.is_free_form(f)))
+            .map(|&f| Bulging::of(&faces[f], skin.is_free_form(f) || skin.has_free_rim(f)))
             .collect();
         let faces_the_mouth = |normal: DVec3| normal.dot(axis).abs() >= FLOOR_LEAN * normal.length();
         // The largest bar that gets as far as `foot`.
@@ -564,7 +570,7 @@ pub fn openings(body: &Body, summaries: &[FaceSummary], first_face: usize) -> Ve
         };
         let place = its_own_circle(&skin, &along, axis, across).map_or(middle, flat);
         let leading = axis.to_array().into_iter().fold(0.0_f64, |best, c| if c.abs() > best.abs() { c } else { best });
-        let mut numbers: Vec<u32> = walls.iter().map(|&f| (first_face + f) as u32).collect();
+        let mut numbers: Vec<u32> = walls.iter().map(|&f| f as u32).collect();
         numbers.sort_unstable();
         let opening = (
             of,

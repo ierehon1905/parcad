@@ -1,10 +1,11 @@
 /**
  * Wiring: editor -> DSL -> intent graph -> Rust core -> viewport.
  *
- * The script runs here in the webview rather than in an embedded interpreter,
- * because the webview already has a very good JavaScript engine and the script
- * does no geometry — it only builds a graph. Everything expensive happens in
- * Rust.
+ * The script runs in the webview (`part-run.ts`) rather than in an embedded
+ * interpreter, because the webview already has a very good JavaScript engine
+ * and the script does no geometry — it only builds a graph. Everything
+ * expensive happens in Rust. In a page signed in to an account it runs apart
+ * from the page, since the script may be a stranger's (`part-apart.ts`).
  *
  * This file is the machinery, and it is deliberately not components. The
  * evaluation cycle is a small state machine with a debounce, an in-flight
@@ -17,62 +18,38 @@
 import { isolateHistory } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { batch } from "@preact/signals";
+import * as arriving from "./arriving";
 import * as backend from "./backend";
-import * as dsl from "./dsl";
-import { Shape } from "./dsl";
+import { boundsOf, geometryOf } from "./drawable";
+import type * as dsl from "./dsl";
 import { setTreatmentHover } from "./editor-marks";
 import { verticesFromEdges } from "./entities";
 import { formatSource } from "./format";
-import { readFile as readModule } from "./modules";
+import { fontKey, runPart, type FontAsked, type FontSource, type PartSource, type RanPart } from "./part-run";
 import * as projectFiles from "./project-files";
 import { describeProjects, label as projectLabel, partAt, projectSourceOf } from "./projects";
 import { instrumentTreatmentCalls, sourceOffset, treatmentAtCursor, treatmentCallRange } from "./source-link";
-import { shortestUniqueSelector } from "./shortest-selector";
 import * as S from "./state";
 import { store, stored } from "./store";
 import type { EdgeCurve, Evaluated, TargetPreview } from "./state";
+import { count, countFailure } from "./usage";
 import * as variants from "./variant-sweep";
 import type { Shown } from "./backend";
-import { bodySpans, type Geometry } from "./viewport";
+import type { Geometry } from "./viewport";
 
 /** Whether the camera has been framed on this part yet. */
 let framed = false;
-/**
- * Which part the geometry currently on screen belongs to.
- *
- * A failed build deliberately leaves the last good part rendered, so a broken
- * keystroke does not blank the viewport. That is only defensible while the
- * geometry is still *this* part's: if the first build after opening another one
- * fails, everything on screen — the solid, its volume, its watertightness —
- * describes a part the titlebar is no longer naming.
- */
-let shownPath: string | undefined;
 let targetPreviewRequest = 0;
 /** A save is between reading the editor and writing the disk. */
 let saving = false;
 /** A clicked treatment keeps its authored chain visible after pointer-leave. */
 let pinnedTreatment: dsl.TreatmentSource | undefined;
 
-interface BuiltGraph {
-  graph: dsl.Doc;
+interface BuiltGraph extends RanPart {
   source: string;
   /** The modules it was built with, by path. */
   files: Record<string, string>;
-  treatments: dsl.TreatmentSource[];
-  /** For each graph node, the script lines on its creation stack, innermost first. */
-  nodeLines: number[][];
-  /** What the script reported with `note()`; shown as requested, not measured. */
-  notes?: S.EvaluationSnapshot["notes"];
-  /** The variants the part declares, and which one this is. */
-  variants?: dsl.DeclaredVariants;
-  /** The line of the project that made each node. */
-  madeAt: (dsl.FileFrame | undefined)[];
-}
-
-/** The snapshot's bounds in the shape the viewport and the section take. */
-export function boundsOf(snapshot: S.EvaluationSnapshot): S.Bounds {
-  const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
-  return { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
 }
 
 // ------------------------------------------------------------ the eval cycle
@@ -115,6 +92,14 @@ function buildShortly() {
 /** How many edits this window has seen: a build that ends after another began has measured the text before it. */
 let edits = 0;
 
+/** How many times another part was opened: a build that began before the last of them is not of the part now open. */
+let openings = 0;
+
+function leavePart() {
+  openings++;
+  showingShipped = false;
+}
+
 /** The next build shows another variant of the same text, so what is measured of the others stands. */
 let switching = false;
 
@@ -142,6 +127,11 @@ export async function run() {
   }
   running = true;
   dirty = false;
+  const opened = openings;
+  const left = () => opened !== openings;
+  // Kept short once the part is up, since an edit waits for the build before it.
+  const drawnBefore = S.drawnPath.peek() === S.openPath.peek();
+  const first = switching || !drawnBefore;
   if (switching) switching = false;
   else variants.forget();
 
@@ -182,9 +172,14 @@ export async function run() {
       if (variants.chosen.peek() === asked) variants.chosen.value = undefined;
       return buildWithParts(source, files);
     });
+    if (left()) throw new Error("another part was opened");
     nodeLines = built.madeAt;
     variants.declared.value = built.variants;
-    const result = await backend.evaluate<Evaluated>(built.graph, { part: name ?? undefined, source });
+    const asArriving = first && !drawnBefore ? `${viewerId}-${opened}-${edits}` : undefined;
+    const whole = backend.evaluate<Evaluated>(built.graph, { part: name ?? undefined, source, first, arriving: asArriving });
+    if (asArriving) void arriving.bodiesUntil(asArriving, whole, left, discardShownPart);
+    const result = await whole;
+    if (left()) throw new Error("another part was opened");
     // The host measured the graph; the notes came out of the script here.
     if (built.notes) result.snapshot.notes = built.notes;
 
@@ -198,6 +193,8 @@ export async function run() {
     // edit that changed it would be a confident wrong answer.
     resolvedTargets.clear();
     const shown = show(result);
+    // One built before the page was served says nothing of this visitor's own kernel.
+    if (!result.shipped) count("built");
     // The picker's card is a picture of the part as it opens.
     if (name !== null && !result.shipped && S.lastVariant.peek()?.opens !== false) held = { ...shown, source: built.source, files, path: name };
     previewTreatmentAtCursor();
@@ -209,14 +206,17 @@ export async function run() {
     }
     drawn = { result, graph: built.graph, notes: built.notes };
   } catch (e) {
-    e = e instanceof Error ? new Error(locateNodes(e.message)) : e;
-    showError(e);
-    const of = asked ?? variants.declared.peek()?.default;
-    if (of !== undefined && textBuilt === edits) variants.keep(of, { error: e instanceof Error ? e.message : String(e) });
-    const still = S.lastVariant.peek()?.name;
-    S.setStatus(shownPath === undefined ? "failed" : `failed · showing ${still === undefined || still === of ? "the last part that built" : `${still}, the last that built`}`, "failed");
-    if (revision !== undefined) {
-      report({ id: viewerId, revision, built: false, error: e instanceof Error ? e.message : String(e) });
+    if (!left()) {
+      e = e instanceof Error ? new Error(locateNodes(e.message)) : e;
+      countFailure(e, () => edits);
+      showError(e);
+      const of = asked ?? variants.declared.peek()?.default;
+      if (of !== undefined && textBuilt === edits) variants.keep(of, { error: e instanceof Error ? e.message : String(e) });
+      const still = S.lastVariant.peek()?.name;
+      S.setStatus(S.drawnPath.value === undefined ? "failed" : `failed · showing ${still === undefined || still === of ? "the last part that built" : `${still}, the last that built`}`, "failed");
+      if (revision !== undefined) {
+        report({ id: viewerId, revision, built: false, error: e instanceof Error ? e.message : String(e) });
+      }
     }
   }
   try {
@@ -259,88 +259,37 @@ async function quietEnough(): Promise<void> {
  * no longer on screen.
  */
 async function measureRest(result: Evaluated, graph: dsl.Doc, notes: BuiltGraph["notes"]) {
-  const drawing = drawings;
-  let ms = 0;
-  while (S.measuring.value.length && !dirty && drawing === drawings) {
+  const [drawing, opened] = [drawings, openings];
+  const movedOn = () => dirty || drawing !== drawings || opened !== openings;
+  while (S.measuring.value.length && !movedOn()) {
     let step: S.Measuring;
     try {
       step = await backend.measure<S.Measuring>(graph);
     } catch (e) {
-      if (dirty || drawing !== drawings) return;
+      if (movedOn()) return;
       // Measuring the bodies is where a mesh that is not the solid is refused, and it is on screen.
       const refused = S.measuring.value[0]?.field === "volume_mm3";
       if (refused) discardShownPart();
       showError(e instanceof Error ? new Error(locateNodes(e.message)) : e);
-      S.setStatus(refused ? "failed" : `built in ${result.snapshot.kernel_ms} ms · could not measure the rest`, "failed");
+      S.setStatus(refused ? "failed" : "built, but could not measure the rest", "failed");
       return;
     }
-    if (dirty || drawing !== drawings) return;
-    ms += step.ms;
+    if (movedOn()) return;
     if (notes) step.snapshot.notes = notes;
     S.snapshot.value = step.snapshot;
     S.measuring.value = step.measuring ?? [];
-    S.setStatus(reportOf(result, ms), S.measuring.value.length ? "busy" : "");
+    S.setStatus(reportOf(result), S.measuring.value.length ? "busy" : "");
   }
-}
-
-/** An evaluation's mesh in the shape the viewport draws. */
-export function geometryOf(result: Evaluated): Geometry {
-  const faces = result.faces;
-  return {
-    positions: new Float32Array(result.positions),
-    normals: new Float32Array(result.normals),
-    indices: new Uint32Array(result.indices),
-    edges: result.edges,
-    faceRuns: result.face_runs,
-    faceMaterials: faces?.map((face) => face.material),
-    bodies:
-      result.snapshot.named_bodies && result.face_runs && faces
-        ? bodySpans(result.face_runs, (face) => faces[face]?.body)
-        : undefined,
-  };
-}
-
-/** A saved part the script imported, as reading it last answered: its part.js and the files beside it. */
-type PartSource = { source: string; files: Record<string, string> } | { error: string };
-
-/** Each file's rewrite (`modules.ts`), by its path and text, so only the file just typed in is read again. */
-const bodies = new Map<string, string>();
-function moduleBody(file: string, source: string, isModule: boolean): string {
-  const key = `${isModule}\0${file}\0${source}`;
-  let body = bodies.get(key);
-  if (body === undefined) {
-    if (bodies.size > 256) bodies.clear();
-    body = readModule(file, source, isModule).body;
-    bodies.set(key, body);
-  }
-  return body;
-}
-
-/** Thrown by the reader for a part not fetched yet: not an `Error`, so no layer of the DSL wraps it. */
-class PartNotLoaded {
-  constructor(readonly name: string) {}
 }
 
 /** The parts the last build imported, read again before the next so an edit to one shows. */
 let importedParts: string[] = [];
 
-/** A font a build asked for: the file, the imported part whose folder it is in (none for the open part's), and every character asked. */
-type FontAsked = { file: string; part: string | undefined; characters: string };
-/** A font as the host last answered for the characters asked. */
-type FontSource = FontAsked & ({ table: dsl.FontTable } | { error: string });
-
-/** Thrown by the font reader for characters not fetched yet, as {@link PartNotLoaded} is for a part. */
-class FontNotLoaded {
-  constructor(readonly asked: FontAsked) {}
-}
-
 /** The fonts the last build read, read again before the next so a replaced file shows. */
 let readFonts: FontAsked[] = [];
 
-const fontKey = (file: string, part: string | undefined) => `${part ?? ""}\n${file}`;
-
 /**
- * {@link buildGraph}, with every part it imports and every font it lays out
+ * {@link runPart}, with every part it imports and every font it lays out
  * read from the host first. A part's script runs synchronously and the host
  * answers asynchronously, so a part first imported by this build — or a font
  * asked for characters not fetched yet — stops it, is fetched, and the build
@@ -364,133 +313,32 @@ async function buildWithParts(source: string, files: Record<string, string> = {}
       (e) => [key, { ...asked, error: e instanceof Error ? e.message : String(e) }],
     );
   };
+  const executable = instrumentTreatmentCalls(projectFiles.partState(), source);
+  const part = S.openPath.peek();
   const [parts, fonts] = await Promise.all([
     Promise.all(importedParts.map(read)).then((read) => new Map(read)),
     Promise.all(readFonts.map(readFont)).then((read) => new Map(read)),
   ]);
   for (;;) {
-    const used = new Set<string>();
-    const usedFonts = new Map<string, FontAsked>();
-    dsl.__parcadReadPartsWith((name) => {
-      const part = parts.get(name);
-      if (!part) throw new PartNotLoaded(name);
-      used.add(name);
-      if ("error" in part) throw new Error(`importPart(${JSON.stringify(name)}): ${part.error}`);
-      return part.source;
-    }, { ...dsl });
-    dsl.__parcadReadFilesWith({
-      read: (part, file) => {
-        const held = part === undefined ? files : (() => {
-          const imported = parts.get(part);
-          return imported && "files" in imported ? imported.files : {};
-        })();
-        if (file in held) return held[file];
-        const others = Object.keys(held);
-        throw new Error(`there is no ${file} in ${part ?? "this part"}${others.length ? `; its files are ${others.join(", ")}` : ""}`);
-      },
-      body: (_part, file, text, isModule) => moduleBody(file, text, isModule),
-    });
-    dsl.__parcadReadFontsWith((file, characters, part) => {
-      const key = fontKey(file, part);
-      const font = fonts.get(key);
-      if (!font || [...characters].some((ch) => !font.characters.includes(ch))) {
-        throw new FontNotLoaded({ file, part, characters: [...new Set((font?.characters ?? "") + characters)].join("") });
-      }
-      usedFonts.set(key, { file, part, characters: font.characters });
-      if ("error" in font) throw new Error(font.error);
-      return font.table;
-    });
-    try {
-      const built = buildGraph(source, files, variant);
-      importedParts = [...used];
-      readFonts = [...usedFonts.values()];
-      return built;
-    } catch (e) {
-      if (e instanceof FontNotLoaded) {
-        const [key, font] = await readFont(e.asked);
-        fonts.set(key, font);
-        continue;
-      }
-      if (!(e instanceof PartNotLoaded)) throw e;
-      const [name, part] = await read(e.name);
-      parts.set(name, part);
+    const request = { source, executable, files, variant, parts: [...parts], fonts: [...fonts.values()] };
+    const reply = backend.scriptsRunApart ? await (await import("./part-apart")).runApart(part, request) : runPart(request);
+    if ("wantsPart" in reply) {
+      parts.set(...(await read(reply.wantsPart)));
+    } else if ("wantsFont" in reply) {
+      fonts.set(...(await readFont(reply.wantsFont)));
+    } else if ("failed" in reply) {
+      S.failedFile.value = reply.file;
+      throw new Error(reply.failed);
+    } else {
+      importedParts = reply.partsRead;
+      readFonts = reply.fontsRead;
+      return { ...reply.built, source, files };
     }
   }
-}
-
-/**
- * Run a script and flatten what it returns.
- *
- * The DSL is injected as named parameters rather than as globals, so a script
- * cannot accidentally depend on anything the page happens to have lying around.
- */
-function buildGraph(source: string, files: Record<string, string> = {}, variant?: string): BuiltGraph {
-  const api = { ...dsl } as Record<string, unknown>;
-  const names = Object.keys(api);
-
-  let fn: (...args: unknown[]) => unknown;
-  try {
-    const executable = instrumentTreatmentCalls(projectFiles.partState(), source);
-    fn = dsl.__parcadCompile(names, dsl.__parcadPartBody(dsl.__parcadFileBody(undefined, "part.js", executable)), undefined, "part.js");
-  } catch (e) {
-    throw atLine("the script did not parse", e, source);
-  }
-  const [label] = dsl.__parcadLabelledPartKeys(source);
-  if (label) throw new Error(label.message);
-
-  const { graph, treatments, stacks } = dsl.__parcadRunPart(() => {
-    dsl.__parcadTakeNotes();
-    let result: unknown;
-    try {
-      result = fn(...names.map((n) => api[n]));
-    } catch (e) {
-      if (e instanceof PartNotLoaded || e instanceof FontNotLoaded || dsl.__parcadRunsAgain(e)) throw e;
-      // A part's own `const clearance` hides parcad's above it too, which the engine's words never say.
-      const shadowed = e instanceof ReferenceError ? dsl.__parcadShadowedBuiltins(source, names) : [];
-      if (shadowed.length) {
-        const named = new Error(dsl.__parcadShadowedBuiltinMessage(shadowed, (e as Error).message));
-        named.stack = (e as Error).stack;
-        throw atLine("the script threw", named, source);
-      }
-      throw atLine("the script threw", e, source);
-    }
-    if (!(result instanceof Shape) && (typeof result !== "object" || result === null)) {
-      throw new Error(
-        "the script must return a shape, or an object of named shapes for a part in several bodies.\n" +
-          "End it with something like:  return body.cut(hole)   or   return { base, lid }",
-      );
-    }
-    const treatments: dsl.TreatmentSource[] = [];
-    const stacks: (string | undefined)[] = [];
-    return { graph: dsl.build(result as dsl.Part, treatments, stacks), treatments, stacks };
-  }, undefined, variant);
-  const declared = dsl.__parcadTakeVariants();
-  // The made-by marks read every file's lines, as keys of this build's files;
-  // a kernel refusal names a line of whichever file made the node.
-  const frames = stacks.map((stack) => dsl.__parcadFrames(stack).filter((frame) => frame.part === undefined));
-  const order = ["part.js", ...Object.keys(files).sort()];
-  const keyOf = (frame: dsl.FileFrame) => {
-    const index = order.indexOf(frame.file);
-    return index < 0 ? undefined : index * 1_000_000 + frame.line;
-  };
-  const everyLine = frames.map((own) => own.map(keyOf).filter((key): key is number => key !== undefined));
-  const taken = dsl.__parcadTakeNotes();
-  const notes =
-    taken.values.length || taken.dropped
-      ? { source: "from the script, not measured" as const, values: taken.values, ...(taken.dropped && { dropped: taken.dropped }) }
-      : undefined;
-  return { graph, source, files, treatments, nodeLines: everyLine, notes, variants: declared, madeAt: frames.map((own) => own[0]) };
 }
 
 /** The line of the project that made each node of the graph on screen, or being put there. */
 let nodeLines: (dsl.FileFrame | undefined)[] = [];
-
-/** A failure at a line of part.js or of another file of the project, whose tab is then marked. */
-function atLine(what: string, e: unknown, source: string): Error {
-  const failure = dsl.__parcadFailure(what, e, source);
-  S.failedFile.value = failure.file;
-  return new Error(failure.message);
-}
 
 /** Name the line beside each `node N (label)` in a kernel refusal, and its file when it is not part.js. */
 function locateNodes(message: string): string {
@@ -505,12 +353,11 @@ function locateNodes(message: string): string {
 /** Whether the viewport is drawing a build that travelled with the page. */
 let showingShipped = false;
 
-const reportOf = (result: Evaluated, measuredMs = 0) => {
+const reportOf = (result: Evaluated) => {
   if (result.shipped) return "built before this page was served, rebuilding it here";
-  const built = `built in ${result.snapshot.kernel_ms} ms`;
   const next = S.measuring.value[0];
-  if (next) return `${built} · ${measuringLabel(next)}`;
-  return measuredMs ? `${built} · measured in ${measuredMs} ms` : built;
+  // A part that is built and measured is on screen, and needs no words for it.
+  return next ? measuringLabel(next) : "";
 };
 
 /** What the status line says is being measured. */
@@ -552,13 +399,18 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
   showingShipped = result.shipped === true;
   const snapshot = result.snapshot;
   S.measuring.value = result.measuring ?? [];
-  if (shownPath !== S.openPath.value) {
+  if (S.drawnPath.value !== S.openPath.value) {
     // Another part is looked at as a photo too; the bed was the last one's.
     [S.hiddenBodies.value, S.view.value] = [hiddenIn(S.openPath.value), S.printView.peek() ? "model" : S.view.peek()];
     focusBodies([]);
   }
-  shownPath = S.openPath.value;
-  S.snapshot.value = snapshot;
+  const longestBefore = S.drawnPath.value === S.openPath.value ? (S.longestBuildMs.peek() ?? 0) : 0;
+  // Together: between the two, the last part's numbers would stand under this one's name.
+  batch(() => {
+    S.longestBuildMs.value = Math.max(longestBefore, snapshot.kernel_ms);
+    S.drawnPath.value = S.openPath.value;
+    S.snapshot.value = snapshot;
+  });
   const edges = result.edges;
   S.visibleEdges.value = edges;
   S.visibleVertices.value = verticesFromEdges(edges);
@@ -570,10 +422,8 @@ function show(result: Evaluated): { geometry: Geometry; bounds: S.Bounds } {
 
   // Frame once, then leave the camera alone — nothing is more irritating than a
   // view that resets itself every time you change a number.
-  if (!framed) {
-    S.viewportRef.current?.frameAll(bounds);
-    framed = true;
-  }
+  if (!framed && !arriving.framedFor(bounds)) S.viewportRef.current?.frameAll(bounds);
+  framed = true;
 
   // The plane's travel is the part's own extent, so the section covers exactly
   // the cuts that can show anything and no more.
@@ -736,35 +586,6 @@ export function forgetTreatmentPreview() {
   pinnedTreatment = undefined;
 }
 
-// ------------------------------------------------------------- selectors
-
-export function directionLabel(direction: [number, number, number]): string {
-  const components = direction.map(Math.abs);
-  const index = components.indexOf(Math.max(...components));
-  return `|${["X", "Y", "Z"][index]}`;
-}
-
-/**
- * Derive the shortest `>X`, `<Y`, `|Z` conjunction that identifies this
- * currently visible edge.
- */
-export function suggestEdgeSelector(edge: EdgeCurve, all: EdgeCurve[]): string | undefined {
-  return shortestUniqueSelector(edge, all, (e) => e.center, 1e-4, {
-    of: (e) => (e.direction ? alignedAxis(e.direction) : undefined),
-    matches: (candidate, axis) =>
-      candidate.direction !== null && Math.abs(candidate.direction[axis]) >= ALIGNED,
-  });
-}
-
-/** How square to an axis a direction must be before it is called that axis. */
-const ALIGNED = 0.999;
-
-function alignedAxis(direction: [number, number, number]): string | undefined {
-  const components = direction.map(Math.abs);
-  const axis = components.indexOf(Math.max(...components));
-  return components[axis] >= ALIGNED ? `|${["X", "Y", "Z"][axis]}` : undefined;
-}
-
 // ------------------------------------------------------------------ errors
 
 export function showError(e: unknown) {
@@ -775,12 +596,12 @@ export function showError(e: unknown) {
   // describe something the titlebar is no longer naming, and a stale volume
   // presented under a new name is the confident wrong answer this project
   // refuses to give.
-  if (shownPath !== S.openPath.value) discardShownPart();
+  if (S.drawnPath.value !== S.openPath.value) discardShownPart();
 }
 
 /** Drop the rendered part and everything measured from it. */
 function discardShownPart() {
-  shownPath = undefined;
+  S.drawnPath.value = undefined;
   drawings++;
   S.snapshot.value = undefined;
   S.measuring.value = [];
@@ -891,39 +712,13 @@ export async function renewAgentLink(): Promise<void> {
   if (stored(AGENT_OPEN) === "1") await openToAgents();
 }
 
-// ------------------------------------------------------------ updates
-
-const UPDATE_POLL_MS = 6 * 60 * 60 * 1000;
-
-/** Look for a newer app now and every few hours; a failed check stays quiet until the next. */
-export function watchUpdates(): () => void {
-  const poll = async () => {
-    try {
-      const found = await backend.checkForUpdate();
-      if (found && found.version !== dismissedUpdate) S.update.value = found;
-    } catch (e) {
-      console.warn("parcad:", e);
-    }
-  };
-  void poll();
-  const handle = window.setInterval(poll, UPDATE_POLL_MS);
-  return () => window.clearInterval(handle);
-}
-
-let dismissedUpdate: string | undefined;
-
-/** Hide the prompt for this version until the app next starts. */
-export function dismissUpdate(): void {
-  dismissedUpdate = S.update.value?.version;
-  S.update.value = undefined;
-}
-
 // ------------------------------------------------------------ the kernel
 
 /** Follow a kernel that arrives over the network; a no-op when there is a host. */
 export function watchKernel(): () => void {
   const stopLoad = backend.watchKernelLoad((load) => {
     S.kernelLoad.value = load.phase === "ready" ? undefined : load;
+    if (load.phase === "failed") count("kernel_failed");
   });
   // A build that travelled with the page is replaced by this tab's own, unless
   // the reader has moved on to something else in the meantime.
@@ -931,6 +726,7 @@ export function watchKernel(): () => void {
     const result = evaluated as Evaluated;
     if (!showingShipped) return;
     show(result);
+    count("built");
     S.setStatus(reportOf(result));
   });
   return () => {
@@ -972,6 +768,7 @@ export async function openProject(path: string) {
     variants.forgetPart();
     S.savedHereOnly.value = false;
     S.cameAlong.value = 0;
+    S.copyArrived.value = false;
   }
   const { script: source, files } = await backend.readProjectFiles(path);
   if (path === S.openPath.value && projectFiles.partText() === source && projectFiles.sameFiles(projectFiles.moduleTexts(), files)) {
@@ -988,7 +785,12 @@ export async function openProject(path: string) {
     changes: { from: 0, to: editor.state.doc.length, insert: source },
     annotations: Transaction.addToHistory.of(false),
   });
-  if (path !== S.openPath.peek()) openedHere = path;
+  if (path !== S.openPath.peek()) {
+    openedHere = path;
+    leavePart();
+  }
+  // Said now, since the build may first wait for a measurement of the part being left.
+  if (openedHere === path) S.setStatus("evaluating", "busy");
   S.openPath.value = path;
   S.savedSource.value = source;
   S.docSource.value = source;
@@ -1099,7 +901,7 @@ export async function saveOpenPart() {
       projectFiles.markSaved(modules);
     }
     await reloadProjects();
-    S.setStatus(clean ? "saved" : "saved — description left as it was");
+    S.setStatus(clean ? "" : "saved — description left as it was");
     S.savedHereOnly.value = backend.accountDoor !== null && !backend.accountDoor.signedIn;
   } catch (e) {
     showError(e);
@@ -1233,9 +1035,11 @@ export async function runExport(format: keyof typeof EXPORTERS) {
     // actually is, and the file manager has just been opened on it; saying only
     // "exported part.stl" is what made the old export impossible to find.
     const ahead = variants.shown.peek();
+    count(`exported_${format}`);
     S.setStatus(of && ahead !== undefined && ahead !== of.name ? `exported ${name}, which is ${of.name}: ${ahead} is not on screen yet` : `exported ${name}`);
     clearError();
   } catch (err) {
+    count("export_failed");
     showError(err);
     S.setStatus("export failed", "failed");
   }
@@ -1322,16 +1126,15 @@ export function showAssistant() {
 }
 
 /**
- * Hide a named body from the view, or show it again, and remember it: in the
+ * Hide named bodies from the view, or show them again, and remember it: in the
  * part's `parcad.json`, so the view travels with the folder, or for a loose
  * `.js`, which has no folder, in this browser.
  */
-export function setBodyHidden(name: string, hidden: boolean) {
+export function setBodiesHidden(names: readonly string[], hidden: boolean) {
   const next = new Set(S.hiddenBodies.peek());
-  if (hidden) next.add(name);
-  else next.delete(name);
+  names.forEach((name) => (hidden ? next.add(name) : next.delete(name)));
   S.hiddenBodies.value = next;
-  S.viewportRef.current?.setBodyHidden(name, hidden);
+  names.forEach((name) => S.viewportRef.current?.setBodyHidden(name, hidden));
   const path = S.openPath.peek();
   if (!path) return;
   const bodies = [...next];
@@ -1437,6 +1240,7 @@ export function subscribeSession(): void {
     const opened = (session.name ?? undefined) !== S.openPath.value;
     if (opened) {
       openedHere = undefined;
+      leavePart();
       variants.forgetPart();
       projectFiles.show(projectFiles.ENTRY);
       S.openPath.value = session.name ?? undefined;
@@ -1488,10 +1292,12 @@ export function typedPart(): { name: string; script: string } | undefined {
 export async function signInToAccount(ask?: string) {
   const door = backend.accountDoor;
   if (!door) return;
+  count("sign_in");
+  if (ask) count("assistant_asked");
   S.setStatus("opening the sign-in", "busy");
   try {
     if (!door.signedIn && S.isDirty.peek()) await saveOpenPart();
-    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart(), ask });
+    await door.signIn({ as: door.signedIn ? "edits" : "copy", open: typedPart(), ask, copy: copyPending ? backend.copyWanted : undefined });
   } catch (e) {
     showError(e);
     S.setStatus("could not sign in", "failed");
@@ -1510,10 +1316,29 @@ export async function signOutOfAccount() {
   await door.signOut();
 }
 
+/** The copy this page came for is still to be made: a sign-in had ended, or its first try did not open. The next one takes it along. */
+let copyPending = backend.copyWanted !== undefined;
+
+/** Whether the page left for the sign-in that a copy of a shared part needs. */
+async function leftForACopy(): Promise<boolean> {
+  const door = backend.accountDoor;
+  if (!backend.copyWanted || !door || door.signedIn) return false;
+  count("sign_in");
+  S.setStatus("opening the sign-in", "busy");
+  try {
+    await door.signIn({ as: "copy", copy: backend.copyWanted });
+    return true;
+  } catch (e) {
+    showError(e);
+    return false;
+  }
+}
+
 export async function start() {
-  S.setStatus("loading projects", "busy");
+  if (await leftForACopy()) return;
+  S.setStatus(backend.copyWanted ? "copying the shared part" : "loading projects", "busy");
   let projects;
-  let brought: backend.Brought | undefined;
+  let brought: Awaited<ReturnType<typeof backend.broughtParts>>;
   let notBrought: unknown;
   try {
     brought = await backend.broughtParts().catch((e) => void (notBrought = e));
@@ -1558,6 +1383,9 @@ export async function start() {
   await run();
   // After the build, which would otherwise clear it: the window works, and one part did not arrive.
   S.cameAlong.value = brought?.count ?? 0;
+  S.copyArrived.value = brought?.copied === true;
+  // Made or refused, it is answered; what a sign-in that ended left unasked is not.
+  if (brought) copyPending = false;
   const short = notBrought ?? (brought?.left && new Error(brought.left));
   if (short) showError(short);
 }

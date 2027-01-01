@@ -8,9 +8,9 @@
       63.99,
       8.0
     ],
-    "volume_mm3": 25475.855,
-    "area_mm2": 12838.095,
-    "triangles": 9908,
+    "volume_mm3": 25482.388,
+    "area_mm2": 12841.114,
+    "triangles": 8196,
     "bodies": 3,
     "voids": 0,
     "stands_on_mm2": 3216.323,
@@ -47,7 +47,7 @@
           51.6,
           3.0
         ],
-        "volume_mm3": 2021.425,
+        "volume_mm3": 2022.908,
         "faces": 6,
         "edges": 20,
         "watertight": true,

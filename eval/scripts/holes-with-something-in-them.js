@@ -1,5 +1,5 @@
 // Holes that a width alone does not describe, each with what a request says of
-// it (docs/PERCEPTION.md §49): crush ribs along a magnet pocket, pimples on a
+// it (docs/PERCEPTION.md §54): crush ribs along a magnet pocket, pimples on a
 // bore's wall, a detent ring, a cross, an L, a pocket with a round floor and one
 // whose floor rises, a bore that narrows on its way, and two whose mouths are on a ball or run over a
 // ridge, so that no face is missing a loop for them.

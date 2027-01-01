@@ -1,0 +1,14 @@
+{
+  "name": "refuse-aim-parallel-up",
+  "script": "eval/scripts/refuse-aim-parallel-up.js",
+  "why": "Symbolic Frame.toward must refuse clearly when the supplied `up` direction is parallel to the aim axis.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "toward()",
+        "parallel"
+      ]
+    }
+  }
+}

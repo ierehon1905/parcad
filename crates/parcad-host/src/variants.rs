@@ -7,6 +7,10 @@
 //! the finished ones: what tells each from the part as it opens, whether what
 //! must be the same in every one is, and, for an edit, what it moved in each
 //! from the saved part. A variant not judged is named as that, never passed.
+//!
+//! docs/ARCHITECTURE.md, "A part in several variants".
+
+mod door;
 
 mod kept;
 mod said;
@@ -114,8 +118,8 @@ fn body_keys(doc: &Doc) -> Vec<(String, String)> {
     doc.body_keys().unwrap_or_default().into_iter().map(|(name, key)| (name, service::script_sha256(&key))).collect()
 }
 
-/// Every variant judged lately. A build keeps its own verdicts, but eight
-/// builds are kept and a part may be made in more; a sweep that ran out of
+/// Every variant judged lately. A build keeps its own verdicts, but only
+/// eight builds are sure to be kept and a part may be made in more; a sweep that ran out of
 /// time has to find what it finished still here.
 static JUDGED: LazyLock<Mutex<Kept<Judged>>> = LazyLock::new(|| Mutex::new(Kept::default()));
 /// Every variant built lately to be compared and not judged, for the same reason.
@@ -213,6 +217,8 @@ fn judge(ready: &Ready, budget: Duration) -> Standing {
             keep(ready.judged.clone(), judged.clone());
             Standing::Judged(judged)
         }
+        // It fails whatever is still to measure, and is not kept: the next call measures on.
+        Ok(evaluated) if !Door::of(&evaluated).named_failures().is_empty() => Standing::Judged(Arc::new(Judged::of(&evaluated, &ready.bodies))),
         Ok(evaluated) if all_there_is && evaluated.measuring.iter().any(|pending| pending.needs_more_than_s.is_some()) => stuck(how_far(&evaluated.measuring, true)),
         Ok(evaluated) => Standing::Pending(how_far(&evaluated.measuring, false)),
         Err(e) if of_the_part(&e) => Standing::Refused(ready.script.locate(e)),
@@ -222,10 +228,10 @@ fn judge(ready: &Ready, budget: Duration) -> Standing {
 }
 
 /// Whether a failed build says something of the part: the kernel refused or
-/// died on it. A clock that ran out, a full host and a missing kernel do not,
+/// died on it, or it takes more memory than a build gets. A clock that ran out, a full host and a missing kernel do not,
 /// and the variant is then not judged.
 fn of_the_part(refusal: &str) -> bool {
-    matches!(crate::mcp::error_data(refusal)["kind"].as_str(), Some("refused" | "kernel_crashed" | "script"))
+    matches!(crate::mcp::error_data(refusal)["kind"].as_str(), Some("refused" | "kernel_crashed" | "out_of_memory" | "script"))
 }
 
 fn how_far(measuring: &[parcad_evaluation::Pending], all_there_is: bool) -> String {
@@ -553,68 +559,6 @@ impl Sweep {
         })
     }
 
-    /// Whether `action` may write the part: every variant it declares judged
-    /// and none failing, or `allow_failing` the user's reason, returned to be
-    /// kept. A variant another call would judge refuses whatever the reason:
-    /// nobody knows yet what it would be a reason for. One that no call of this
-    /// host's can judge is the user's to accept, and is returned as not measured.
-    pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
-        let pending: Vec<String> = self
-            .rows
-            .iter()
-            .filter_map(|row| match &row.standing {
-                Standing::Pending(how_far) => Some(format!("{:?} ({how_far})", row.name)),
-                _ => None,
-            })
-            .collect();
-        if !pending.is_empty() {
-            return Err(format!(
-                "{action} refused: {} of the part's {} variants {} not judged yet: {}. Call {action} again with the same \
-                 arguments: each call judges more of them and keeps what it has; a larger timeout_s judges more at a time.",
-                pending.len(),
-                self.rows.len(),
-                if pending.len() == 1 { "is" } else { "are" },
-                pending.join(", ")
-            ));
-        }
-        let mut not_measured: Vec<String> = self
-            .rows
-            .iter()
-            .filter_map(|row| match &row.standing {
-                Standing::Stuck(how_far) => Some(format!("variant {:?}: {how_far}", row.name)),
-                _ => None,
-            })
-            .collect();
-        if self.same.waiting > 0 {
-            not_measured.push("what sameInEvery states of those".to_string());
-        }
-        // One failure in several variants is one thing to fix, said once.
-        let mut failures: Vec<(String, Vec<&str>)> = Vec::new();
-        for row in &self.rows {
-            let said = match &row.standing {
-                Standing::Judged(judged) => judged.door.named_failures().join("; and "),
-                Standing::Refused(why) => format!("the part does not build — {why}"),
-                Standing::Pending(_) | Standing::Stuck(_) => continue,
-            };
-            match failures.iter_mut().find(|(known, _)| *known == said) {
-                _ if said.is_empty() => {}
-                Some((_, variants)) => variants.push(&row.name),
-                None => failures.push((said, vec![&row.name])),
-            }
-        }
-        let mut named: Vec<String> = failures
-            .into_iter()
-            .map(|(said, variants)| format!("in variant{} {}, {said}", if variants.len() == 1 { "" } else { "s" }, quoted(&variants)))
-            .collect();
-        named.extend(self.same.unequal.iter().cloned());
-        if named.len() > NAMED_AT_THE_DOOR {
-            let left = named.len() - NAMED_AT_THE_DOOR;
-            named.truncate(NAMED_AT_THE_DOOR);
-            named.push(format!("{left} more, which evaluate_part with variant: \"all\" lists"));
-        }
-        service::pass_or_refuse(named, not_measured, allow_failing, action)
-    }
-
     /// Every verdict in a line each, for a reply whose schema has no room for the rows.
     pub fn lines(&self) -> Vec<String> {
         self.rows
@@ -755,9 +699,6 @@ impl Sweep {
         Value::Object(out)
     }
 }
-
-/// How many things a refusal over several variants says before it counts the rest.
-const NAMED_AT_THE_DOOR: usize = 8;
 
 /// A few names spelled out in a sentence; more than that, how many.
 fn named_or_counted(names: &[&str]) -> String {
@@ -932,12 +873,12 @@ fn rules_changed(before: &Ready, after: &Ready) -> Vec<&'static str> {
     let ((b, b_same, b_bodies), (a, a_same, a_bodies)) = (beside(before), beside(after));
     let differs = |key: &str| !alike(b.get(key).unwrap_or(&Value::Null), a.get(key).unwrap_or(&Value::Null));
     let mut rules = Vec::new();
-    for (key, said) in [("checks", "checks"), ("brief", "brief"), ("mechanism", "mechanism"), ("anchors", "anchors")] {
-        if differs(key) {
+    for (key, said) in [("checks", "checks"), ("brief", "brief"), ("mechanism", "mechanism"), ("movements", "mechanism"), ("anchors", "anchors")] {
+        if differs(key) && !rules.contains(&said) {
             rules.push(said);
         }
     }
-    const NAMED_ABOVE_OR_GEOMETRY: [&str; 8] = ["checks", "brief", "mechanism", "anchors", "nodes", "root", "units", "requires"];
+    const NAMED_ABOVE_OR_GEOMETRY: [&str; 9] = ["checks", "brief", "mechanism", "movements", "anchors", "nodes", "root", "units", "requires"];
     if b.keys().chain(a.keys()).any(|key| !NAMED_ABOVE_OR_GEOMETRY.contains(&key.as_str()) && differs(key)) {
         rules.push("what the script states beside its bodies");
     }
@@ -1101,6 +1042,8 @@ mod tests {
     use super::*;
     use crate::{projects, session};
 
+    mod door;
+
     fn board_box() -> String {
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/scripts/board-box.js")).unwrap()
     }
@@ -1153,63 +1096,6 @@ mod tests {
         assert_eq!(refused(source.clone(), "Narrow"), "this part has no variant \"Narrow\"; write \"narrow\"; its variants are \"usual\", \"open\" and \"narrow\"");
         assert!(refused(source, "all").contains("evaluate_part with variant: \"all\""));
         assert!(refused(sent("return box(1, 1, 1);"), "narrow").starts_with("variant \"narrow\" was asked for, and this part declares no variants"));
-    }
-
-    /// Out of time is not judged, and what is not judged never passes a door,
-    /// whatever reason comes with it.
-    #[test]
-    fn a_variant_there_was_no_time_for_is_named_and_lets_nothing_be_written() {
-        // A width of its own, so no other test has judged these graphs.
-        let source = sent(&board_box().replace("width: 80", "width: 83.7").replace("width: 65", "width: 66.1"));
-        let declared = declared(&source, script::BACKSTOP).unwrap().unwrap();
-        let swept = sweep(&source, declared.clone(), &Which::Every, no_builds()).unwrap();
-        assert_eq!(swept.pending(), ["usual", "open", "narrow"]);
-        let report = swept.report();
-        assert_eq!((&report["verdict"], &report["judged"]), (&json!("unfinished"), &json!("0 of 3")));
-        assert_eq!(report["rows"][1]["verdict"], "not judged");
-        assert!(report["next"].as_str().unwrap().contains("call evaluate_part again with the same arguments"), "{report}");
-        let refused = swept.pass(Some("the user accepts it"), "save_project").unwrap_err();
-        assert!(refused.starts_with("save_project refused: 3 of the part's 3 variants are not judged yet: \"usual\" (not built), "), "{refused}");
-
-        // The scripts are on the same clock.
-        let unrun = sweep(&source, declared, &Which::Every, Within { scripts: Duration::ZERO, ..no_builds() }).unwrap();
-        assert_eq!(unrun.report()["rows"][2]["so_far"], "its script was not run");
-        assert_eq!(unrun.report()["same_in_every"], json!(null), "nobody knows what those state");
-    }
-
-    /// One motion pair longer than the host gives any call leaves a variant
-    /// unjudged however often it is asked. That shuts no part in for good: the
-    /// user's reason writes it, and what is written says "not measured".
-    #[test]
-    fn a_variant_no_call_can_judge_is_the_users_to_accept_and_is_never_called_passed() {
-        let source = sent(&board_box().replace("width: 80", "width: 84.1").replace("width: 65", "width: 66.3"));
-        let declared = declared(&source, script::BACKSTOP).unwrap().unwrap();
-        let within = no_builds();
-        let mut rows = rows_of(&source, &declared, &declared.names(), within);
-        for (row, stuck) in rows.iter_mut().zip([false, true, false]) {
-            let ready = row.ready.as_ref().unwrap();
-            if stuck {
-                let stopped = parcad_evaluation::Pending::motion_pairs(parcad_occt::protocol::MotionsLeft { swept: 3, of: 40, stalled: true }, 600);
-                held(&STUCK).put(ready.key.clone(), Arc::new(how_far(&[stopped], true)), 0);
-            } else {
-                let door = Door { verdicts: Default::default(), measuring: Vec::new() };
-                keep(ready.judged.clone(), Arc::new(Judged { door, shapes: Vec::new(), bodies: 4, size: [84.1, 40.0, 22.2], volume_mm3: None }));
-            }
-        }
-        judge_rows(&mut rows, within);
-        let swept = finish(declared, rows);
-        let report = swept.report();
-        assert_eq!((&report["verdict"], &report["pending"]), (&json!("unfinished"), &json!(["open"])));
-        assert_eq!(report["rows"][1]["so_far"], "3 of 40 motion pairs swept; the next takes more than 600 s, all this host gives a call");
-        assert!(report["next"].as_str().unwrap().contains("another call gets no further"), "{report}");
-
-        let refused = swept.pass(None, "export_part").unwrap_err();
-        assert!(refused.starts_with("export_part refused: not measured, so neither passed nor failed: variant \"open\": 3 of 40 motion pairs swept"), "{refused}");
-        assert!(refused.contains("pass allow_failing only with the reason they give you"), "{refused}");
-        let passed = swept.pass(Some("it turned freely on the last print"), "export_part").unwrap();
-        assert_eq!(passed.allow_failing.as_deref(), Some("it turned freely on the last print"));
-        assert!(passed.not_measured[0].starts_with("variant \"open\": 3 of 40 motion pairs swept"), "{passed:?}");
-        assert!(swept.lines()[1].starts_with("open: not measured, 3 of 40"), "{:?}", swept.lines());
     }
 
     #[test]

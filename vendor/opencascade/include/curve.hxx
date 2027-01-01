@@ -10,17 +10,26 @@
 #include <AppDef_MultiPointConstraint.hxx>
 #include <AppParCurves_Constraint.hxx>
 #include <AppParCurves_MultiBSpCurve.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
+#include <BRepClass_FaceClassifier.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepGProp.hxx>
 #include <BRepOffsetAPI_MakeOffset.hxx>
 #include <BRepOffsetAPI_ThruSections.hxx>
 #include <BRepTools.hxx>
 #include <BRepTools_WireExplorer.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
+#include <GProp_GProps.hxx>
+#include <ShapeFix_Face.hxx>
+#include <gp_Pln.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <GeomAdaptor_Curve.hxx>
 #include <GeomAbs_JoinType.hxx>
@@ -31,7 +40,9 @@
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_Curve.hxx>
 #include <Geom_OffsetCurve.hxx>
+#include <Geom_Circle.hxx>
 #include <Geom_TrimmedCurve.hxx>
+#include <Precision.hxx>
 #include <NCollection_Array1.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_Orientation.hxx>
@@ -144,13 +155,13 @@ inline int parcad_samples_along(const Handle(Geom_Curve)& curve) {
 // this: on a B-spline of 130 poles it handed back an extremum a quarter of
 // the way round the curve from the true nearest point, so the span is found
 // by sampling first and the projection is asked only within it.
-inline double parcad_nearest_on_curve(const gp_Pnt& p, const Handle(Geom_Curve)& curve,
-                                      double first, double last, double& distance) {
-  const int samples = parcad_samples_along(curve);
+inline double parcad_nearest_of_samples(const gp_Pnt& p, const Handle(Geom_Curve)& curve, double first, double last,
+                                        const std::vector<gp_Pnt>& sampled, double& distance) {
+  const int samples = static_cast<int>(sampled.size()) - 1;
   int nearest = 0;
   distance = std::numeric_limits<double>::infinity();
   for (int s = 0; s <= samples; ++s) {
-    const double d = p.Distance(curve->Value(first + (last - first) * s / samples));
+    const double d = p.Distance(sampled[s]);
     if (d < distance) {
       distance = d;
       nearest = s;
@@ -166,6 +177,21 @@ inline double parcad_nearest_on_curve(const gp_Pnt& p, const Handle(Geom_Curve)&
     at = project.LowerDistanceParameter();
   }
   return at;
+}
+
+inline std::vector<gp_Pnt> parcad_sampled(const Handle(Geom_Curve)& curve, double first, double last) {
+  const int samples = parcad_samples_along(curve);
+  std::vector<gp_Pnt> at;
+  at.reserve(samples + 1);
+  for (int s = 0; s <= samples; ++s) {
+    at.push_back(curve->Value(first + (last - first) * s / samples));
+  }
+  return at;
+}
+
+inline double parcad_nearest_on_curve(const gp_Pnt& p, const Handle(Geom_Curve)& curve,
+                                      double first, double last, double& distance) {
+  return parcad_nearest_of_samples(p, curve, first, last, parcad_sampled(curve, first, last), distance);
 }
 
 // The distance from `p` to the nearest point of `curve` on [first, last].
@@ -196,19 +222,41 @@ inline double parcad_edge_deviation(const TopoDS_Edge& edge, rust::Slice<const d
   }
 }
 
-inline double parcad_distance_to_wire(const gp_Pnt& p, const TopoDS_Wire& wire) {
-  double best = std::numeric_limits<double>::infinity();
-  for (TopExp_Explorer it(wire, TopAbs_EDGE); it.More(); it.Next()) {
+// A wire many points are measured to: each edge's curve is sampled once, and
+// a point's distance is the least `parcad_nearest_on_curve` gives of them.
+class ParcadSampledWire {
+ public:
+  explicit ParcadSampledWire(const TopoDS_Wire& wire) {
+    for (TopExp_Explorer it(wire, TopAbs_EDGE); it.More(); it.Next()) {
+      Sampled edge;
+      edge.curve = BRep_Tool::Curve(TopoDS::Edge(it.Current()), edge.first, edge.last);
+      if (edge.curve.IsNull()) {
+        continue;
+      }
+      edge.at = parcad_sampled(edge.curve, edge.first, edge.last);
+      edges_.push_back(std::move(edge));
+    }
+  }
+
+  double distance(const gp_Pnt& p) const {
+    double best = std::numeric_limits<double>::infinity();
+    for (const Sampled& edge : edges_) {
+      double distance = 0.0;
+      parcad_nearest_of_samples(p, edge.curve, edge.first, edge.last, edge.at, distance);
+      best = std::min(best, distance);
+    }
+    return best;
+  }
+
+ private:
+  struct Sampled {
+    Handle(Geom_Curve) curve;
     double first = 0.0;
     double last = 0.0;
-    Handle(Geom_Curve) curve = BRep_Tool::Curve(TopoDS::Edge(it.Current()), first, last);
-    if (curve.IsNull()) {
-      continue;
-    }
-    best = std::min(best, parcad_distance_to_curve(p, curve, first, last));
-  }
-  return best;
-}
+    std::vector<gp_Pnt> at;
+  };
+  std::vector<Sampled> edges_;
+};
 
 // A B-spline fitted through sampled points, and how far it is from them,
 // measured on the curve that becomes the edge.
@@ -727,6 +775,7 @@ class ParcadInsetMeasure {
       const std::vector<ParcadCorner> corners = parcad_corners(outline, gp_Dir(outline_area));
       area_ = parcad_sampled_area(inset);
 
+      const ParcadSampledWire sampled(outline);
       for (TopExp_Explorer it(inset, TopAbs_EDGE); it.More(); it.Next()) {
         double first = 0.0;
         double last = 0.0;
@@ -741,7 +790,7 @@ class ParcadInsetMeasure {
         const int samples = std::min(2048, std::max(parcad_samples_along(curve), int(std::ceil(length))));
         for (int s = 0; s <= samples; ++s) {
           const gp_Pnt p = curve->Value(first + (last - first) * s / samples);
-          const double measured = parcad_distance_to_wire(p, outline);
+          const double measured = sampled.distance(p);
           if (measured < distance - short_) {
             short_ = distance - measured;
             short_at_ = p;
@@ -820,6 +869,23 @@ inline std::unique_ptr<ParcadInsetMeasure> parcad_measure_inset(const TopoDS_Wir
 // offset builder has of leaving nothing to measure.
 enum class ParcadInsetOutcome : int { Built = 0, NothingLeft = 1, Split = 2, NotBuilt = 3 };
 
+// The circle an outline of one edge runs once round, null where it is
+// anything else.
+inline Handle(Geom_Circle) parcad_whole_circle(const TopoDS_Edge& edge) {
+  double first = 0.0;
+  double last = 0.0;
+  Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, first, last);
+  while (!curve.IsNull() && curve->IsKind(STANDARD_TYPE(Geom_TrimmedCurve))) {
+    curve = Handle(Geom_TrimmedCurve)::DownCast(curve)->BasisCurve();
+  }
+  Handle(Geom_Circle) circle = Handle(Geom_Circle)::DownCast(curve);
+  if (circle.IsNull() || std::abs(last - first - 2.0 * M_PI) > 1e-9) return nullptr;
+  circle = Handle(Geom_Circle)::DownCast(circle->Copy());
+  // Begun where the outline begins, as an inset of any other outline is.
+  circle->Rotate(circle->Axis(), first);
+  return circle;
+}
+
 // A closed planar outline stepped inward by `distance` with
 // BRepOffsetAPI_MakeOffset (intersection joins, so a corner stays a corner
 // and the edge count of a polygon is kept), then measured against the
@@ -846,6 +912,10 @@ class ParcadInset {
         Handle(Geom_Curve) curve = BRep_Tool::Curve(whole, first, last);
         if (curve.IsNull()) {
           throw std::runtime_error("the outline's edge carries no 3D curve");
+        }
+        if (Handle(Geom_Circle) circle = parcad_whole_circle(whole); !circle.IsNull()) {
+          step_circle(outline, circle, distance, tolerance);
+          return;
         }
         const double mid = (first + last) / 2.0;
         BRepBuilderAPI_MakeWire halves(BRepBuilderAPI_MakeEdge(curve, first, mid).Edge(),
@@ -903,6 +973,24 @@ class ParcadInset {
   }
 
  private:
+  // A circle stepped in is a circle. Joined from the offset builder's halves it
+  // was the same curve as a B-spline, and the wall extruded from that lost a
+  // rounded ring whole in one boolean in three (docs/DEV_GOTCHAS.md, "A round piece
+  // was stepped in with a spline").
+  void step_circle(const TopoDS_Wire& outline, const Handle(Geom_Circle)& circle, double distance, double tolerance) {
+    loops_ = 1;
+    if (circle->Radius() - distance <= Precision::Confusion()) {
+      loops_ = 0;
+      outcome_ = ParcadInsetOutcome::NothingLeft;
+      return;
+    }
+    circle->SetRadius(circle->Radius() - distance);
+    const TopoDS_Wire stepped = BRepBuilderAPI_MakeWire(BRepBuilderAPI_MakeEdge(circle).Edge()).Wire();
+    wire_ = parcad_aligned_wire(stepped, outline);
+    measure_ = ParcadInsetMeasure(outline, wire_, distance, tolerance);
+    outcome_ = ParcadInsetOutcome::Built;
+  }
+
   ParcadInsetOutcome outcome_ = ParcadInsetOutcome::NotBuilt;
   int loops_ = 0;
   TopoDS_Wire wire_;
@@ -911,4 +999,188 @@ class ParcadInset {
 
 inline std::unique_ptr<ParcadInset> parcad_inset(const TopoDS_Wire& outline, double distance, double tolerance) {
   return std::unique_ptr<ParcadInset>(new ParcadInset(outline, distance, tolerance));
+}
+
+// Planar face in z = const from one outer wire and one or more inner hole wires,
+// enforcing exact B-rep containment (every hole strictly inside the outer wire),
+// exact pairwise hole disjointness, opposite inner/outer orientations, and exact
+// closed-form area conservation.
+class ParcadFaceWithHoles {
+ public:
+  ParcadFaceWithHoles(double z, const TopoDS_Wire& outer) : z_(z), outer_(outer) {}
+
+  void add_hole(const TopoDS_Wire& hole) { holes_.push_back(hole); }
+
+  std::unique_ptr<TopoDS_Face> build() const {
+    try {
+      const gp_Pln pln(gp_Pnt(0.0, 0.0, z_), gp_Dir(0.0, 0.0, 1.0));
+      const LoopInfo outer = prepare_loop(pln, outer_, "outer profile");
+      std::vector<LoopInfo> holes;
+      holes.reserve(holes_.size());
+      for (size_t i = 0; i < holes_.size(); ++i) {
+        holes.push_back(prepare_loop(pln, holes_[i], "hole " + std::to_string(i + 1)));
+      }
+
+      constexpr double kClearanceTol = 1e-5;
+      constexpr double kClassifyTol = 1e-6;
+
+      for (size_t i = 0; i < holes.size(); ++i) {
+        BRepExtrema_DistShapeShape dist(outer.ccw, holes[i].ccw);
+        if (!dist.IsDone()) {
+          throw std::runtime_error("could not measure clearance between outer profile and hole " +
+                                   std::to_string(i + 1));
+        }
+        const double d = dist.Value();
+        if (d <= kClearanceTol) {
+          char buf[64];
+          std::snprintf(buf, sizeof(buf), "%.4f", d);
+          throw std::runtime_error("hole " + std::to_string(i + 1) +
+                                   " touches or crosses the outer profile boundary (minimum clearance " +
+                                   std::string(buf) +
+                                   " mm); every hole must lie strictly inside the outer profile");
+        }
+        BRepClass_FaceClassifier clf(outer.face, holes[i].sample, kClassifyTol);
+        if (clf.State() != TopAbs_IN) {
+          throw std::runtime_error("hole " + std::to_string(i + 1) +
+                                   " lies outside the outer profile; move every hole strictly inside the outer outline");
+        }
+      }
+
+      for (size_t i = 0; i < holes.size(); ++i) {
+        for (size_t j = i + 1; j < holes.size(); ++j) {
+          BRepExtrema_DistShapeShape dist(holes[i].ccw, holes[j].ccw);
+          if (!dist.IsDone()) {
+            throw std::runtime_error("could not measure separation between hole " +
+                                     std::to_string(i + 1) + " and hole " + std::to_string(j + 1));
+          }
+          const double d = dist.Value();
+          if (d <= kClearanceTol) {
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.4f", d);
+            throw std::runtime_error("hole " + std::to_string(i + 1) + " and hole " +
+                                     std::to_string(j + 1) + " touch or overlap (minimum distance " +
+                                     std::string(buf) + " mm); holes must be strictly separate");
+          }
+          BRepClass_FaceClassifier clf_ji(holes[i].face, holes[j].sample, kClassifyTol);
+          if (clf_ji.State() == TopAbs_IN) {
+            throw std::runtime_error("hole " + std::to_string(j + 1) + " lies inside hole " +
+                                     std::to_string(i + 1) + " (overlapping holes); holes must be strictly separate");
+          }
+          BRepClass_FaceClassifier clf_ij(holes[j].face, holes[i].sample, kClassifyTol);
+          if (clf_ij.State() == TopAbs_IN) {
+            throw std::runtime_error("hole " + std::to_string(i + 1) + " lies inside hole " +
+                                     std::to_string(j + 1) + " (overlapping holes); holes must be strictly separate");
+          }
+        }
+      }
+
+      BRepBuilderAPI_MakeFace mf(pln, outer.ccw, true);
+      double sum_holes = 0.0;
+      for (const LoopInfo& hole : holes) {
+        mf.Add(TopoDS::Wire(hole.ccw.Reversed()));
+        sum_holes += hole.area;
+      }
+      if (!mf.IsDone()) {
+        throw std::runtime_error("the planar face builder could not cut the holes from the outer profile");
+      }
+      ShapeFix_Face fix(mf.Face());
+      fix.FixOrientation();
+      fix.Perform();
+      TopoDS_Face result = fix.Face();
+      if (result.Orientation() == TopAbs_REVERSED) {
+        result.Reverse();
+      }
+
+      GProp_GProps props;
+      BRepGProp::SurfaceProperties(result, props);
+      const double actual = std::abs(props.Mass());
+      const double expected = outer.area - sum_holes;
+      if (!(expected > 0.0) || std::abs(actual - expected) > expected * 1e-3 + 1e-4) {
+        char buf[128];
+        std::snprintf(buf, sizeof(buf),
+                      "holed face area %.4f mm^2 disagrees with expected %.4f mm^2 (outer %.4f - holes %.4f)",
+                      actual, expected, outer.area, sum_holes);
+        throw std::runtime_error(buf);
+      }
+      return std::unique_ptr<TopoDS_Face>(new TopoDS_Face(result));
+    } catch (const Standard_Failure& raised) {
+      throw std::runtime_error(std::string("building planar face with holes raised: ") + raised.what());
+    }
+  }
+
+ private:
+  struct LoopInfo {
+    TopoDS_Face face;
+    TopoDS_Wire ccw;
+    double area = 0.0;
+    gp_Pnt sample;
+  };
+
+  TopoDS_Wire orient_ccw(const gp_Pln& pln, const TopoDS_Wire& raw) const {
+    Bnd_Box box;
+    BRepBndLib::Add(raw, box);
+    double x0 = 0.0, y0 = 0.0, z0 = 0.0, x1 = 0.0, y1 = 0.0, z1 = 0.0;
+    box.Get(x0, y0, z0, x1, y1, z1);
+    const gp_Pnt outside(x1 + 1000.0, y1 + 1000.0, z_);
+    BRepBuilderAPI_MakeFace test(pln, raw, false);
+    if (test.IsDone()) {
+      BRepClass_FaceClassifier clf(test.Face(), outside, 1e-6);
+      if (clf.State() == TopAbs_IN) {
+        return TopoDS::Wire(raw.Reversed());
+      }
+      return raw;
+    }
+    BRepBuilderAPI_MakeFace fallback(pln, raw, true);
+    if (!fallback.IsDone()) {
+      return raw;
+    }
+    return BRepTools::OuterWire(fallback.Face());
+  }
+
+  LoopInfo prepare_loop(const gp_Pln& pln, const TopoDS_Wire& raw, const std::string& label) const {
+    TopoDS_Wire ccw = orient_ccw(pln, raw);
+    BRepBuilderAPI_MakeFace mk(pln, ccw, true);
+    if (!mk.IsDone()) {
+      throw std::runtime_error("the " + label + " does not bound a valid planar face");
+    }
+    ShapeFix_Face fix(mk.Face());
+    fix.FixOrientation();
+    fix.Perform();
+    TopoDS_Face face = fix.Face();
+    if (face.Orientation() == TopAbs_REVERSED) {
+      face.Reverse();
+    }
+    ccw = orient_ccw(pln, BRepTools::OuterWire(face));
+    GProp_GProps props;
+    BRepGProp::SurfaceProperties(face, props);
+    const double area = std::abs(props.Mass());
+    if (!(std::isfinite(area) && area > 1e-9)) {
+      throw std::runtime_error("the " + label + " encloses zero area");
+    }
+    gp_Pnt sample(0.0, 0.0, z_);
+    bool found = false;
+    for (TopExp_Explorer it(ccw, TopAbs_EDGE); it.More(); it.Next()) {
+      const TopoDS_Edge edge = TopoDS::Edge(it.Current());
+      BRepAdaptor_Curve curve(edge);
+      const double u0 = curve.FirstParameter();
+      const double u1 = curve.LastParameter();
+      if (std::isfinite(u0) && std::isfinite(u1) && std::abs(u1 - u0) > 1e-12) {
+        sample = curve.Value(0.5 * (u0 + u1));
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      throw std::runtime_error("the " + label + " has no non-degenerate edges");
+    }
+    return LoopInfo{face, ccw, area, sample};
+  }
+
+  double z_;
+  TopoDS_Wire outer_;
+  std::vector<TopoDS_Wire> holes_;
+};
+
+inline std::unique_ptr<ParcadFaceWithHoles> parcad_face_with_holes(double z, const TopoDS_Wire& outer) {
+  return std::unique_ptr<ParcadFaceWithHoles>(new ParcadFaceWithHoles(z, outer));
 }

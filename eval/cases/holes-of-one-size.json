@@ -44,7 +44,7 @@
         "drawn_mm": 4.5,
         "nominal_mm": 4.5,
         "from": "uncalibrated",
-        "note": "the script adds 0.1 mm to the helper's Ø4.5. If that is for the printer, state it once in brief({ holeFits }) and draw the helper's own number."
+        "note": "the script adds 0.1 mm to the helper's Ø4.5. If that is for the printer, state it once as `brief: { holeFits }` and draw the helper's own number."
       }
     ]
   }

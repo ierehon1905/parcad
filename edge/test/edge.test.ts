@@ -23,10 +23,19 @@ import { allowed } from "../src/accounts";
 import type { Env } from "../src/env";
 import { escape } from "../src/pages";
 import { configured } from "../src/providers";
+import { LANGUAGES } from "../src/words";
 import { mockOpenAI } from "./openai-mock";
 
-const EDGE_PORT = 8800 + Math.floor(Math.random() * 100);
-const HOST_PORT = 4400 + Math.floor(Math.random() * 100);
+/** A port the system says is free: one picked at random can belong to another checkout's server, and the tests then talk to that. */
+function freePort(): number {
+  const held = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const { port } = held;
+  held.stop(true);
+  return port!;
+}
+
+const EDGE_PORT = freePort();
+const HOST_PORT = freePort();
 const EDGE = `http://127.0.0.1:${EDGE_PORT}`;
 const HOST = `http://127.0.0.1:${HOST_PORT}`;
 const ALLOWED = "allowed@example.test";
@@ -70,6 +79,18 @@ async function startEdge(vars: Record<string, string>) {
     for await (const chunk of edge.stdout as ReadableStream<Uint8Array>) edgeLog += new TextDecoder().decode(chunk);
   })();
   await until(`${EDGE}/api/health`, "wrangler dev");
+}
+
+/** What the edge's totals hold of sign-ins, read from the database `wrangler dev` keeps. */
+function signInsCounted(): Record<string, number> {
+  const read = Bun.spawnSync(
+    ["bun", "x", "wrangler", "d1", "execute", "COUNTS", "--local", "--persist-to", join(dir, "kv"), "--json", "--command",
+      "SELECT step, SUM(times) AS times FROM page_counts WHERE surface = 'sign_in' GROUP BY step"],
+    { cwd: resolve(import.meta.dir, ".."), env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } },
+  );
+  if (read.exitCode !== 0) throw new Error(`the totals could not be read: ${read.stderr}`);
+  const [{ results }] = JSON.parse(read.stdout.toString()) as [{ results: { step: string; times: number }[] }];
+  return Object.fromEntries(results.map(({ step, times }) => [step, times]));
 }
 
 /** The same edge with its variables changed, as a `wrangler secret put` or `delete` would leave it. */
@@ -118,6 +139,12 @@ beforeAll(async () => {
   );
   await until(`${HOST}/api/health`, "parcad serve");
 
+  const tables = Bun.spawnSync(
+    ["bun", "x", "wrangler", "d1", "migrations", "apply", "COUNTS", "--local", "--persist-to", join(dir, "kv")],
+    { cwd: resolve(import.meta.dir, ".."), env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } },
+  );
+  if (tables.exitCode !== 0) throw new Error(`the totals' table was not made: ${tables.stderr}`);
+
   openai = await mockOpenAI(CHATGPT_ID, "edge-test-secret", () => `${EDGE}/callback/chatgpt`);
   telegram = Bun.serve({
     port: 0,
@@ -160,8 +187,9 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A browser's cookies across one sign-in. */
+/** A browser's cookies across one sign-in, and the languages it asks for. */
 class Jar {
+  constructor(readonly languages = "en") {}
   private cookies = new Map<string, string>();
   take(response: Response) {
     for (const line of response.headers.getSetCookie()) {
@@ -176,7 +204,7 @@ class Jar {
 }
 
 async function go(jar: Jar, url: string, init: RequestInit = {}) {
-  const response = await fetch(url, { ...init, redirect: "manual", headers: { ...(init.headers as object), cookie: jar.header() } });
+  const response = await fetch(url, { ...init, redirect: "manual", headers: { "accept-language": jar.languages, ...(init.headers as object), cookie: jar.header() } });
   jar.take(response);
   return response;
 }
@@ -202,8 +230,8 @@ async function register(): Promise<string> {
 }
 
 /** Open the sign-in page; its consent handle, and the jar that is bound to it. */
-async function openSignIn(client: string) {
-  const jar = new Jar();
+async function openSignIn(client: string, languages?: string) {
+  const jar = new Jar(languages);
   const query = new URLSearchParams({
     response_type: "code", client_id: client, redirect_uri: REDIRECT, state: "client-state",
     code_challenge: await challenge(), code_challenge_method: "S256", scope: "mcp offline_access", resource: `${EDGE}/mcp`,
@@ -326,7 +354,7 @@ test("a listed address signs in, and its token reaches the host as a pass for a 
   const { jar, handle } = await openSignIn(client);
   const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email: ALLOWED }));
   expect(started.status).toBe(302);
-  const finished = await pastTheQuestion(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href), "chatgpt_apps");
+  const finished = await pastTheWelcome(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href), "chatgpt_apps");
   expect(finished.status).toBe(302);
   const token = await tokenFor(client, finished.headers.get("location")!);
   expect(token.expires_in).toBe(7 * 86_400);
@@ -398,31 +426,28 @@ test("sign-up is open: an address nobody listed signs in to an account of its ow
   const client = await register();
   const { jar, handle } = await openSignIn(client);
   const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email: "stranger@example.test" }));
-  const finished = await pastTheQuestion(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href), "friend");
+  const finished = await pastTheWelcome(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href), "friend");
   expect(finished.status).toBe(302);
   expect((await tokenFor(client, finished.headers.get("location")!)).access_token).toBeTruthy();
 });
 
-test("a new account is asked once where it heard of ParCAD, a returning one goes straight back, and an answer is good once", async () => {
+test("a new account is offered a first request once, a returning one goes straight back, and the page is good once", async () => {
   const client = await register();
   const signIn = async () => {
     const { jar, handle } = await openSignIn(client);
-    const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email: "asked-once@example.test" }));
+    const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email: "offered-once@example.test" }));
     return { jar, finished: await go(jar, new URL(started.headers.get("location")!, EDGE).href) };
   };
   const first = await signIn();
   expect(first.finished.status).toBe(200);
   expect(first.finished.headers.get("x-frame-options")).toBe("DENY");
   const page = await first.finished.text();
-  for (const answer of ["app_directory", "website", "search", "social", "mcp_list", "friend", "other", "skipped"]) {
-    expect(page).toContain(`value="${answer}"`);
-  }
   expect(page).toContain('data-ask="With ParCAD, make ');
   const token = /name="t" value="([0-9a-f]+)"/.exec(page)![1];
-  const answered = await go(first.jar, `${EDGE}/heard`, form({ t: token, a: "search" }));
-  expect(answered.status).toBe(302);
-  expect((await tokenFor(client, answered.headers.get("location")!)).access_token).toBeTruthy();
-  const again = await go(first.jar, `${EDGE}/heard`, form({ t: token, a: "search" }));
+  const back = await go(first.jar, `${EDGE}/welcome`, form({ t: token, a: "screw-top-jar" }));
+  expect(back.status).toBe(302);
+  expect((await tokenFor(client, back.headers.get("location")!)).access_token).toBeTruthy();
+  const again = await go(first.jar, `${EDGE}/welcome`, form({ t: token, a: "screw-top-jar" }));
   expect(again.status).toBe(400);
   expect(await again.text()).toContain("Your sign-in went through");
 
@@ -430,21 +455,21 @@ test("a new account is asked once where it heard of ParCAD, a returning one goes
   expect(second.finished.status).toBe(302);
 });
 
-/** A new account's sign-in stops at "Where did you hear about ParCAD?": this answers it and gives back where the answer leads. */
-async function pastTheQuestion(jar: Jar, finished: Response, answer = "skipped"): Promise<Response> {
+/** A new account's sign-in stops at the page with first requests: this goes on without one and gives back where it leads. */
+async function pastTheWelcome(jar: Jar, finished: Response): Promise<Response> {
   if (finished.status !== 200) return finished;
   const page = await finished.text();
-  expect(page).toContain("Where did you hear about ParCAD?");
+  expect(page).toContain("You're in");
   const token = /name="t" value="([0-9a-f]+)"/.exec(page)?.[1];
   expect(token).toBeTruthy();
-  return go(jar, `${EDGE}/heard`, form({ t: token!, a: answer }));
+  return go(jar, `${EDGE}/welcome`, form({ t: token!, a: "" }));
 }
 
 /** The test way in, start to finish: this address's tokens through `client`. */
 async function signInAs(client: string, email: string) {
   const { jar, handle } = await openSignIn(client);
   const started = await go(jar, `${EDGE}/authorize`, form({ handle, method: "test", email }));
-  const finished = await pastTheQuestion(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href));
+  const finished = await pastTheWelcome(jar, await go(jar, new URL(started.headers.get("location")!, EDGE).href));
   expect(finished.status).toBe(302);
   return tokenFor(client, finished.headers.get("location")!);
 }
@@ -579,6 +604,23 @@ test("a sign-in by email takes the code it sent, after a wrong one", async () =>
   expect(await guessed.text()).toContain("That code has run out");
 });
 
+test("a sign-in is in the browser's language from its first page to the new account's first request", async () => {
+  const { words: say, first } = LANGUAGES.find(({ tag }) => tag === "ja")!;
+  const client = await register();
+  const { jar, handle, back, html } = await openSignIn(client, "ja,en-US;q=0.9");
+  expect(html).toContain(`<h1>${say.signIn}</h1>`);
+  const refused = await go(jar, `${EDGE}/authorize`, form({ handle, back, method: "email", email: "no address" }));
+  expect(await refused.text()).toContain(say.notAddress);
+  const asked = await go(jar, `${EDGE}/authorize`, form({ handle, back, method: "email", email: "ja@example.test" }));
+  expect(await asked.text()).toContain(say.checkEmail);
+  const again = await openSignIn(client, "ja,en-US;q=0.9");
+  const started = await go(again.jar, `${EDGE}/authorize`, form({ handle: again.handle, method: "test", email: "ja@example.test" }));
+  const offer = await go(again.jar, new URL(started.headers.get("location")!, EDGE).href);
+  const page = await offer.text();
+  expect(page).toContain(`<h1>${say.makeFirst}</h1>`);
+  expect(page).toContain(first.request.replace("{0}", first.requests["knurled-knob"]));
+});
+
 test("the code page leads back to a sign-in page for the same client, and nowhere else", async () => {
   const client = await register();
   const { jar, handle, back } = await openSignIn(client);
@@ -620,7 +662,8 @@ test("OpenAI's domain challenge is the token alone, as plain text", async () => 
 });
 
 /** A sign-in through ChatGPT, with OpenAI's part played by the mock: the claims its ID token carries, and the key it is signed with. */
-async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
+/** A sign-in sent off to ChatGPT, and what it was sent with. */
+async function chatgptStarted() {
   const client = await register();
   const { jar, handle, back, html } = await openSignIn(client);
   expect(html).toContain('value="chatgpt"');
@@ -634,9 +677,14 @@ async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
     redirect_uri: `${EDGE}/callback/chatgpt`,
   });
   expect(asked.nonce).toBeTruthy();
+  return { client, jar, asked, state: asked.state };
+}
+
+async function chatgptSignIn(claims: Record<string, unknown>, key?: CryptoKey) {
+  const { client, jar, asked } = await chatgptStarted();
   const code = crypto.randomUUID();
   openai.codes.set(code, { challenge: asked.code_challenge, claims: { nonce: asked.nonce, ...claims }, key });
-  return { client, finished: await pastTheQuestion(jar, await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ code, state: asked.state })}`)) };
+  return { client, finished: await pastTheWelcome(jar, await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ code, state: asked.state })}`)) };
 }
 
 test("a sign-in through ChatGPT reads the address from OpenAI's signed ID token and opens an account", async () => {
@@ -656,11 +704,26 @@ test("a sign-in through ChatGPT is refused when OpenAI's token does not prove th
     [{ ...address, iat: past, exp: past + 3600 }, undefined, "has run out"],
     [address, openai.stranger, "does not carry OpenAI's signature"],
   ];
+  const before = signInsCounted();
   for (const [claims, key, reason] of cases) {
     const { finished } = await chatgptSignIn(claims, key);
     expect(finished.status).toBe(400);
     expect(await finished.text()).toContain(escape(reason));
   }
+  // An alert is read from these: a sign-in that ended, and one the provider broke, not one whose account has no address.
+  expect(before.done_chatgpt).toBe(1);
+  expect(before.failed_chatgpt).toBeUndefined();
+  const junk = await fetch(`${EDGE}/authorize`, { method: "POST", body: "no form", headers: { "content-type": "text/plain" } });
+  expect(junk.status).toBe(400);
+  for (const [error, title] of [["access_denied", "Sign-in was cancelled"], ["server_error", "Sign-in did not go through"]]) {
+    const { jar, state } = await chatgptStarted();
+    const back = await go(jar, `${EDGE}/callback/chatgpt?${new URLSearchParams({ error, state })}`);
+    expect(await back.text()).toContain(title);
+  }
+  const after = signInsCounted();
+  // The four that OpenAI's token spoiled and the one OpenAI said it could not manage; giving up is no failure.
+  expect(after).toEqual({ ...before, failed_chatgpt: cases.length - 1 + 1 });
+  expect(Object.keys(after).filter((step) => !/^(done|failed)_(google|github|chatgpt|email|test|server)$/.test(step))).toEqual([]);
 });
 
 test("a way in whose secrets are missing is not offered", () => {
@@ -786,3 +849,31 @@ test("a client that keeps its token in each browser signs in twice without endin
   // An app is told which account its token opens, and never the address.
   expect(await who(after.access_token)).toMatchObject({ account: expect.stringMatching(/^u-/), email: null });
 }, 60_000);
+
+test("while the host is gone its spare answers the same tokens, and before that it is asked nothing", async () => {
+  const port = freePort();
+  const spare = Bun.spawn(
+    [BIN, "serve", "--hosted", "--tokens", join(dir, "tokens"), "--tenants-dir", join(dir, "spare"),
+      "--public-host", EDGE, "--port", String(port), "--edge-key", join(dir, "edge.pub"), "--edge-origin", HOST],
+    { stdout: "ignore", stderr: "ignore", env: { ...process.env, PARCAD_SEED_DIR: resolve(import.meta.dir, "../../examples") } },
+  );
+  try {
+    await until(`http://127.0.0.1:${port}/api/health`, "the spare");
+    await restartEdge({ ...edgeVars, TEST_SPARE: `http://127.0.0.1:${port}` });
+    const { access_token } = await signInAs(await register(), "outage@example.test");
+    const projects = () => fetch(`${EDGE}/mcp/api/projects`, { headers: { authorization: `Bearer ${access_token}` } });
+    const calm = await projects();
+    expect([calm.status, calm.headers.get("x-parcad-spare")]).toEqual([200, null]);
+    expect((await fetch(`${EDGE}/far/awake`)).status).toBe(404);
+
+    host.kill();
+    await host.exited;
+    const stood = await projects();
+    expect([stood.status, stood.headers.get("x-parcad-spare")]).toEqual([200, "1"]);
+    expect((await callTool(access_token, "list_projects")).isError).toBeFalsy();
+    expect((await callTool(staticToken, "list_projects")).isError).toBeFalsy();
+  } finally {
+    spare.kill();
+    await spare.exited;
+  }
+}, 90_000);

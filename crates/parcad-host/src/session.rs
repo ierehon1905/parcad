@@ -113,6 +113,11 @@ fn screen() -> Arc<Screen> {
         .clone()
 }
 
+/// Drop the screens of accounts that are gone.
+pub(crate) fn forget(gone: impl Fn(&TenantId) -> bool) {
+    SCREENS.lock().unwrap_or_else(|e| e.into_inner()).retain(|id, _| !gone(id));
+}
+
 /// What is on screen right now.
 pub fn get() -> Session {
     screen().state.lock().unwrap_or_else(|e| e.into_inner()).clone()

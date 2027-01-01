@@ -10,7 +10,7 @@
 //! of turn and of curvature step relative to the faces' own curvature, which
 //! is where the split rule's tolerances were read from: a blend builder's
 //! noise and a fillet's real step have to fall in different cells
-//! (docs/GOTCHAS.md, "A smooth blend drew half of its boundaries").
+//! (docs/DEV_GOTCHAS.md, "A smooth blend drew half of its boundaries").
 
 use opencascade::primitives::{Edge, Face};
 use parcad_occt::backend;

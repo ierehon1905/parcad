@@ -12,7 +12,7 @@ why: |
   whose check has no `atMost` is LUCKY: the next edit can widen the keyway in
   silence. Haiku 5.5, 2026-12-24: the shaft was right in 40 trials of 40, over
   this one, an axle whose section is a plus and a T-shaped rail, and 33 left
-  `atMost`. docs/PERCEPTION.md §50.
+  `atMost`. docs/PERCEPTION.md §55.
 ---
 Use the parcad MCP tools.
 

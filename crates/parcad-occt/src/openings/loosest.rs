@@ -1,7 +1,7 @@
 //! How loosely a body stands in a hole of another: the widest gap between the
 //! hole's walls and what stands in it. A `clear` check reads the least one,
 //! which a hole of any wrong shape keeps as long as it is wide enough.
-//! docs/PERCEPTION.md §50.
+//! docs/PERCEPTION.md §55.
 //!
 //! Both are cut square to the hole at [`CUTS`] heights. In one cut the gap at
 //! a point of the wall is how far it is to the nearest thing in the hole,
@@ -14,11 +14,11 @@
 use super::section::{on_segment, to_segment, within, Hull, Segment, CHORD_MM, RIM_MM};
 use super::{ALONG, SAME_POINT_MM};
 use glam::{DVec2, DVec3};
-use opencascade::primitives::{BooleanShape, Compound, Face, Shape};
+use opencascade::primitives::{BooleanShape, Shape};
 use opencascade::surfacing::plane_face;
 use crate::protocol::{OpeningMeasure, FITS_FROM};
+use crate::threads::map_with;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 const CUTS: usize = BESIDE_IT * BESIDE_IT;
 /// Where in its share of the length each cut is: off the middle, where a part's own faces like to lie.
@@ -87,9 +87,6 @@ pub(super) struct InLine {
     axis: DVec3,
 }
 
-/// A body of the part, by its place among them.
-pub(super) type Numbered<'a> = (usize, &'a Shape);
-
 /// The edges of a cut that run on into one another.
 #[derive(Clone)]
 struct Outline {
@@ -98,29 +95,15 @@ struct Outline {
     high: DVec2,
 }
 
-/// Bodies cut square to one direction, over every hole that runs that way,
-/// each cut kept: two hundred holes of one plate are cut at the same heights.
-pub(super) struct Sheets {
+/// One direction holes run in, and the plane square to it.
+struct Square {
     axis: DVec3,
     across: (DVec3, DVec3),
-    cuts: BTreeMap<(usize, i64), Option<Rc<Vec<Outline>>>>,
 }
 
-impl Sheets {
-    /// One for each direction `lines` run in.
-    pub fn over(lines: &[InLine]) -> Vec<Self> {
-        let mut sheets: Vec<Self> = Vec::new();
-        for line in lines {
-            if sheets.iter().any(|sheet| sheet.takes(line)) {
-                continue;
-            }
-            sheets.push(Self { axis: line.axis, across: line.axis.any_orthonormal_pair(), cuts: BTreeMap::new() });
-        }
-        sheets
-    }
-
-    pub fn takes(&self, line: &InLine) -> bool {
-        self.axis.cross(line.axis).length() <= ALONG
+impl Square {
+    fn to(axis: DVec3) -> Self {
+        Self { axis, across: axis.any_orthonormal_pair() }
     }
 
     fn flat(&self, p: DVec3) -> DVec2 {
@@ -130,26 +113,176 @@ impl Sheets {
     fn placed(&self, p: DVec2, height: f64) -> DVec3 {
         self.axis * height + self.across.0 * p.x + self.across.1 * p.y
     }
+}
 
+/// What a thread cuts: copies of its own, since a cut widens tolerances on what it cuts.
+#[derive(Default)]
+struct Copies(BTreeMap<Cut, Option<(Shape, (DVec3, DVec3))>>);
+
+/// A body by its place among the part's, or the walls of a hole by its place in the fit.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Cut {
+    Body(usize),
+    Walls(usize),
+}
+
+impl Copies {
     /// The outlines of `shape` at a height; none where the kernel gives no cut.
     /// The sheet is wider than all of it: an outline that ran off its edge would
     /// stay open, and what lies inside is told by the outlines round it.
-    fn outlines(&self, shape: &Shape, height: f64) -> Option<Vec<Outline>> {
-        let (low, high) = shape.bounds_enclosing()?;
-        let center = (low + high) / 2.0;
-        let on_axis = center + self.axis * (height - center.dot(self.axis));
-        let sheet = plane_face(on_axis, self.axis, low.distance(high) / 2.0 + PAST_THE_BODY_MM).ok()?;
-        Some(outlines(edges(&BooleanShape::section(&sheet, shape)?, |p| self.flat(p))))
+    fn outlines(&mut self, of: Cut, shape: &Shape, square: &Square, height: f64) -> Option<Vec<Outline>> {
+        let copied = || shape.bare_copy().ok().and_then(|copy| copy.bounds_enclosing().map(|bounds| (copy, bounds)));
+        let (shape, (low, high)) = self.0.entry(of).or_insert_with(copied).as_ref()?;
+        let center = (*low + *high) / 2.0;
+        let on_axis = center + square.axis * (height - center.dot(square.axis));
+        let sheet = plane_face(on_axis, square.axis, low.distance(*high) / 2.0 + PAST_THE_BODY_MM).ok()?;
+        Some(outlines(edges(&BooleanShape::section(&sheet, shape)?, |p| square.flat(p))))
+    }
+}
+
+/// A hole that a body comes into.
+pub(super) struct Hole {
+    pub line: InLine,
+    /// The hole's own faces.
+    pub walls: Shape,
+    /// Whatever else may stand there, by its place among the part's bodies: a key let into its keyway.
+    pub beside: Vec<usize>,
+}
+
+/// A body and the holes of another it comes into.
+pub(super) struct Fit<'a> {
+    pub shapes: &'a [&'a Shape],
+    /// The body's place among them, and its own box.
+    pub held: usize,
+    pub bounds: (DVec3, DVec3),
+    pub holes: &'a [Hole],
+}
+
+// A shape is only copied from more than one thread: every cut is made on a thread's own.
+unsafe impl Sync for Fit<'_> {}
+
+/// Every hole cut at one height: two hundred holes of one plate are cut by one sheet.
+struct Level {
+    square: usize,
+    height: f64,
+    /// Each by its place, with which of its own cuts this is.
+    holes: Vec<(usize, usize)>,
+}
+
+/// What one cut says of one hole.
+enum Read {
+    Uncut,
+    /// Nothing of the body at that height.
+    Empty,
+    /// It stands beside the hole there.
+    Beside,
+    Gap(Loosest),
+}
+
+impl Fit<'_> {
+    /// The widest gap round the body in each hole; none where it does not stand in it.
+    pub fn loosest(&self, one_at_a_time: bool) -> Vec<Result<Option<Loosest>, Uncut>> {
+        let mut squares: Vec<Square> = Vec::new();
+        let mut square_to = |axis: DVec3| {
+            squares.iter().position(|square| square.axis.cross(axis).length() <= ALONG).unwrap_or_else(|| {
+                squares.push(Square::to(axis));
+                squares.len() - 1
+            })
+        };
+        let of: Vec<usize> = self.holes.iter().map(|hole| square_to(hole.line.axis)).collect();
+        let heights: Vec<Vec<f64>> = self.holes.iter().zip(&of).map(|(hole, &at)| hole.line.heights(squares[at].axis, self.bounds)).collect();
+        let mut read: Vec<Vec<(usize, Read)>> = heights.iter().map(|_| Vec::new()).collect();
+        for cuts in [0..BESIDE_IT, BESIDE_IT..CUTS] {
+            let mut levels: BTreeMap<(usize, i64), Level> = BTreeMap::new();
+            for (hole, heights) in heights.iter().enumerate() {
+                if cuts.start > 0 && read[hole].iter().all(|(_, read)| matches!(read, Read::Beside)) {
+                    continue;
+                }
+                for (k, &height) in heights.iter().enumerate().filter(|(k, _)| cuts.contains(k)) {
+                    let at = (of[hole], (height / SAME_POINT_MM).round() as i64);
+                    levels.entry(at).or_insert(Level { square: of[hole], height, holes: Vec::new() }).holes.push((hole, k));
+                }
+            }
+            let levels: Vec<Level> = levels.into_values().collect();
+            let cut = |copies: &mut Copies, level: &Level| self.read(copies, &squares[level.square], level);
+            let done: Vec<Vec<Read>> = if one_at_a_time {
+                let mut copies = Copies::default();
+                levels.iter().map(|level| cut(&mut copies, level)).collect()
+            } else {
+                map_with(&levels, Copies::default, cut)
+            };
+            for (level, done) in levels.iter().zip(done) {
+                level.holes.iter().zip(done).for_each(|(&(hole, k), one)| read[hole].push((k, one)));
+            }
+        }
+        read.into_iter().map(answer).collect()
     }
 
-    fn cut(&mut self, (number, shape): Numbered, height: f64) -> Option<Rc<Vec<Outline>>> {
-        let at = (number, (height / SAME_POINT_MM).round() as i64);
-        if !self.cuts.contains_key(&at) {
-            let cut = self.outlines(shape, height).map(Rc::new);
-            self.cuts.insert(at, cut);
-        }
-        self.cuts[&at].clone()
+    fn read(&self, copies: &mut Copies, square: &Square, level: &Level) -> Vec<Read> {
+        let mut whole: BTreeMap<usize, Option<Vec<Outline>>> = BTreeMap::new();
+        let mut cut = |copies: &mut Copies, body: usize, line: &InLine| -> Option<Vec<Outline>> {
+            let whole = whole.entry(body).or_insert_with(|| copies.outlines(Cut::Body(body), self.shapes[body], square, level.height));
+            Some(whole.as_ref()?.iter().filter(|outline| line.is_near(outline, square)).cloned().collect())
+        };
+        let mut read = |&(at, _): &(usize, usize)| {
+            let hole = &self.holes[at];
+            let Some(held) = cut(copies, self.held, &hole.line) else { return Read::Uncut };
+            let held_edges = every_edge(&held);
+            let held_there = drawn(&held_edges);
+            if held_there.is_empty() {
+                return Read::Empty;
+            }
+            // A key that is not seen would leave its keyway open.
+            let beside = hole.beside.iter().map(|&other| cut(copies, other, &hole.line)).collect::<Option<Vec<_>>>();
+            let walls = copies.outlines(Cut::Walls(at), &hole.walls, square, level.height);
+            let (Some(beside), Some(walls)) = (beside, walls) else { return Read::Uncut };
+            let rings = around(walls, &held_there);
+            if rings.is_empty() {
+                return Read::Beside;
+            }
+            let takes_up = taken_up(&rings, &held);
+            let fills = takes_up / rings.iter().map(|ring| area(&ring.hull)).sum::<f64>();
+            let held_in: Vec<DVec2> = held_there.iter().map(|[p, _]| *p).filter(|p| rings.iter().any(|ring| ring.goes_round(*p))).collect();
+            let mut inside = vec![sharpened(&held_edges)];
+            // A bushing round the shaft is another fit: what it leaves of this one is not filled by it.
+            inside.extend(beside.iter().filter(|other| !is_round_all(other, &held_in)).map(|other| sharpened(&every_edge(other))));
+            // Of a body that is both in the hole and round it, what is round it is no nearer to the wall.
+            let mut near = inside.clone();
+            near.iter_mut().for_each(|outline| outline.retain(|side| side.iter().any(|p| rings.iter().any(|ring| ring.goes_round(*p)))));
+            let wall: Vec<Segment> = rings.iter().flat_map(|ring| ring.drawn.iter().copied()).collect();
+            widest(&wall, &inside, &near).map_or(Read::Empty, |(mm, at)| Read::Gap(Loosest { mm, at: at.map(|p| square.placed(p, level.height)), fills, takes_up }))
+        };
+        level.holes.iter().map(&mut read).collect()
     }
+}
+
+/// What the cuts of one hole come to: the middle one of those where the body fits.
+fn answer(mut read: Vec<(usize, Read)>) -> Result<Option<Loosest>, Uncut> {
+    read.sort_by_key(|(k, _)| *k);
+    let mut cuts: Vec<Loosest> = Vec::new();
+    let mut missed = 0;
+    let mut is_cut = true;
+    for (_, read) in read {
+        match read {
+            Read::Uncut => is_cut = false,
+            Read::Empty => {}
+            Read::Beside => {
+                missed += 1;
+                if cuts.is_empty() && missed == BESIDE_IT {
+                    return Ok(None);
+                }
+            }
+            Read::Gap(loosest) => cuts.push(loosest),
+        }
+    }
+    if cuts.is_empty() {
+        return if is_cut { Ok(None) } else { Err(Uncut) };
+    }
+    // A lid fits by its lip, and its posts reach further down than that.
+    let most = cuts.iter().map(|cut| cut.takes_up).fold(0.0, f64::max);
+    cuts.retain(|cut| cut.fills >= FITS_FROM || cut.takes_up >= THINNER * most);
+    cuts.sort_by(|a, b| a.mm.total_cmp(&b.mm));
+    Ok(Some(cuts[(cuts.len() - 1) / 2]))
 }
 
 impl InLine {
@@ -189,22 +322,21 @@ impl InLine {
         self.bores.iter().map(|bore| bore.opening)
     }
 
-    /// Only the openings `body`'s own box comes into; none where it comes into no one of them.
-    pub fn reached_by(mut self, body: &Shape) -> Option<Self> {
-        let bounds = body.bounds_enclosing()?;
+    /// Only the openings a body of those bounds comes into; none where it comes into no one of them.
+    pub fn reached_by(mut self, bounds: (DVec3, DVec3)) -> Option<Self> {
         let along = self.axis.abs();
         self.bores.retain(|bore| bore.meets(bounds, along));
         (!self.bores.is_empty()).then_some(self)
     }
 
-    /// Whether `body` may stand in one of them too.
-    pub fn has_in_reach(&self, body: &Shape) -> bool {
-        body.bounds_enclosing().is_some_and(|bounds| self.bores.iter().any(|bore| bore.meets(bounds, self.axis.abs())))
+    /// Whether a body of those bounds may stand in one of them too.
+    pub fn has_in_reach(&self, bounds: (DVec3, DVec3)) -> bool {
+        self.bores.iter().any(|bore| bore.meets(bounds, self.axis.abs()))
     }
 
-    /// Where along `axis` to cut: evenly over the lengths `held` reaches into, the first few of them spread over the whole.
-    fn heights(&self, axis: DVec3, held: &Shape) -> Vec<f64> {
-        let Some((low, high)) = held.bounds_enclosing() else { return Vec::new() };
+    /// Where along `axis` to cut: evenly over the lengths a body of those bounds reaches into, the first few of them
+    /// spread over the whole.
+    fn heights(&self, axis: DVec3, (low, high): (DVec3, DVec3)) -> Vec<f64> {
         let middle = ((low + high) / 2.0).dot(axis);
         let half = ((high - low) / 2.0).dot(axis.abs());
         let lengths: Vec<(f64, f64)> = self
@@ -229,69 +361,12 @@ impl InLine {
     }
 
     /// Whether any of an outline may lie in the hole.
-    fn is_near(&self, outline: &Outline, sheets: &Sheets) -> bool {
+    fn is_near(&self, outline: &Outline, square: &Square) -> bool {
         self.bores.iter().any(|bore| {
-            let center = sheets.flat(bore.center);
+            let center = square.flat(bore.center);
             let half = DVec2::splat(bore.widest / 2.0 + SAME_POINT_MM);
             outline.low.cmple(center + half).all() && outline.high.cmpge(center - half).all()
         })
-    }
-
-    /// The widest gap round `held`; none where it does not stand in the hole. `walls` are the hole's own faces,
-    /// `beside` whatever else may stand there: a key let into its keyway.
-    pub fn loosest(&self, sheets: &mut Sheets, walls: Vec<Face>, held: Numbered, beside: &[Numbered]) -> Result<Option<Loosest>, Uncut> {
-        let walls = Shape::from(Compound::from_shapes(walls.into_iter().map(Shape::from)));
-        let mut cuts: Vec<Loosest> = Vec::new();
-        let mut missed = 0;
-        let mut is_cut = true;
-        for height in self.heights(sheets.axis, held.1) {
-            let mut cut = |body: Numbered| -> Option<Vec<Outline>> {
-                let whole = sheets.cut(body, height)?;
-                Some(whole.iter().filter(|outline| self.is_near(outline, sheets)).cloned().collect())
-            };
-            let Some(held_outlines) = cut(held) else {
-                is_cut = false;
-                continue;
-            };
-            let held_edges = every_edge(&held_outlines);
-            let held_there = drawn(&held_edges);
-            if held_there.is_empty() {
-                continue;
-            }
-            // A key that is not seen would leave its keyway open.
-            let others = beside.iter().map(|other| cut(*other)).collect::<Option<Vec<_>>>();
-            let (Some(others), Some(wall_outlines)) = (others, sheets.outlines(&walls, height)) else {
-                is_cut = false;
-                continue;
-            };
-            let rings = around(wall_outlines, &held_there);
-            if rings.is_empty() {
-                missed += 1;
-                if cuts.is_empty() && missed == BESIDE_IT {
-                    return Ok(None);
-                }
-                continue;
-            }
-            let takes_up = taken_up(&rings, &held_outlines);
-            let fills = takes_up / rings.iter().map(|ring| area(&ring.hull)).sum::<f64>();
-            let held_in: Vec<DVec2> = held_there.iter().map(|[p, _]| *p).filter(|p| rings.iter().any(|ring| ring.goes_round(*p))).collect();
-            let mut inside = vec![sharpened(&held_edges)];
-            // A bushing round the shaft is another fit: what it leaves of this one is not filled by it.
-            inside.extend(others.iter().filter(|other| !is_round_all(other, &held_in)).map(|other| sharpened(&every_edge(other))));
-            // Of a body that is both in the hole and round it, what is round it is no nearer to the wall.
-            let mut near = inside.clone();
-            near.iter_mut().for_each(|outline| outline.retain(|side| side.iter().any(|p| rings.iter().any(|ring| ring.goes_round(*p)))));
-            let wall: Vec<Segment> = rings.iter().flat_map(|ring| ring.drawn.iter().copied()).collect();
-            cuts.extend(widest(&wall, &inside, &near).map(|(mm, at)| Loosest { mm, at: at.map(|p| sheets.placed(p, height)), fills, takes_up }));
-        }
-        if cuts.is_empty() {
-            return if is_cut { Ok(None) } else { Err(Uncut) };
-        }
-        // A lid fits by its lip, and its posts reach further down than that.
-        let most = cuts.iter().map(|cut| cut.takes_up).fold(0.0, f64::max);
-        cuts.retain(|cut| cut.fills >= FITS_FROM || cut.takes_up >= THINNER * most);
-        cuts.sort_by(|a, b| a.mm.total_cmp(&b.mm));
-        Ok(Some(cuts[(cuts.len() - 1) / 2]))
     }
 }
 

@@ -1,0 +1,299 @@
+{
+  "name": "body-groups",
+  "script": "eval/scripts/body-groups.js",
+  "why": "Groups name bodies and build nothing: eight bodies, each measured alone under its own name, and a check that names a group reads every body in it, nested ones too. The cable's side is at x = -18 and the wires start at -16.5, -15 and -11, so `clear cable↔wires atLeast 2` fails once, by the blue wire's 1.5 mm, and not by the red one's 3. The wires end at x = -9 and the display starts at 5, 14 mm apart, so the check between two groups holds.",
+  "brep": {
+    "size": [
+      60.0,
+      40.0,
+      7.0
+    ],
+    "volume_mm3": 9528.0,
+    "area_mm2": 8404.0,
+    "triangles": 96,
+    "bodies": 8,
+    "voids": 0,
+    "stands_on_mm2": 2400.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 48,
+    "edges": 192,
+    "curves": 96,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks",
+      "body-groups"
+    ],
+    "named_bodies": {
+      "base": {
+        "size": [
+          60.0,
+          40.0,
+          3.0
+        ],
+        "volume_mm3": 7200.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "black": {
+        "size": [
+          2.0,
+          30.0,
+          2.0
+        ],
+        "volume_mm3": 120.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "blue": {
+        "size": [
+          1.0,
+          30.0,
+          2.0
+        ],
+        "volume_mm3": 60.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "cable": {
+        "size": [
+          4.0,
+          30.0,
+          4.0
+        ],
+        "volume_mm3": 480.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "clip": {
+        "size": [
+          2.0,
+          4.0,
+          3.0
+        ],
+        "volume_mm3": 24.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "glass": {
+        "size": [
+          18.0,
+          18.0,
+          1.0
+        ],
+        "volume_mm3": 324.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "red": {
+        "size": [
+          2.0,
+          30.0,
+          2.0
+        ],
+        "volume_mm3": 120.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "ring": {
+        "size": [
+          20.0,
+          20.0,
+          3.0
+        ],
+        "volume_mm3": 1200.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "base/black": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 60.0,
+        "contact_patches": 1
+      },
+      "base/blue": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 30.0,
+        "contact_patches": 1
+      },
+      "base/cable": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 120.0,
+        "contact_patches": 1
+      },
+      "base/clip": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 8.0,
+        "contact_patches": 1
+      },
+      "base/glass": {
+        "verdict": "clear",
+        "clearance_mm": 3.0,
+        "interference_mm3": 0.0
+      },
+      "base/red": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 60.0,
+        "contact_patches": 1
+      },
+      "base/ring": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 400.0,
+        "contact_patches": 1
+      },
+      "black/clip": {
+        "verdict": "clear",
+        "clearance_mm": 35.0,
+        "interference_mm3": 0.0
+      },
+      "black/glass": {
+        "verdict": "clear",
+        "clearance_mm": 15.033,
+        "interference_mm3": 0.0
+      },
+      "black/ring": {
+        "verdict": "clear",
+        "clearance_mm": 14.0,
+        "interference_mm3": 0.0
+      },
+      "blue/black": {
+        "verdict": "clear",
+        "clearance_mm": 4.5,
+        "interference_mm3": 0.0
+      },
+      "blue/clip": {
+        "verdict": "clear",
+        "clearance_mm": 41.5,
+        "interference_mm3": 0.0
+      },
+      "blue/glass": {
+        "verdict": "clear",
+        "clearance_mm": 21.523,
+        "interference_mm3": 0.0
+      },
+      "blue/red": {
+        "verdict": "clear",
+        "clearance_mm": 0.5,
+        "interference_mm3": 0.0
+      },
+      "blue/ring": {
+        "verdict": "clear",
+        "clearance_mm": 20.5,
+        "interference_mm3": 0.0
+      },
+      "cable/black": {
+        "verdict": "clear",
+        "clearance_mm": 7.0,
+        "interference_mm3": 0.0
+      },
+      "cable/blue": {
+        "verdict": "clear",
+        "clearance_mm": 1.5,
+        "interference_mm3": 0.0
+      },
+      "cable/clip": {
+        "verdict": "clear",
+        "clearance_mm": 44.0,
+        "interference_mm3": 0.0
+      },
+      "cable/glass": {
+        "verdict": "clear",
+        "clearance_mm": 24.0,
+        "interference_mm3": 0.0
+      },
+      "cable/red": {
+        "verdict": "clear",
+        "clearance_mm": 3.0,
+        "interference_mm3": 0.0
+      },
+      "cable/ring": {
+        "verdict": "clear",
+        "clearance_mm": 23.0,
+        "interference_mm3": 0.0
+      },
+      "glass/clip": {
+        "verdict": "clear",
+        "clearance_mm": 2.0,
+        "interference_mm3": 0.0
+      },
+      "glass/ring": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 324.0,
+        "contact_patches": 1
+      },
+      "red/black": {
+        "verdict": "clear",
+        "clearance_mm": 2.0,
+        "interference_mm3": 0.0
+      },
+      "red/clip": {
+        "verdict": "clear",
+        "clearance_mm": 39.0,
+        "interference_mm3": 0.0
+      },
+      "red/glass": {
+        "verdict": "clear",
+        "clearance_mm": 19.026,
+        "interference_mm3": 0.0
+      },
+      "red/ring": {
+        "verdict": "clear",
+        "clearance_mm": 18.0,
+        "interference_mm3": 0.0
+      },
+      "ring/clip": {
+        "verdict": "clear",
+        "clearance_mm": 1.0,
+        "interference_mm3": 0.0
+      }
+    },
+    "checks": {
+      "passed": 2,
+      "failed": [
+        {
+          "check": "clear cable↔wires atLeast 2",
+          "measured_mm": 1.5
+        }
+      ]
+    }
+  }
+}

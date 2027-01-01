@@ -138,6 +138,12 @@ inline TopoDS_Compound parcad_compound(const std::vector<TopoDS_Shape>& shapes) 
 }
 
 // An edge bordered by exactly one face, and not a seam of it.
+// Whether a shape is solids with no face beside them, told without a look
+// inside a solid: false also where that takes a count.
+inline bool parcad_is_solids(const TopoDS_Shape& shape) {
+  return TopExp_Explorer(shape, TopAbs_SOLID).More() && !TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID).More();
+}
+
 inline bool parcad_is_free(const TopoDS_Edge& edge, const NCollection_List<TopoDS_Shape>& faces) {
   if (BRep_Tool::Degenerated(edge) || faces.Extent() != 1) {
     return false;
@@ -864,6 +870,69 @@ inline std::unique_ptr<TopoDS_Shape> parcad_plane_face(double px, double py, dou
   });
 }
 
+// Whether a wall's own surface is made of straight lines along `way`, to 1e-7
+// mm over its whole length. A surface of any kind not named here is said not
+// to be.
+inline bool parcad_runs_along(const TopoDS_Face& face, const gp_Dir& way) {
+  constexpr double kAngle = 1e-9;
+  const BRepAdaptor_Surface surface(face, false);
+  switch (surface.GetType()) {
+    case GeomAbs_Plane:
+      return surface.Plane().Axis().Direction().IsNormal(way, kAngle);
+    case GeomAbs_Cylinder:
+      return surface.Cylinder().Axis().Direction().IsParallel(way, kAngle);
+    case GeomAbs_SurfaceOfExtrusion:
+      return surface.Direction().IsParallel(way, kAngle);
+    case GeomAbs_BSplineSurface: {
+      const Handle(Geom_BSplineSurface) spline = surface.BSpline();
+      const auto ruled = [&](bool across_v) {
+        if ((across_v ? spline->VDegree() : spline->UDegree()) != 1 ||
+            (across_v ? spline->NbVPoles() : spline->NbUPoles()) != 2) {
+          return false;
+        }
+        for (int i = 1; i <= (across_v ? spline->NbUPoles() : spline->NbVPoles()); ++i) {
+          const gp_Pnt from = across_v ? spline->Pole(i, 1) : spline->Pole(1, i);
+          const gp_Pnt to = across_v ? spline->Pole(i, 2) : spline->Pole(2, i);
+          const double weight = across_v ? spline->Weight(i, 1) : spline->Weight(1, i);
+          const double other = across_v ? spline->Weight(i, 2) : spline->Weight(2, i);
+          if (gp_Vec(from, to).Crossed(gp_Vec(way)).Magnitude() > Precision::Confusion() ||
+              std::abs(weight - other) > kAngle * weight) {
+            return false;
+          }
+        }
+        return true;
+      };
+      return ruled(true) || ruled(false);
+    }
+    default:
+      return false;
+  }
+}
+
+// How far along (dx, dy, dz) each flat face square to it lies, where every
+// other face of the shape runs along it: between two of those heights the
+// shape's section is one and the same. False, with `heights` empty, otherwise.
+inline bool parcad_flats_across(const TopoDS_Shape& shape, double dx, double dy, double dz,
+                                rust::Vec<double>& heights) {
+  return parcad_surfacing_guard("reading which way the walls run", [&]() {
+    const gp_Dir way(dx, dy, dz);
+    std::vector<double> found;
+    for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+      const TopoDS_Face& face = TopoDS::Face(it.Current());
+      const BRepAdaptor_Surface surface(face, false);
+      if (surface.GetType() == GeomAbs_Plane && surface.Plane().Axis().Direction().IsParallel(way, 1e-9)) {
+        found.push_back(surface.Plane().Location().XYZ().Dot(way.XYZ()));
+      } else if (!parcad_runs_along(face, way)) {
+        return false;
+      }
+    }
+    for (const double height : found) {
+      heights.push_back(height);
+    }
+    return true;
+  });
+}
+
 // `object` cut along everything `tool` touches; nothing is removed.
 inline std::unique_ptr<TopoDS_Shape> parcad_split(const TopoDS_Shape& object, const TopoDS_Shape& tool,
                                                   rust::Vec<int>& history) {
@@ -1421,6 +1490,18 @@ inline std::unique_ptr<TopoDS_Shape> parcad_bare_copy(const TopoDS_Shape &shape)
 inline std::unique_ptr<TopoDS_Shape> parcad_private_copy(const TopoDS_Shape &shape) {
   BRepBuilderAPI_Copy copy(shape, /*copyGeom*/ false, /*copyMesh*/ true);
   return std::make_unique<TopoDS_Shape>(copy.Shape());
+}
+
+// PARCAD: where each piece of the shape's topology is held, wherever it is
+// placed: two shapes with none in common can each be meshed on its own thread.
+inline rust::Vec<size_t> parcad_held_at(const TopoDS_Shape &shape) {
+  ParcadShapeMap pieces;
+  TopExp::MapShapes(shape, pieces);
+  rust::Vec<size_t> at;
+  for (int i = 1; i <= pieces.Extent(); ++i) {
+    at.push_back(reinterpret_cast<size_t>(pieces(i).TShape().get()));
+  }
+  return at;
 }
 
 // PARCAD: drop every face's triangulation and every edge's polygons, so the

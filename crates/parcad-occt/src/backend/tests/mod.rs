@@ -7,6 +7,8 @@ mod part3;
 mod phase1;
 mod phase2;
 mod phase3;
+mod phase4a;
+mod phase4b;
 mod seams;
 
 fn polygon_wire(points: &[[f64; 2]]) -> Wire {

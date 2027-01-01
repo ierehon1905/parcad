@@ -1,5 +1,5 @@
 // A 40 mm knob for a 6 mm D-shaft, 5.5 mm across its flat, whose bore keeps
-// the sliver outside the flat instead of the D (docs/PERCEPTION.md §49). The
+// the sliver outside the flat instead of the D (docs/PERCEPTION.md §54). The
 // size, the piece count and the mesh are all what the request said, and no
 // check reads the hole.
 const wide = 40;

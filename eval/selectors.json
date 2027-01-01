@@ -252,7 +252,7 @@
       "selector": ">Z or >Y",
       "edge": {
         "error": {
-          "message": "invalid edge-selector term \">Z or >Y\"; expected >X, <Y, or |Z (joined with `and`). The compact form has no not, or or brackets: say it in the query form instead, which has dihedral, parallel, longerThan, on, between and not — { dihedral: \"convex\", not: { parallel: \"z\" } }. check_selector parses one without building anything",
+          "message": "invalid edge-selector term \">Z or >Y\"; expected >X, <Y, or |Z (joined with `and`). The compact form joins terms with `and` only; the query form says the rest: { any: [{ at: { z: \"max\" } }, { at: { z: \"min\" } }] } for either, { dihedral: \"convex\", not: { parallel: \"z\" } } for all but. check_selector parses one without building anything",
           "span": [
             0,
             8
@@ -261,7 +261,7 @@
       },
       "vertex": {
         "error": {
-          "message": "invalid edge-selector term \">Z or >Y\"; expected >X, <Y, or |Z (joined with `and`). The compact form has no not, or or brackets: say it in the query form instead, which has dihedral, parallel, longerThan, on, between and not — { dihedral: \"convex\", not: { parallel: \"z\" } }. check_selector parses one without building anything",
+          "message": "invalid edge-selector term \">Z or >Y\"; expected >X, <Y, or |Z (joined with `and`). The compact form joins terms with `and` only; the query form says the rest: { any: [{ at: { z: \"max\" } }, { at: { z: \"min\" } }] } for either, { dihedral: \"convex\", not: { parallel: \"z\" } } for all but. check_selector parses one without building anything",
           "span": [
             0,
             8
@@ -369,7 +369,7 @@
       "selector": ">Z and not |Z",
       "edge": {
         "error": {
-          "message": "invalid edge-selector term \"not |Z\"; expected >X, <Y, or |Z (joined with `and`). The compact form has no not, or or brackets: say it in the query form instead, which has dihedral, parallel, longerThan, on, between and not — { dihedral: \"convex\", not: { parallel: \"z\" } }. check_selector parses one without building anything",
+          "message": "invalid edge-selector term \"not |Z\"; expected >X, <Y, or |Z (joined with `and`). The compact form joins terms with `and` only; the query form says the rest: { any: [{ at: { z: \"max\" } }, { at: { z: \"min\" } }] } for either, { dihedral: \"convex\", not: { parallel: \"z\" } } for all but. check_selector parses one without building anything",
           "span": [
             7,
             13
@@ -378,7 +378,7 @@
       },
       "vertex": {
         "error": {
-          "message": "invalid edge-selector term \"not |Z\"; expected >X, <Y, or |Z (joined with `and`). The compact form has no not, or or brackets: say it in the query form instead, which has dihedral, parallel, longerThan, on, between and not — { dihedral: \"convex\", not: { parallel: \"z\" } }. check_selector parses one without building anything",
+          "message": "invalid edge-selector term \"not |Z\"; expected >X, <Y, or |Z (joined with `and`). The compact form joins terms with `and` only; the query form says the rest: { any: [{ at: { z: \"max\" } }, { at: { z: \"min\" } }] } for either, { dihedral: \"convex\", not: { parallel: \"z\" } } for all but. check_selector parses one without building anything",
           "span": [
             7,
             13

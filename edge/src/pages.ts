@@ -1,13 +1,16 @@
-/** The few pages a person sees while signing in. Every client-given string is escaped. */
+/**
+ * The few pages a person sees while signing in, in the language of their browser (words.ts); the
+ * notice and the terms are in English alone. Every client-given string is escaped.
+ */
 
-import { HEARD } from "./counts";
+import { ENGLISH, filled, type Language } from "./words";
 
 export const escape = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-function page(title: string, body: string, wide = false): string {
+function page(title: string, body: string, wide = false, lang = "en"): string {
   return `<!doctype html>
-<html lang="en">
+<html lang="${lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -27,6 +30,7 @@ function page(title: string, body: string, wide = false): string {
 body{margin:0;min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased;padding:16px}
 main{width:100%;max-width:380px;background:var(--panel);border:1px solid var(--line);padding:28px}
 main.wide{max-width:640px}
+h1,main.wide p{text-wrap:balance}
 h2{font-size:15px;font-weight:500;margin:24px 0 6px}
 ul{margin:0 0 16px;padding-left:18px;color:var(--dim)}
 li{margin:0 0 6px}
@@ -52,18 +56,28 @@ input:focus,button:focus-visible{outline:1px solid var(--accent);outline-offset:
 .or{display:flex;align-items:center;gap:10px;color:var(--dim);font:11.5px var(--mono);letter-spacing:.05em;text-transform:uppercase;margin:22px 0 12px}
 .or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
 .asks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 12px}
-button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:14px/1.45 var(--sans);background:var(--field)}
+button.ask{height:auto;margin:0;padding:0 0 14px;display:flex;flex-direction:column;text-align:left;text-transform:none;letter-spacing:0;font:15px/1.45 var(--sans);background:var(--field)}
 button.ask:hover{border-color:var(--accent);background:var(--field)}
 .ask img{width:100%;height:auto;display:block;margin-bottom:10px}
 .ask span{padding:0 14px}
-@media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{flex-direction:row;align-items:center;padding:0}.ask img{width:96px;margin:0}}
-.heard{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:22px}
-.heard label{margin:0}
+@media(max-width:560px){.asks{grid-template-columns:1fr}button.ask{display:grid;grid-template-columns:96px 1fr;align-items:center;padding:0}.ask img{grid-row:1/3;width:96px;margin:0}}
+.step{display:flex;align-items:center;gap:10px;font-size:16px;margin:20px 0 12px}
+.step b{flex:none;display:grid;place-items:center;width:26px;height:26px;background:var(--accent);color:#000;font:13px var(--mono)}
+.ask .said{margin-top:auto;padding:6px 14px 0;font:12.5px var(--mono);color:var(--dim)}
+.ask[aria-pressed=true]{border-color:var(--accent);outline:1px solid var(--accent);outline-offset:0}
+.ask[aria-pressed=true] .said{color:var(--accent)}
+button.back{height:48px;margin:0;font-size:13px}
+@media(max-width:560px){.ask img+span{align-self:end;margin:8px 0 4px}.ask img+span:last-child{grid-row:1/3;align-self:center;margin:8px 0}.ask .said{align-self:start;margin:0;padding:0 14px 8px}}
 select{min-width:0;font:13px var(--sans);height:32px;color:var(--dim);background:var(--field);border:1px solid var(--line);padding:0 8px}
 @media(max-width:560px){select{font-size:16px;max-width:55%}}
 .bad{color:var(--bad)}
+.opening{display:flex;align-items:center;gap:10px;margin:20px 0 0}
+.opening::before{content:"";width:14px;height:14px;border:1.5px solid var(--line-strong);border-top-color:var(--accent);border-radius:50%;animation:turn .8s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
 .small{font-size:13px;margin:18px 0 0}
 a{color:var(--accent);text-underline-offset:3px}
+:lang(ko){word-break:keep-all}
+:lang(ja){word-break:auto-phrase}
 </style>
 </head>
 <body><main${wide ? ' class="wide"' : ""}>
@@ -97,11 +111,25 @@ const signInPage = (back: string | undefined): string | undefined => (back?.star
 const startOver = (back: string | undefined, label: string): string =>
   signInPage(back) ? `<p class="small"><a href="${escape(back!)}">${label}</a></p>` : "";
 
-export function signIn(c: SignInChoices): string {
+/** Our own words with their `[links](/to)` drawn. */
+const linked = (text: string): string => text.replace(/\[([^\]]+)\]\((\/\w+)\)/g, '<a href="$2">$1</a>');
+
+/** A second press would replace the answer to the first, which carries the sign-in and is given once. */
+const ONE_PRESS = `<script>
+let pressed = -Infinity;
+addEventListener("submit", (event) => {
+  if (event.timeStamp - pressed < 10_000) event.preventDefault();
+  else pressed = event.timeStamp;
+});
+addEventListener("pageshow", () => { pressed = -Infinity; });
+</script>`;
+
+export function signIn(c: SignInChoices, { tag, words: say }: Language = ENGLISH): string {
   const hidden = (method: string) =>
     `<input type="hidden" name="handle" value="${escape(c.handle)}"><input type="hidden" name="back" value="${escape(c.back)}"><input type="hidden" name="method" value="${method}">`;
+  // English, or Turkish makes the capitals of GitHub `GİTHUB`.
   const provider = (method: string, label: string) =>
-    `<form method="post" action="/authorize">${hidden(method)}<button class="primary" type="submit">${label}</button></form>`;
+    `<form method="post" action="/authorize">${hidden(method)}<button class="primary" type="submit" lang="en">${label}</button></form>`;
   const who = c.domain ? `${escape(c.client)} (${escape(c.domain)})` : escape(c.client);
   const providers = [
     c.google ? provider("google", "Google") : "",
@@ -109,55 +137,54 @@ export function signIn(c: SignInChoices): string {
     c.chatgpt ? provider("chatgpt", "ChatGPT") : "",
   ].join("");
   return page(
-    "Sign in to ParCAD",
-    `<h1>Sign in</h1>
-<p>${who} wants to build parts in your ParCAD account.</p>
+    say.signInTo,
+    `<h1>${say.signIn}</h1>
+<p>${filled(say.wants, { app: who })}</p>
 ${c.error ? `<p class="bad">${escape(c.error)}</p>` : ""}
-${providers ? `<span class="lead">Continue with</span><div class="row">${providers}</div>` : ""}
-${providers && c.email ? `<div class="or">or by email</div>` : ""}
+${providers ? `<span class="lead">${say.continueWith}</span><div class="row">${providers}</div>` : ""}
+${providers && c.email ? `<div class="or">${say.orByEmail}</div>` : ""}
 ${c.email ? `<form method="post" action="/authorize">${hidden("email")}
-<label for="email">Email address</label>
+<label for="email">${say.address}</label>
 <input id="email" type="email" name="email" required autocomplete="email">
-<button type="submit">Email me a code</button></form>` : ""}
+<button type="submit">${say.sendCode}</button></form>` : ""}
 ${providers || c.email || c.test ? "" : `<p class="bad">No way in is set up on this server yet. Ask its operator.</p>`}
 ${c.test ? `<div class="or">test sign-in, local only</div><form method="post" action="/authorize">${hidden("test")}<label for="test-email">Any address</label><input id="test-email" type="email" name="email" required><button type="submit">Sign in as this address</button></form>` : ""}
-<form method="post" action="/authorize">${hidden("deny")}<button class="quiet" type="submit">Cancel</button></form>
+<form method="post" action="/authorize">${hidden("deny")}<button class="quiet" type="submit">${say.cancel}</button></form>
 ${c.access ? `<form class="small" method="post" action="/authorize">${hidden("access-code")}<button class="link" type="submit">Have an access code?</button></form>` : ""}
-<p class="small">By continuing you agree to the <a href="/terms">terms</a> and have read the <a href="/privacy">privacy notice</a>.</p>`,
+<p class="small">${linked(say.agree)}</p>
+${ONE_PRESS}`,
+    false,
+    tag,
   );
 }
 
-export function enterCode(state: string, email: string, back: string | undefined, error?: string): string {
+export function enterCode(state: string, email: string, back: string | undefined, { tag, words: say }: Language = ENGLISH, error?: string): string {
   return page(
-    "Enter your code",
-    `<h1>Check your email</h1>
-<p>We sent a six-digit code to ${escape(email)}. It works for 10 minutes.</p>
+    say.enterCode,
+    `<h1>${say.checkEmail}</h1>
+<p>${filled(say.codeSent, { email: escape(email) })}</p>
 ${error ? `<p class="bad">${escape(error)}</p>` : ""}
-<form method="get" action="/callback/email" id="code-form">
+<form method="get" action="/callback/email">
 <input type="hidden" name="state" value="${escape(state)}">
-<label for="code">Code</label>
+<label for="code">${say.code}</label>
 <input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus autocomplete="one-time-code">
-<button class="primary" type="submit">Sign in</button></form>
-${startOver(back, "Use another address")}
-<script>
-// A second press would replace the answer to the first, which carries the sign-in.
-let sent = false;
-document.getElementById("code-form").addEventListener("submit", (event) => {
-  if (sent) event.preventDefault();
-  sent = true;
-});
-addEventListener("pageshow", () => { sent = false; });
-</script>`,
+<button class="primary" type="submit">${say.signIn}</button></form>
+${startOver(back, say.otherAddress)}
+${ONE_PRESS}`,
+    false,
+    tag,
   );
 }
 
 /** For a code sent a second time, by Back or a reload: the first one went through. */
-export function signedInAlready(site: string): string {
+export function signedInAlready(site: string, { tag, words: say }: Language = ENGLISH): string {
   return page(
-    "You're signed in",
-    `<h1>You're signed in</h1>
-<p>This code has done its job. ${site ? "You can close this page." : "Go back to your app."}</p>
-${site ? `<form method="get" action="${escape(site)}"><button class="primary" type="submit">Open ${escape(new URL(site).host)}</button></form>` : ""}`,
+    say.signedIn,
+    `<h1>${say.signedIn}</h1>
+<p>${say.codeUsed} ${site ? say.closePage : say.goBack}</p>
+${site ? `<form method="get" action="${escape(site)}"><button class="primary" type="submit">${filled(say.open, { site: escape(new URL(site).host) })}</button></form>` : ""}`,
+    false,
+    tag,
   );
 }
 
@@ -173,7 +200,8 @@ ${error ? `<p class="bad">${escape(error)}</p>` : ""}
 <label for="code">Access code</label>
 <input id="code" name="code" required autocomplete="off" autocapitalize="off" spellcheck="false">
 <button class="primary" type="submit">Sign in</button></form>
-${startOver(back, "Other ways to sign in")}`,
+${startOver(back, "Other ways to sign in")}
+${ONE_PRESS}`,
   );
 }
 
@@ -187,92 +215,149 @@ ${startOver(back, "Sign in with another address")}`,
   );
 }
 
-/** One question for a new account on its way back to its app: where it heard of ParCAD. Every button is one press. */
-/** First requests a new account can take back to its app: a part ParCAD has built, and the words for one like it. The copied request names ParCAD, or the app may answer with a tool of its own. */
-const FIRST_REQUESTS = [
-  { picture: "twisted-planter", part: "a twisted planter for a small succulent, about 80 mm tall, with a saucer" },
-  { picture: "screw-top-jar", part: "a little jar with a screw-on lid for my spare screws, 40 mm across" },
-  { picture: "knurled-knob", part: "a new volume knob for my amp, 30 mm wide, the shaft is 6 mm with one flat side" },
-];
+/** First requests a new account can take back to its app, each a part ParCAD has built. Their words are `first` of words.ts; the copied one names ParCAD, or the app may answer with a tool of its own. */
+export const FIRST_REQUESTS = ["twisted-planter", "screw-top-jar", "knurled-knob"] as const;
 
-/** The AI app a sign-in was for: what people call it, and its address for a new chat, where it has one. */
-interface App {
-  name: string;
-  chat?: string;
-  /** The address ends where the request goes, and the chat opens with it typed in. */
-  typed?: boolean;
+/** The AI app a sign-in was for: what people call it, and where a copied request goes. */
+export interface App {
+  /** Null for an app we do not know. */
+  name: string | null;
+  /** The request goes in a new chat of it. */
+  chats: boolean;
+  /** Where a new chat of it opens; `typed` when what follows the address is typed in, or else the person pastes it. */
+  opens?: { chat: string; typed: boolean };
 }
+
+/** Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content. */
+const CLAUDE = { name: "Claude", chats: true, opens: { chat: "https://claude.ai/new", typed: false } } satisfies App;
 
 /** Null for ParCAD web, where nobody has a chat. */
 export function appOf(clientId: string): App | null {
   if (clientId.startsWith("https://parcad.dev/")) return null;
   if (clientId.startsWith("https://claude.ai/")) {
-    // Not typed in with ?q=: Claude heads a request from a link with a red warning of malicious content.
-    return clientId.includes("claude-code") ? { name: "Claude Code" } : { name: "Claude", chat: "https://claude.ai/new" };
+    return clientId.includes("claude-code") ? { name: "Claude Code", chats: false } : CLAUDE;
   }
   if (clientId.startsWith("https://chatgpt.com/")) {
-    return clientId.includes("codex") ? { name: "Codex" } : { name: "ChatGPT", chat: "https://chatgpt.com/?q=", typed: true };
+    return clientId.includes("codex")
+      ? { name: "Codex", chats: false }
+      : { name: "ChatGPT", chats: true, opens: { chat: "https://chatgpt.com/?q=", typed: true } };
   }
-  return { name: "your app" };
+  return { name: null, chats: false };
 }
 
-/** A new account's one stop on the way back: something to ask for first, and a question it may leave alone. */
-export function welcome(token: string, app: App | null): string {
-  const options = Object.entries(HEARD)
-    .map(([answer, label]) => `<option value="${answer}">${escape(label)}</option>`)
-    .join("");
-  const requests = FIRST_REQUESTS.map(
-    ({ picture, part }) => `<button class="ask" type="submit" data-ask="${escape(`With ParCAD, make ${part}`)}">
-<img src="/first/${picture}.webp" alt="" width="200" height="200"><span>${escape(part[0].toUpperCase() + part.slice(1))}</span></button>`,
-  ).join("\n");
-  const name = escape(app?.name ?? "");
-  const how = app?.typed
-    ? `Tap one. It opens in a new ${name} chat, ready to send.`
-    : app?.chat
-      ? `Tap one to copy it. A new ${name} chat opens: paste it there and send.`
-      : `Tap one to copy it, then paste it in ${name}.`;
-  return page(
-    "You're in",
-    `<h1>You're in. What should we make first?</h1>
-<form method="post" action="/heard"><input type="hidden" name="t" value="${escape(token)}">
-${app ? `<p>${how}</p>
-<div class="asks">${requests}</div>` : ""}
-<button class="${app ? "quiet" : "primary"}" type="submit">${app ? "I have my own idea" : "Open ParCAD"}</button>
-<div class="heard"><label for="a">Where did you hear about ParCAD?</label>
-<select id="a" name="a"><option value="skipped">Rather not say</option>${options}</select></div></form>
-<script>
-const chat = ${JSON.stringify(app?.chat ?? "")};
-const typed = ${Boolean(app?.typed)};
-// Copied before the new tab takes the focus, which the async clipboard needs to keep.
-const copy = (text) => {
+/** A new account's one stop on the way back to its app: something to ask for first. Going back is what finishes the connection. */
+export function welcome(token: string, app: App, language: Language = ENGLISH): string {
+  return app.opens && app.name ? opensAChat(token, app.name, app.opens, language) : copiesARequest(token, app, language);
+}
+
+const wayBack = (token: string) => `<form method="post" action="/welcome"><input type="hidden" name="t" value="${escape(token)}">`;
+
+type First = (typeof FIRST_REQUESTS)[number];
+
+const asked = (first: First, { first: { requests, request } }: Language) => escape(filled(request, { 0: requests[first] }));
+
+/** The part and its name. The whole request, with its sizes, is read where it can be changed: in the chat. */
+const picturedPart = (first: First, { words: say }: Language) => `<img src="/first/${first}.webp" alt="" width="200" height="200"><span>${say[first]}</span>`;
+
+/** Puts `text` on the clipboard within a press; false where the browser will not. */
+const COPY = `const copy = (text) => {
   const held = document.body.appendChild(document.createElement("textarea"));
   held.value = text;
   held.select();
-  document.execCommand("copy");
+  const copied = document.execCommand("copy");
   held.remove();
-};
-for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", (event) => {
-  event.preventDefault();
-  const request = ask.dataset.ask;
-  copy(request);
-  if (chat) window.open(typed ? chat + encodeURIComponent(request) : chat, "_blank", "noopener");
-  ask.form.submit();
-});
+  return copied;
+};`;
+
+function opensAChat(token: string, name: string, { chat, typed }: NonNullable<App["opens"]>, language: Language): string {
+  const say = language.words;
+  const requests = FIRST_REQUESTS.map(
+    (first) => `<button class="ask" type="submit" name="a" value="${first}" data-ask="${asked(first, language)}">${picturedPart(first, language)}</button>`,
+  ).join("\n");
+  return page(
+    say.youreIn,
+    `<h1>${say.makeWhat}</h1>
+${wayBack(token)}
+<p>${filled(typed ? say.tapOpens : say.tapCopiesAndOpens, { app: escape(name) })}</p>
+<div class="asks">${requests}</div>
+<button class="quiet own" type="submit">${say.ownIdea}</button></form>
+<script>
+${typed ? `const chat = ${JSON.stringify(chat)};
+for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => {
+  window.open(chat + encodeURIComponent(ask.dataset.ask), "_blank", "noopener");
+});` : `${COPY}
+// This page goes back and finishes the connection, while the chat waits for it in a page of its own.
+const opened = (copied) => window.open("/chat?t=${escape(token)}" + (copied ? "&copied" : ""), "_blank", "noopener");
+for (const ask of document.querySelectorAll(".ask")) ask.addEventListener("click", () => opened(copy(ask.dataset.ask)));
+document.querySelector(".own").addEventListener("click", () => opened(false));`}
 </script>`,
-    Boolean(app),
+    true,
+    language.tag,
   );
 }
 
-export function problem(title: string, detail: string): string {
-  return page(title, `<h1>${escape(title)}</h1><p>${escape(detail)}</p><p class="small">Start again from your app.</p>`);
+/** On screen for the second or two in which Claude finishes connecting; nothing on it to press, since it leaves by itself. */
+export function openingAChat(copied: boolean, language: Language = ENGLISH): string {
+  const say = language.words;
+  const named = { app: CLAUDE.name };
+  return page(
+    filled(say.opening, named),
+    `${copied ? `<h1>${say.requestCopied}</h1><p>${filled(say.pasteAndSend, named)}</p>` : ""}
+<p class="opening" role="status">${filled(say.opening, named)}</p>
+<script type="module">
+const ready = async () => (await fetch("/chat/ready" + location.search)).status !== 202;
+const until = performance.now() + 10_000;
+while (performance.now() < until && !(await ready().catch(() => false))) await new Promise((next) => setTimeout(next, 300));
+location.replace(${JSON.stringify(CLAUDE.opens.chat)});
+</script>`,
+    false,
+    language.tag,
+  );
+}
+
+function copiesARequest(token: string, app: App, language: Language): string {
+  const say = language.words;
+  const named = { app: escape(app.name ?? "") };
+  const paste = !app.name ? say.pasteInYours : filled(app.chats ? say.pasteInChat : say.pasteInApp, named);
+  const requests = FIRST_REQUESTS.map(
+    (first) => `<button class="ask" type="button" aria-pressed="false" data-first="${first}" data-ask="${asked(first, language)}">${picturedPart(first, language)}<span class="said" aria-live="polite">${say.copy}</span></button>`,
+  ).join("\n");
+  return page(
+    say.youreIn,
+    `<h1>${say.makeFirst}</h1>
+${wayBack(token)}<input type="hidden" name="a" value="">
+<h2 class="step"><b>1</b>${say.tapCopies}</h2>
+<div class="asks">${requests}</div>
+<h2 class="step"><b>2</b>${paste}</h2>
+<button class="primary back" type="submit">${app.name ? filled(say.backTo, named) : say.backToYours}</button></form>
+<script>
+${COPY}
+const asks = [...document.querySelectorAll(".ask")];
+for (const ask of asks) ask.addEventListener("click", () => {
+  const copied = copy(ask.dataset.ask);
+  for (const other of asks) {
+    const taken = copied && other === ask;
+    other.setAttribute("aria-pressed", String(taken));
+    other.querySelector(".said").textContent = taken ? ${JSON.stringify(say.copied)} : ${JSON.stringify(say.copy)};
+  }
+  document.querySelector("[name=a]").value = copied ? ask.dataset.first : "";
+});
+</script>`,
+    true,
+    language.tag,
+  );
+}
+
+export function problem(title: string, detail: string, { tag, words: say }: Language = ENGLISH): string {
+  return page(title, `<h1>${escape(title)}</h1>${detail ? `<p>${escape(detail)}</p>` : ""}<p class="small">${say.startAgain}</p>`, false, tag);
 }
 
 /** Who runs the hosted service, as the privacy notice and the terms both name it. */
 const OPERATOR = "Leon Minasian, an individual in Spain";
 const PRIVACY_MAIL = "privacy@parcad.dev";
 const CONTACT_MAIL = "contact@parcad.dev";
-const EFFECTIVE = "10 November 2026";
-const PRIVACY_EFFECTIVE = "20 December 2026";
+const EFFECTIVE = "27 December 2026";
+const PRIVACY_EFFECTIVE = "30 December 2026";
 
 const mail = (address: string) => `<a href="mailto:${address}">${address}</a>`;
 
@@ -289,13 +374,14 @@ export function privacy(assistant: AssistantProviders = "none"): string {
   return page(
     "Privacy · ParCAD",
     `<h1>Privacy</h1>
-<p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev is run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
+<p>Effective ${PRIVACY_EFFECTIVE}. The hosted ParCAD at mcp.parcad.dev and the site parcad.dev are run by ${OPERATOR}, who decides how the data below is used (the controller). Write to ${mail(PRIVACY_MAIL)}. The ParCAD app and <code>parcad serve</code> on your own computer send us nothing.</p>
 <h2>What we keep</h2>
 <ul>
-<li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted.</li>
-<li><strong>Sign-in records</strong>: which AI client you connected, where it asked to be sent back to, and hashes of its tokens. A sign-in from ParCAD web also holds your address, encrypted, so that the page can show which account is open. An access token lasts 7 days and a refresh token 30. While you sign in by email, the address you typed is held for up to an hour after the last code, with a hash of the code for 10 minutes.</li>
-<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night and each backup is kept for 14 days, so a deleted part can outlive its deletion by that long.</li>
-<li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it.</li>
+<li><strong>Your email address</strong>, once Google, GitHub or a code we email you has verified it, and the random account id it opens. GitHub shows us every address on your account so that we can pick the verified primary one; we keep only that one. We keep nothing else from these services and none of their tokens. Kept until your account is deleted, and in encrypted backups for up to 14 days more.</li>
+<li><strong>Sign-in records</strong>: which AI client you connected, where it asked to be sent back to, and hashes of its tokens. A sign-in from ParCAD web also holds your address, encrypted, so that the page can show which account is open. An access token lasts 7 days and a refresh token 30. For an older AI client we also keep its name, version and features for about a week, so that your chat goes on when we update the server. While you sign in by email, the address you typed is held for up to an hour after the last code, with a hash of the code for 10 minutes.</li>
+<li><strong>Your parts</strong>: their scripts, up to 50 earlier versions of each, the pictures and files made from them, and the parts you delete, which wait in a trash for 30 days. They are stored on our server in Germany under your account id, never under your address. A part nobody opens, builds or saves for 30 days is deleted, unless you share it by link. A part you make before signing in is kept for about a day, then deleted. If you sign in, it moves to your account. An exported file is deleted about a day after its link was last given out, and until then the link works for anyone who has it. The server is backed up every night. An encrypted copy also goes to storage in the EU with every change, so that little is lost if the server breaks. The key to it is kept on our server and its spare. Each backup is kept for up to 14 days, so a deleted part can outlive its deletion by that long.</li>
+<li><strong>Parts you share by link</strong>: when you share a part, anyone with its link can see it in 3D with its name, size and picture, download its files and take a copy with its script. The page does not say who made it. Search engines may list it only if you turn that on. A part is not deleted for being unused while you share it. When you stop sharing it or delete it, we delete the files behind the page. What people already downloaded or copied stays with them, and a backup can keep the files for up to 14 days more.</li>
+<li><strong>Messages you send us</strong>: when you have your AI client send a message to the developer, we receive its text, the contact you chose to give for an answer, what the AI client said went wrong, and the AI client's name. Only if you offered a part for us to look at do we also receive its name and your account id. The message is not stored on the server; we keep it while we deal with it. When someone reports a shared part, we receive its link, what they wrote and the contact they chose to give, and deal with it the same way.</li>
 ${
   assistant !== "none"
     ? `<li><strong>What you ask the built-in assistant</strong>: when you type a request into the Assistant tab of ParCAD web, we send your words, and the scripts and measurements of the parts the assistant reads and builds for it, to a model provider named below, which writes the part. The request is held in the server's memory while it is built and for about an hour after, and is never written to disk or to a log. ParCAD web keeps the conversation in your browser, on your own device, until you sign out. We keep how much model use your account has had this week, as a sum of money, and the id Anthropic made for your account, both under your account id. The country your request arrives from decides ${elsewhere ? "which provider receives it" : "whether the assistant is offered"}, and is not kept.</li>\n`
@@ -305,6 +391,7 @@ ${
 <li><strong>Statistics</strong>: we count totals of how the service is used, by day or by week, such as tool calls, builds and their failures, calls a limit refused, how many people sign up, come back and get a file, what stops the others, which AI client accounts used (such as ChatGPT or Claude), how new accounts signed in, and the answers to the optional question "Where did you hear about ParCAD?"${
   assistant !== "none" ? ", and of the built-in assistant's requests: how many accounts made one, how many ended in a saved part, how many accounts used up their week's allowance, how many requests were refused and why, and what the model use cost by provider" : ""
 }. Each total is a number for a day or a week under a name from a fixed list. None holds an IP address, email address, account id, anything you wrote or any per-person record, none is combined with data that could identify you, and none reads anything from your device. Totals are added and dropped as the service changes, always within these limits; anything beyond them is a change to this notice (see Changes).</li>
+<li><strong>Visits to parcad.dev</strong>: the landing page and ParCAD web count, by the day, which pages are opened, what kind of place a visit came from (such as a search engine or an AI chat), whether the screen is a phone's and whether you are signed in, and which steps are taken, such as pressing Add to Claude, building a part or exporting a file. Each is a total under a name from a fixed list, deleted after two years. For this we set no cookie, store nothing in your browser and give your visit no id, and we keep no IP address, no account, no part and nothing you typed. A browser that sends Do Not Track or Global Privacy Control is not counted.</li>
 </ul>
 <p>Your parts hold whatever you or your AI client put in them, so keep other people's personal data and your own secrets out of them. We look inside a part only to run the service, to deal with abuse or a legal demand, or when you ask us to.</p>
 <h2>Why</h2>
@@ -313,10 +400,10 @@ ${
 <p>Signing in sets two short cookies, one after the other, each gone within 10 minutes, that hold one sign-in together. They are strictly necessary, so they need no consent. There are no other cookies, and these pages load nothing from other sites.</p>
 <h2>Who else handles it</h2>
 <ul>
-<li><strong>A network and edge provider</strong> (USA) runs the sign-in, stores the address table and the sign-in records, and carries all traffic.</li>
+<li><strong>A network and edge provider</strong> (USA) runs the sign-in, stores the address table, the sign-in records and the encrypted backups, and carries all traffic. It also runs a spare server for us, in the EU, which works when ours cannot be reached or is busy.</li>
 <li><strong>A hosting provider</strong> (Germany) hosts the server.</li>
 <li><strong>An email delivery provider</strong> (USA) delivers sign-in codes, when you sign in by email, and keeps a delivery log.</li>
-<li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer.</li>${
+<li><strong>A messaging service</strong> (outside the EEA) carries a message you have your AI client send to the developer, or a report about a shared part.</li>${
   assistant !== "none"
     ? `\n<li><strong>A model provider</strong>, for the built-in assistant only: Anthropic (USA) receives what you ask and what the assistant reads and builds for it, with an id it made for your account at our request. The id lets it tell one account's requests from another's, so that misuse by one account is acted on for that account alone, and we tell it nothing else about you. ${
         elsewhere
@@ -356,9 +443,10 @@ export function terms(): string {
 <h2>Check a part before you make it</h2>
 <p>A part from ParCAD is a design, not a certified product. Before you print, machine, sell or use one, check its dimensions, fit, strength, material and safety yourself. Do not rely on ParCAD for a part whose failure could hurt someone or cause serious damage, such as anything load-bearing, under pressure, in a vehicle, medical or for children, without an independent engineering review.</p>
 <h2>Your parts</h2>
-<p>Your parts are yours. You give us only the licence we need to store, build, draw and return them to you. You confirm that you have the rights to what you put in them and that it is lawful.</p>
+<p>Your parts are yours. You give us only the licence we need to store, build, draw and return them to you. You confirm that you have the rights to what you put in them and that it is lawful. If you share a part by link, you also let us show it to anyone with the link, and let them download it, make it, and change a copy of it. You can stop sharing at any time. Copies already taken stay with the people who took them.</p>
 <h2>Acceptable use</h2>
 <p>Do not use the service for anything unlawful or to design weapons or firearm parts. Do not get around its limits, for example with extra accounts, probe or escape its sandbox, overload it, or resell access to it. Report a security problem to ${mail(CONTACT_MAIL)} rather than exploiting it.</p>
+<p>Do not share a part that copies someone's work without the right to, that is dangerous or illegal, or that shows someone's personal details. We take down the page of such a part and tell its owner why. To report one, use "Report this part" on its page or write to ${mail(CONTACT_MAIL)}.</p>
 <h2>Suspension and closing</h2>
 <p>We may limit or close an account that breaks these terms or endangers the service, and we tell you why unless the law or security prevents it. You can stop using the service at any time and ask us to delete your account.</p>
 <h2>Liability</h2>

@@ -23,6 +23,10 @@
 //! falling through to `local`, which would put one account's files in the
 //! operator's own folder.
 
+mod id;
+
+pub use id::TenantId;
+
 use crate::signing::{LinkQuery, Links};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -31,53 +35,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-/// An account's name on disk and in every key: one to 63 characters of
-/// `a-z`, `0-9` and `-`, starting with a letter or digit.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TenantId(String);
-
-impl TenantId {
-    pub fn new(id: &str) -> Result<TenantId, String> {
-        let shaped = (1..=63).contains(&id.len())
-            && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !id.starts_with('-');
-        if !shaped {
-            return Err(format!(
-                "{id:?} is not a tenant id: one to 63 characters of a-z, 0-9 and '-', \
-                 starting with a letter or digit"
-            ));
-        }
-        Ok(TenantId(id.to_string()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether a person made this account by signing up: the edge names those
-    /// `u-` and ten letters (`edge/src/accounts.ts`). Any other name was given
-    /// by whoever runs the server, to a token, a test or a reviewer.
-    pub fn signed_up(&self) -> bool {
-        self.0.starts_with("u-")
-    }
-
-    /// Whoever reaches a host behind an edge without signing in. No account
-    /// is named this: [`TenantId::new`] refuses a leading `-`.
-    pub fn visitor() -> TenantId {
-        TenantId("-visitor".to_string())
-    }
-
-    pub fn is_visitor(&self) -> bool {
-        self.0 == "-visitor"
-    }
-}
-
-impl std::fmt::Display for TenantId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// Whether this tenant is the machine's own user or one account of many on a
 /// server. Everything hosted mode refuses asks this, at the capability.
@@ -158,6 +115,9 @@ pub struct Tenant {
     /// On a hosted server, where it is reached from outside and how a reply's
     /// `url` is signed; a local user has the files and needs no URL.
     pub links: Option<Arc<Links>>,
+    /// Where its parts can be shared by a public link, on a server that has
+    /// such pages (`shared.rs`).
+    pub shares: Option<Arc<crate::shared::Shares>>,
     /// What this account has in progress and has spent (`limits.rs`).
     pub account: crate::limits::Account,
     /// The server's builds in flight, shared by every account on it.
@@ -171,6 +131,11 @@ pub struct Tenant {
     /// The person whose account this is, on a server that follows how people
     /// get on (`people.rs`).
     pub person: Option<crate::people::Person>,
+    /// The storage that keeps the account, on a server that has one (`bucket.rs`).
+    pub bucket: Option<Arc<crate::bucket::Bucket>>,
+    /// Where a part made before signing in waits for its account, on a
+    /// server that has guests (`guests.rs`).
+    pub guests: Option<PathBuf>,
 }
 
 /// What a hosted server holds every account to, set once when it starts.
@@ -179,6 +144,7 @@ pub struct Policy {
     pub limits: Limits,
     /// The server's cap on builds in flight, `--builds N`.
     pub server: Arc<crate::limits::Gate>,
+    pub spare: crate::spare::Spare,
     /// The shipped parts, `PARCAD_SEED_DIR` or where the binary finds them.
     pub shipped: Option<PathBuf>,
     /// Where the daily totals go, `--stats-dir DIR`; none counted without it.
@@ -187,6 +153,8 @@ pub struct Policy {
     pub people: Option<Arc<crate::people::People>>,
     /// The accounts neither count includes.
     pub service: crate::service_accounts::ServiceAccounts,
+    /// The storage every account is kept in; none on a server whose disk is all there is.
+    pub bucket: Option<Arc<crate::bucket::Bucket>>,
 }
 
 impl Policy {
@@ -197,10 +165,12 @@ impl Policy {
         Policy {
             limits: Limits::hosted(),
             server: Arc::new(crate::limits::Gate::new(Some(cores))),
+            spare: Default::default(),
             shipped: crate::projects::shipped_dir(),
             stats: None,
             people: None,
             service: crate::service_accounts::ServiceAccounts::default(),
+            bucket: None,
         }
     }
 }
@@ -211,11 +181,11 @@ impl Tenant {
     /// of its own; nothing else reads either variable.
     pub fn local() -> Tenant {
         Tenant::new(
-            TenantId("local".to_string()),
+            TenantId::local(),
             std::env::var_os("PARCAD_PROJECTS_DIR").map_or_else(
                 // The platform's application-data folder rather than Documents:
                 // macOS guards Documents per app, so an editor the user never
-                // granted it could not open a part there. docs/GOTCHAS.md,
+                // granted it could not open a part there. docs/DEV_GOTCHAS.md,
                 // "Parts are not in Documents".
                 || dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("parcad"),
                 PathBuf::from,
@@ -247,6 +217,7 @@ impl Tenant {
         tenant.shipped = policy.shipped.clone();
         tenant.stats = policy.stats.clone().filter(|_| counted);
         tenant.person = person;
+        tenant.bucket = policy.bucket.clone();
         tenant
     }
 
@@ -265,11 +236,14 @@ impl Tenant {
             mode,
             limits,
             links,
+            shares: None,
             account: crate::limits::Account::new(&limits),
             server: None,
             shipped: None,
             stats: None,
             person: None,
+            bucket: None,
+            guests: None,
         }
     }
 
@@ -311,6 +285,9 @@ impl Tenant {
 pub enum Refused {
     /// The request carried no `Authorization` header.
     NoToken,
+    /// It carries the edge's word that nobody has signed in yet, and may make a
+    /// first part (`guests.rs`).
+    NotSignedIn,
     /// It carried one, and the token matches no line of the tokens file.
     Unknown,
     /// It carried a signed link whose signature, expiry, path or account is
@@ -323,7 +300,7 @@ pub enum Refused {
 impl Refused {
     pub fn message(&self) -> String {
         match self {
-            Refused::NoToken => "this parcad is hosted, and every request needs \
+            Refused::NoToken | Refused::NotSignedIn => "this parcad is hosted, and every request needs \
                  `Authorization: Bearer <token>`. Ask whoever runs this server for a token, or run \
                  parcad on your own machine (brew install parcad), which needs none."
                 .to_string(),
@@ -435,8 +412,13 @@ pub struct Accounts {
     revoked: Vec<TenantId>,
     /// Whether a request with no bearer may list what `/mcp` offers.
     lists_to_visitors: bool,
+    /// People who make a first part before they sign in.
+    guests: Option<crate::guests::Guests>,
     /// The page where an account's user opens their parts, `--window URL`.
     window: Option<&'static str>,
+    /// Where a shared part's page is reached, `--shared-at URL`; no part is shared without it.
+    shared_at: Option<String>,
+    shares: std::sync::OnceLock<Option<Arc<crate::shared::Shares>>>,
     /// Each account's tenant, made on its first request, so its
     /// `Arc<Tenant>`, its folder and its slots exist once.
     resolved: Mutex<HashMap<TenantId, Arc<Tenant>>>,
@@ -474,7 +456,10 @@ impl Accounts {
             edge: None,
             revoked: Vec::new(),
             lists_to_visitors: false,
+            guests: None,
             window: None,
+            shared_at: None,
+            shares: std::sync::OnceLock::new(),
             resolved: Mutex::new(HashMap::new()),
         })
     }
@@ -495,6 +480,34 @@ impl Accounts {
         self
     }
 
+    /// Let a person make a first part before they sign in, kept in `folder`
+    /// (docs/HOSTING.md, "A first part before sign-in"). After
+    /// [`Accounts::governed`], whose policy it reads.
+    pub fn welcoming_guests(mut self, folder: PathBuf) -> Result<Accounts, String> {
+        self.guests = Some(crate::guests::Guests::open(folder, &self.tenants, &self.policy)?);
+        Ok(self)
+    }
+
+    pub(crate) fn guests(&self) -> Option<&crate::guests::Guests> {
+        self.guests.as_ref()
+    }
+
+    /// The guests a request turned away for `why` may be one of: the edge says
+    /// whose calls may come without a sign-in, and nobody else's word counts.
+    pub(crate) fn guests_for(&self, why: &Refused) -> Option<&crate::guests::Guests> {
+        self.guests().filter(|_| *why == Refused::NotSignedIn)
+    }
+
+    /// Whoever made `visit`, in a folder apart from the accounts'.
+    pub(crate) fn guest(&self, guests: &crate::guests::Guests, visit: crate::guests::Visit) -> Arc<Tenant> {
+        let policy = guests.policy(&self.policy, &visit);
+        let mut guest = Tenant::hosted(visit.id, guests.folder(), &self.links, &policy);
+        guest.account.build_in(guests.line());
+        // `share_part` asks them to sign in; the page says beforehand what that gives.
+        guest.shares = self.shares();
+        Arc::new(guest)
+    }
+
     /// Tell each account's model where its user opens and edits their parts:
     /// a page that signs in to this server, such as ParCAD web.
     pub fn with_window(mut self, url: &str) -> Accounts {
@@ -505,6 +518,26 @@ impl Accounts {
 
     pub fn window(&self) -> Option<&'static str> {
         self.window
+    }
+
+    /// Let an account share a part by a public link, whose page is under `url`: `https://parcad.dev/p`.
+    pub fn sharing(mut self, url: &str) -> Accounts {
+        self.shared_at = Some(url.trim_end_matches('/').to_string());
+        self
+    }
+
+    /// The server's public pages, once everything they depend on is set.
+    pub fn shares(&self) -> Option<Arc<crate::shared::Shares>> {
+        let made = || {
+            Some(Arc::new(crate::shared::Shares {
+                at: self.shared_at.clone()?,
+                tenants: self.tenants.clone(),
+                revoked: self.revoked.clone(),
+                window: self.window,
+                reports: self.edge.is_some(),
+            }))
+        };
+        self.shares.get_or_init(made).clone()
     }
 
     /// Refuse these accounts, by token, pass or link.
@@ -525,15 +558,20 @@ impl Accounts {
         self.edge.as_ref()
     }
 
-    /// The tenant a request with no bearer runs as, on a host behind an edge
-    /// that lists without sign-in, where signing in is one 401 away: `http.rs`
-    /// lets it list what `/mcp` offers and nothing else. It owns no folder,
-    /// and none is made for it.
-    pub fn visitor(&self) -> Option<Arc<Tenant>> {
-        if !self.lists_to_visitors {
+    /// The tenant a request nobody has signed in for runs as, behind an edge,
+    /// where signing in is one 401 away: `http.rs` lets it list what `/mcp`
+    /// offers. It owns no folder, and none is made for it. `None` where the
+    /// server lists to nobody, and `why` is not the edge's word for a guest.
+    pub fn visitor(&self, why: &Refused) -> Option<Arc<Tenant>> {
+        self.edge.as_ref()?;
+        let let_in = match why {
+            Refused::NoToken => self.lists_to_visitors,
+            Refused::NotSignedIn => self.lists_to_visitors || self.guests.is_some(),
+            _ => false,
+        };
+        if !let_in {
             return None;
         }
-        self.edge.as_ref()?;
         Some(Arc::new(Tenant::hosted(TenantId::visitor(), &self.tenants, &self.links, &self.policy)))
     }
 
@@ -575,6 +613,9 @@ impl Accounts {
                 eprintln!("parcad: refused a pass from the edge: {why}");
                 Refused::Unknown
             })?;
+            if id.is_visitor() {
+                return Err(Refused::NotSignedIn);
+            }
             if self.revoked.contains(&id) {
                 return Err(Refused::Unknown);
             }
@@ -600,6 +641,10 @@ impl Accounts {
             good_for: self.links.lifetime(),
         };
         let named = self.links.verify(path, query, now).ok_or_else(stale)?;
+        if named.guest_key().is_some() {
+            let guests = self.guests().filter(|guests| guests.has(&named)).ok_or_else(stale)?;
+            return Ok(self.guest(guests, crate::guests::Visit { id: named, pressed: false }));
+        }
         let by_token = self.tokens.iter().any(|line| line.tenant == named);
         let by_edge = self.edge.is_some() && self.tenants.join(named.as_str()).is_dir();
         if self.revoked.contains(&named) || !(by_token || by_edge) {
@@ -614,7 +659,10 @@ impl Accounts {
         if let Some(tenant) = resolved.get(id) {
             return Ok(tenant.clone());
         }
-        let tenant = Arc::new(Tenant::hosted(id.clone(), &self.tenants, &self.links, &self.policy));
+        let mut tenant = Tenant::hosted(id.clone(), &self.tenants, &self.links, &self.policy);
+        tenant.shares = self.shares();
+        tenant.guests = self.guests().map(|guests| guests.folder().to_path_buf());
+        let tenant = Arc::new(tenant);
         let new = !tenant.root.exists();
         scope(tenant.clone(), crate::projects::seed).map_err(|e| {
             Refused::Unready(format!(
@@ -831,18 +879,6 @@ pub(crate) mod tests {
         let tenant = Tenant::hosted(TenantId::new(id).expect("a test id"), tenants, &Arc::new(links()), &policy);
         std::fs::create_dir_all(&tenant.root).expect("the tenant's folder");
         Arc::new(tenant)
-    }
-
-    #[test]
-    fn an_id_is_a_folder_name_and_a_key_and_nothing_else() {
-        for id in ["a", "local", "acme-42", "7up", &"x".repeat(63)] {
-            assert_eq!(TenantId::new(id).expect(id).as_str(), id);
-        }
-        for id in ["", "-a", "A", "a_b", "a.b", "a/b", "../b", "a b", &"x".repeat(64), "é"] {
-            let error = TenantId::new(id).expect_err(id);
-            assert!(error.contains("not a tenant id"), "{error}");
-            assert!(error.contains("a-z, 0-9 and '-'"), "the refusal names the rule: {error}");
-        }
     }
 
     #[test]

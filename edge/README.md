@@ -19,6 +19,27 @@ and forwards their requests to `parcad serve --hosted` behind it.
     offer Claude.ai login
     ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance),
     "Authentication and credential use").
+- **Its language.** The sign-in, the email with the code and the first requests
+  are in the first language of the browser's list there are words in
+  (`src/words.ts`, `src/languages/`); nothing is kept of the list. A language
+  added to the chat's page (`app/src/viewer/languages/`) is added here too: the
+  first requests are read from its file. The notice, the terms, the reviewer's form,
+  a refusal by Google, GitHub or ChatGPT and what only an operator or a client's
+  author meets are in English.
+- **After the first sign-in.** A new account is offered three first requests on
+  the way back to its app (`welcome` in `src/pages.ts`); a returning one goes
+  straight back. Going back is what finishes the connection, so the chat opens
+  in a second tab.
+  - ChatGPT opens a chat with the request typed in.
+  - Claude heads a request from a link with a red warning, so there it is
+    copied. `/chat` opens beside it and waits for Claude to fetch its tokens
+    before it goes to a new chat (`src/connected.ts`): a chat opened earlier
+    has no ParCAD in it.
+  - That is for claude.ai in a browser, which `Sec-Fetch-Site` tells from
+    Claude's apps. A person from an app copies the request and goes back.
+  - A guest who signs in from the middle of a chat goes straight back to it:
+    their refusal names the scope `mid-chat`, and Claude asks for the scopes a
+    refusal names.
 - **The invite switch.** `INVITE_ONLY=1` turns sign-up into a list, for a box
   under load or abuse. An address is then listed in `ALLOW_EMAILS` or as
   `allow:<address>` in the `ACCOUNTS` namespace, and any other address gets
@@ -77,6 +98,10 @@ and forwards their requests to `parcad serve --hosted` behind it.
     leaves out what an assistant sends and counts.
   - A static token (no colon) goes through untouched.
   - So do signed export links, the host's front page and `/api/health`.
+  - While the host cannot be reached, all of these go to its spare
+    (`src/reach.ts`, `spare/`; docs/HOSTING.md, "A spare") when the binding
+    `SPARE` is there. `/far/` is where the host has a build done on the spare,
+    and opens to the host's key alone.
   - `GET /assistant` answers anyone, from any origin, with
     `{ "assistant": true }` or `false`: whether `ASSISTANT` is set. A page
     nobody is signed in to reads it to know whether to offer the assistant.
@@ -89,6 +114,11 @@ and forwards their requests to `parcad serve --hosted` behind it.
     Whatever the host refuses gets the library's 401 here, the one that
     starts a client's sign-in. The switch is off by default
     (docs/HOSTING.md, "Listing before sign-in").
+  - With `GUESTS=1`, the same for a request from the addresses Claude calls
+    connectors from, and from nowhere else: a host started with `--guests`
+    lets a person make a first part before they sign in, on the word of the
+    pass such a request goes with
+    (docs/HOSTING.md, "A first part before sign-in").
 
 ```bash
 bun install --frozen-lockfile
@@ -109,7 +139,8 @@ loopback `PUBLIC_HOST` only: the test sends `send_feedback` through the edge
 and reads what the bot was told to say. `ASSISTANT` points the edge at a
 stand-in for the assistant's service, and `TEST_COUNTRY` (`RU`, `UA-43`), read
 on a loopback `PUBLIC_HOST` only, is the country every request is taken to
-come from. The invite switch and the assistant's route are also tested on
+come from. `TEST_SPARE`, read on a loopback `PUBLIC_HOST` only, is a second
+host standing in for the spare: the last test kills the first one. The invite switch and the assistant's route are also tested on
 their own, without a Worker.
 
 ## To deploy
@@ -135,10 +166,15 @@ Each of these steps belongs to the operator:
      [OpenAI's terms](https://openai.com/policies/sign-in-with-chatgpt-terms/)
      allow the "ChatGPT" name on the button only with OpenAI's permission, so
      it stays hidden until OpenAI issues the client;
-   - `RESEND_API_KEY`, with a sending domain verified for `MAIL_FROM`;
+   - `RESEND_API_KEY`, with a sending domain verified for `MAIL_FROM`: sends a
+     sign-in code when Cloudflare Email Sending (`EMAIL` in `wrangler.toml`,
+     `bun x wrangler email sending enable parcad.dev`) would not;
    - `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`: a bot and the developer's
      chat with it, where a `send_feedback` message is delivered. Without
      them none is (docs/HOSTING.md, "A message to the developer");
+   - `SHARED_CHECK_KEY`, only with the automatic check of shared parts: the key
+     its messages to `/p/checked` carry (docs/HOSTING.md, "Checking shared
+     parts"). Without it that path is a 404;
    - `REVIEW_CODE`, only while a directory reviews the server;
    - `ASSISTANT`, a variable and no secret: where the edge reaches the
      built-in assistant's service, which is started with the same public key
@@ -155,7 +191,48 @@ Each of these steps belongs to the operator:
    parcad-infra.
 5. **The host.** Start it with
    `--edge-key FILE --edge-origin https://origin.parcad.dev`.
-6. **Deploy.** `bun x wrangler deploy --env production`.
+6. **The spare**, if there is one, before the edge that binds it:
+   `bun x wrangler deploy -c spare/wrangler.toml`, with Docker running, then its
+   secret `SETTINGS` (docs/HOSTING.md, "A spare"). Without one, take
+   `services` out of `[env.production]`.
+7. **Deploy.** `bun x wrangler deploy --env production`.
+
+## Parts shared by link
+
+`parcad.dev/p/*` comes to this Worker too (`src/reports.ts`). It passes a page and
+its files on from the host as they are, with no sign-in, and answers one thing
+itself: a report, which goes to the developer's Telegram chat with the command that
+takes the part down. A host started without `--shared-at` has no such pages, and
+the route answers what it answers: 404. `docs/HOSTING.md`, "Shared parts" is the
+host's half.
+
+## What the pages count
+
+The landing page and ParCAD web post what is done on them to
+`parcad.dev/counted`, which this Worker answers (`src/page-counts.ts`): a day, a
+page and a name from the closed list in `src/counted.ts`, with how many. Each
+name counts at most once per page load, so a number reads against `opened`.
+Nothing is kept in the browser and nothing says who. The pages' half is
+`client/counter.ts`, in a build that sets `VITE_PARCAD_COUNTS`; the desktop app
+and anybody else's build set none and carry no counter.
+
+```bash
+bun tools/page-counts.ts --days 30
+```
+
+The same table holds how sign-ins end, by way in, under `sign_in`, for the alert
+that people cannot get in (docs/HOSTING.md, "Alerts"). The printout leaves them out.
+
+These are page loads, never people, and anyone can post a report by hand, so read
+them as shares and trends. To add a name, put it in `src/counted.ts` with the
+question it answers in mind, and check it is within what `/privacy` says.
+
+The totals are in the D1 database `parcad-counts`, kept in the EU. A deployment of
+your own makes one with `bun x wrangler d1 create parcad-counts --jurisdiction eu`,
+puts its id in `wrangler.toml`, and makes the tables with `bun x wrangler d1
+migrations apply COUNTS --env production --remote`, run again before each deploy
+that brings a file in `migrations/`. Deploy the edge before the
+site. Without the binding a report is answered and dropped.
 
 ## A notice to account holders
 

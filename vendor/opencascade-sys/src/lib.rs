@@ -619,9 +619,6 @@ pub mod ffi {
         // Whether every face lies on an elementary surface — added for
         // parcad, see PARCAD-CHANGES.md.
         pub fn Shape_is_analytic(shape: &TopoDS_Shape) -> bool;
-        // Healing of stale seam representations — added for parcad, see
-        // PARCAD-CHANGES.md.
-        pub fn Shape_drop_unused_seam_pcurves(shape: &TopoDS_Shape) -> i32;
         pub fn BRepTools_write_brep(shape: &TopoDS_Shape, path: String) -> bool;
 
         // Fillets
@@ -1012,14 +1009,15 @@ pub mod ffi {
         // PARCAD-CHANGES.md.
         pub fn Shape_face_grid(shape: &TopoDS_Shape, per_side: i32) -> Vec<f64>;
 
-        // That grid, less the points shown to be on another shape — added
-        // for parcad, see PARCAD-CHANGES.md.
-        pub fn Shape_face_grid_off(
-            shape: &TopoDS_Shape,
-            result: &TopoDS_Shape,
-            per_side: i32,
-            sampled: &mut i32,
-        ) -> Vec<f64>;
+        // Points on the faces of a shape that lie in given boxes — added for
+        // parcad, see PARCAD-CHANGES.md.
+        pub fn Shape_face_points_in(shape: &TopoDS_Shape, boxes: &[f64], per_side: i32) -> Vec<f64>;
+
+        // That grid of a shape, less the points shown to be on faces held
+        // of another — added for parcad, see PARCAD-CHANGES.md.
+        type HeldFaces;
+        pub fn HeldFaces_new(shape: &TopoDS_Shape) -> UniquePtr<HeldFaces>;
+        pub fn HeldFaces_grid_off(held: &HeldFaces, shape: &TopoDS_Shape, per_side: i32) -> Vec<f64>;
 
         // A proof that the shape lies inside a box — added for parcad, see
         // PARCAD-CHANGES.md.

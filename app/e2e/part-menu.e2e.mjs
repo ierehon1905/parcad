@@ -28,6 +28,17 @@ async function openMenu() {
 }
 
 describe("the parts picker's per-part menu", () => {
+  it("opens whole inside the window", async () => {
+    await openMenu();
+    const { box, page } = await browser.execute(() => {
+      const { left, top, right, bottom } = document.querySelector("[popover]").getBoundingClientRect();
+      return { box: { left, top, right, bottom }, page: { width: innerWidth, height: innerHeight } };
+    });
+    assert.ok(box.left >= 0 && box.top >= 0, `the menu starts outside the window: ${JSON.stringify(box)}`);
+    assert.ok(box.right <= page.width && box.bottom <= page.height, `the menu ends outside the window: ${JSON.stringify({ box, page })}`);
+    await browser.keys(["Escape"]);
+  });
+
   it("opens the rename dialog, and Escape leaves the part alone", async () => {
     await openMenu();
     await (await browser.$("//button[starts-with(text(), 'Rename')]")).click();

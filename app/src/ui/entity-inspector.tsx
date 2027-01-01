@@ -11,7 +11,8 @@
 
 import { computed } from "@preact/signals";
 
-import { directionLabel, fmt, suggestEdgeSelector, treatmentForEdge } from "../engine";
+import { directionLabel, suggestEdgeSelector } from "../edge-selector";
+import { fmt, treatmentForEdge } from "../engine";
 import { suggestVertexSelector } from "../entities";
 import * as S from "../state";
 import { Glass } from "./components/Glass";

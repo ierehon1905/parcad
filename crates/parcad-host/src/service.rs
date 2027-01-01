@@ -31,10 +31,27 @@ pub use parcad_evaluation::{
 use parcad_evaluation::treatments;
 pub use parcad_occt::MeshFor;
 mod alone;
+pub mod arriving;
+mod builds;
+mod door;
+#[cfg(all(test, target_os = "linux"))]
+mod past_the_cap_tests;
+pub use builds::patience_of_a_window;
+pub(crate) use builds::let_go_of_the_unused;
+mod card;
+pub use card::{card, card_of_kept, link_pictures};
+use card::{colours_of_faces, faces_of_triangles};
+mod editor;
+pub use editor::{editor, open_in_editor, Editor};
 mod thickness;
+mod viewed;
+pub use viewed::{evaluate_at_a_glance, evaluate_to_play};
+pub(crate) use viewed::PHOTO_MAX_TRIANGLES;
+mod warm;
 pub use thickness::{wall_thickness, ThicknessReport, ThinKind, ThinSpot};
+pub use door::*;
+use builds::{cached_checks, cached_print_check, keep_checks, keep_print_check, Built};
 use thickness::DEFAULT_THICKNESS_SAMPLES;
-use parcad_evaluation::{body_reports, measure_brep};
 
 /// The document of one named body on its own: the same graph with that
 /// body's node as the root. What `export_part` builds when asked for one
@@ -49,6 +66,9 @@ pub fn body_doc(doc: &Doc, body: &str) -> Result<Doc, String> {
         ));
     };
     let Some(found) = bodies.iter().find(|b| b.name == body) else {
+        if let Some(under) = doc.names().under(body) {
+            return Err(format!("{body:?} is a group, and this takes one body: one of {}, or leave `body` out", under.join(", ")));
+        }
         let names: Vec<_> = bodies.iter().filter(|b| !b.reference).map(|b| format!("{:?}", b.name)).collect();
         return Err(format!(
             "no body called {body:?}; the part's bodies are {}",
@@ -326,15 +346,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
         materials,
     } = *spec;
 
-    // The kernel's face number per triangle, from the runs the mesher recorded.
-    let mut triangle_faces = vec![parcad_core::render::NO_FACE; evaluated.indices.len() / 3];
-    for run in &evaluated.face_runs {
-        for t in run.start..run.start + run.count {
-            if let Some(slot) = triangle_faces.get_mut(t as usize) {
-                *slot = run.face;
-            }
-        }
-    }
+    let triangle_faces = faces_of_triangles(evaluated);
     let is_reference_body = |name: &String| evaluated.reference_bodies.contains(name);
     let reference_of_body: Vec<bool> = evaluated.body_names.iter().map(is_reference_body).collect();
     let surface = parcad_core::render::Surface {
@@ -357,15 +369,7 @@ pub fn render(evaluated: &Evaluated, doc: &Doc, spec: &RenderSpec) -> Result<Ren
     let owner_of_face = parcad_occt::drawing::owner_of_face(&evaluated.faces, &names);
     // A reference body is drawn in its own blue by the renderer, materials
     // or not.
-    let face_colors: Vec<Option<[u8; 3]>> = if materials {
-        evaluated
-            .faces
-            .iter()
-            .map(|face| face.material.as_ref().and_then(|m| m.rgb()))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let face_colors = if materials { colours_of_faces(evaluated) } else { Vec::new() };
 
     views
         .iter()
@@ -700,7 +704,7 @@ pub fn probe(
         thickness: None,
         holes: false,
         motions: Vec::new(),
-        mechanism: None,
+        mechanism: Vec::new(),
         motions_within: None,
     };
     let answer = perceive(doc, &spec, budget)?;
@@ -842,7 +846,7 @@ impl Export {
 }
 
 /// The media type a file's extension names, which a client saves it by.
-fn media_type(filename: &str) -> &'static str {
+pub(crate) fn media_type(filename: &str) -> &'static str {
     match filename.rsplit_once('.').map(|(_, extension)| extension) {
         Some("3mf") => "model/3mf",
         Some("stl") => "model/stl",
@@ -1081,12 +1085,13 @@ pub fn read_sized_holes(evaluated: &mut Evaluated, doc: &Doc, sized: &[parcad_ev
 /// from what was judged, not read back from the build cache, which other
 /// builds can push this one out of while a mechanism is swept.
 fn judged(doc: &Doc, built: &Built, budget: Option<Duration>) -> Result<Evaluated, String> {
-    let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
+    let measures = built.measures()?;
+    let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     let pairs = pending_pairs(&built.success);
     let (checks, waiting) = match pairs {
         None => match judged_checks(doc, built, &evaluated.snapshot, budget, MotionTime::of_call(budget))? {
             Some(ChecksNow::Judged(report)) => (Some(report), None),
-            Some(ChecksNow::Waiting(pending)) => (None, Some(pending)),
+            Some(ChecksNow::Waiting(pending, failing)) => (failing, Some(pending)),
             None => (None, None),
         },
         Some(_) => (None, (!doc.checks.is_empty()).then(parcad_evaluation::Pending::checks)),
@@ -1111,8 +1116,13 @@ pub fn evaluate_first(doc: &Doc, budget: Option<Duration>) -> Result<Evaluated, 
 
 fn evaluate_first_for(doc: &Doc, budget: Option<Duration>, mesh_for: MeshFor) -> Result<Evaluated, String> {
     let built = build_exact(doc, budget, false, Needs::Drawing, mesh_for)?;
-    let mut evaluated = parcad_evaluation::evaluated(doc, &built.success, built.wall_ms, built.reused)?;
+    let measures = built.measures()?;
+    let mut evaluated = parcad_evaluation::evaluated_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     evaluated.measuring = with_known_verdicts(doc, &built, &mut evaluated.snapshot, pending_pairs(&built.success));
+    // Where something is left to measure, measuring it gives a worker the part.
+    if built.from_disk && mesh_for == MeshFor::Showing && evaluated.measuring.is_empty() {
+        warm::a_worker_with(doc);
+    }
     Ok(evaluated)
 }
 
@@ -1122,17 +1132,9 @@ pub fn evaluate_shapes(doc: &Doc, budget: Duration) -> Result<Evaluated, String>
     evaluate_first_for(doc, Some(budget), MeshFor::Overview)
 }
 
-/// What the chat viewer, which draws the part and plays its motions, needs:
-/// the drawing, as soon as there is one, and the rest only for a part with a
-/// motion check, whose slider and fail marks read the judged checks. Its mesh
-/// is an overview: the part is framed whole, as a view is.
+/// The part as a picture of it needs it: drawn, and measured no further. Its
+/// mesh is an overview: the part is framed whole, as a view is.
 pub fn evaluate_to_view(doc: &Doc, budget: Duration) -> Result<Evaluated, String> {
-    let moving = |check: &parcad_core::checks::Check| {
-        check.turns.is_some() || check.slides.is_some() || check.moves.is_some() || check.pushes.is_some()
-    };
-    if doc.checks.iter().any(moving) {
-        return evaluate_naming(doc, Some(budget), &[], MeshFor::Overview);
-    }
     evaluate_first_for(doc, Some(budget), MeshFor::Overview)
 }
 
@@ -1159,21 +1161,25 @@ const PAIRS_SLICE: Duration = Duration::from_secs(1);
 /// [`evaluate`] returns.
 pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
     let t0 = std::time::Instant::now();
-    let mut built = build_exact(doc, None, false, Needs::Drawing, MeshFor::Showing)?;
+    let patience = builds::patience_of_a_window();
+    let opts = parcad_occt::Options { timeout: patience, ..pair_options(doc) };
+    let mut built = build_exact(doc, Some(patience), false, Needs::Drawing, MeshFor::Showing)?;
     let mut pairs = None;
     let stepped = built.success.drawing || built.success.pairs_left > 0;
     if built.success.drawing {
-        built = finished(doc, built, parcad_occt::Pairs::Held, &pair_options(doc))?;
+        built = finished(doc, built, parcad_occt::Pairs::Held, &opts)?;
         pairs = pending_pairs(&built.success);
+        viewed::light_for_a_photo(doc, &built, viewed::PHOTO_MAX_TRIANGLES, patience);
     } else if built.success.pairs_left > 0 {
-        built = more_pairs(doc, built, Some(PAIRS_SLICE), &pair_options(doc))?;
+        built = more_pairs(doc, built, Some(PAIRS_SLICE), &opts)?;
         pairs = pending_pairs(&built.success);
     }
-    let mut snapshot = parcad_evaluation::snapshot(doc, &built.success, built.wall_ms, built.reused)?;
+    let measures = built.measures()?;
+    let mut snapshot = parcad_evaluation::snapshot_with(doc, &built.success, &measures, built.wall_ms, built.reused)?;
     let mut waiting = None;
     if !stepped {
         if !doc.checks.is_empty() && cached_checks(&built.key).is_none() {
-            if let Some(ChecksNow::Waiting(pending)) = judged_checks(doc, &built, &snapshot, None, MotionTime::for_window())? {
+            if let Some(ChecksNow::Waiting(pending, _)) = judged_checks(doc, &built, &snapshot, None, MotionTime::for_window())? {
                 if let Some(seconds) = pending.needs_more_than_s {
                     return Err(format!(
                         "the part's checks were not judged: one motion pair takes longer than {seconds} s, the most \
@@ -1184,7 +1190,7 @@ pub fn measure_next(doc: &Doc) -> Result<Measuring, String> {
                 waiting = Some(pending);
             }
         } else {
-            judged_print_check(doc, &built, &snapshot, None)?;
+            judged_print_check(doc, &built, &snapshot, Some(patience))?;
         }
     }
     let mut measuring = with_known_verdicts(doc, &built, &mut snapshot, pairs);
@@ -1255,20 +1261,24 @@ fn thickness_sweep(doc: &Doc, budget: Option<Duration>, min: f64, samples: usize
 }
 
 /// The author's checks on a build: judged, or waiting on motion pairs a
-/// request's time left, which the next request sweeps.
+/// request left, which the next request sweeps, with what fails already.
+/// That is never kept with the build, so asking again measures on.
 enum ChecksNow {
     Judged(parcad_evaluation::checks::ChecksReport),
-    Waiting(parcad_evaluation::Pending),
+    Waiting(parcad_evaluation::Pending, Option<parcad_evaluation::checks::ChecksReport>),
 }
 
 /// How long a request of motion pairs has: pairs started until `soft`, the
-/// first not yet in until nine tenths of `timeout`, when the host stops the
+/// first not yet in until `hard`, before `timeout`, when the host stops the
 /// worker; so the worker answers first, keeping what it swept.
 struct MotionTime {
     timeout: Duration,
     soft: Duration,
+    hard: Duration,
 }
 
+/// The share of the kernel's time its first motion pair may take, so that the worker still answers.
+const ANSWERS_WITHIN: f64 = 0.9;
 /// The share of a call's kernel time its motion pairs may start in.
 const MOTIONS_SHARE: f64 = 0.75;
 /// How long a window's step of motion pairs is, between two status lines.
@@ -1278,19 +1288,20 @@ impl MotionTime {
     /// A tool call's: the time it asked for, or the host's default.
     fn of_call(budget: Option<Duration>) -> Self {
         let timeout = budget.unwrap_or_else(|| kernel_options().timeout);
-        Self { timeout, soft: timeout.mul_f64(MOTIONS_SHARE) }
+        Self { timeout, soft: timeout.mul_f64(MOTIONS_SHARE), hard: timeout.mul_f64(ANSWERS_WITHIN) }
     }
 
     /// A window's step: short, so its status moves, and the most this host
     /// gives a request for the one pair it always finishes.
     fn for_window() -> Self {
-        Self { timeout: tenant::current().limits.kernel_timeout_max, soft: MOTIONS_SLICE }
+        let timeout = tenant::current().limits.kernel_timeout_max;
+        Self { timeout, soft: MOTIONS_SLICE, hard: timeout.mul_f64(ANSWERS_WITHIN) }
     }
 
     fn within(&self) -> parcad_occt::protocol::MotionsWithin {
         parcad_occt::protocol::MotionsWithin {
             soft_ms: self.soft.as_millis() as u64,
-            hard_ms: self.timeout.mul_f64(0.9).as_millis() as u64,
+            hard_ms: self.hard.as_millis() as u64,
         }
     }
 }
@@ -1317,16 +1328,16 @@ fn judged_checks(
         let spec = parcad_occt::Perceive { holes: true, ..Default::default() };
         Ok(perceive(doc, &spec, budget)?.holes)
     };
-    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanism: Option<&parcad_occt::protocol::MechanismSpec>| {
+    let mut moving = |specs: &[parcad_occt::protocol::MotionSpec], mechanisms: &[parcad_occt::protocol::MechanismSpec]| {
         let spec = parcad_occt::Perceive {
             motions: specs.to_vec(),
-            mechanism: mechanism.cloned(),
+            mechanism: mechanisms.to_vec(),
             motions_within: Some(time.within()),
             ..Default::default()
         };
         let moved = perceive(doc, &spec, Some(time.timeout))?;
         Ok(match moved.motions_left {
-            Some(left) => parcad_evaluation::checks::Moved::Waiting(left),
+            Some(left) => parcad_evaluation::checks::Moved::Waiting { left, motions: moved.motions_so_far, mechanism: moved.mechanism_so_far },
             None => parcad_evaluation::checks::Moved::Measured { motions: moved.motions, mechanism: moved.mechanism },
         })
     };
@@ -1336,8 +1347,8 @@ fn judged_checks(
             keep_checks(&built.key, &judged);
             Ok(Some(ChecksNow::Judged(judged)))
         }
-        parcad_evaluation::checks::Judged::Waiting(left) => {
-            Ok(Some(ChecksNow::Waiting(parcad_evaluation::Pending::motion_pairs(left, time.timeout.as_secs()))))
+        parcad_evaluation::checks::Judged::Waiting { left, failing } => {
+            Ok(Some(ChecksNow::Waiting(parcad_evaluation::Pending::motion_pairs(left, time.timeout.as_secs()), failing)))
         }
     }
 }
@@ -1355,7 +1366,7 @@ fn brief_of(doc: &Doc, snapshot: &EvaluationSnapshot) -> Option<parcad_evaluatio
 }
 
 /// The print check, judged beside the author's checks on every build,
-/// whether or not anyone asked: docs/NEXT.md, item 1. evaluate_part never
+/// whether or not anyone asked: docs/PERCEPTION.md, "The print-check round". evaluate_part never
 /// refuses over it; the door does. Kept with the build, so asking again
 /// costs nothing.
 fn judged_print_check(
@@ -1475,15 +1486,21 @@ fn said(e: parcad_occt::OcctError) -> String {
 /// (`limits.rs`), and a kernel call outside one is a route that skipped
 /// admission. A local host waits, in order, for its own cap if it has one.
 fn kernel<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    #[cfg(test)]
+    tests::record_kernel_call();
     let tenant = tenant::current();
     if tenant.mode == Mode::Hosted {
-        if !crate::limits::current().is_some_and(|call| call.builds()) {
+        let call = crate::limits::current();
+        if !call.as_ref().is_some_and(|call| call.builds()) {
             return Err("this route reached the kernel without a build slot, which is a bug in parcad: \
                         the route must be admitted as a build (limits::BUILD_TOOLS, http::admitted)"
                 .to_string());
         }
         crate::limits::kernel_ran();
-        return work();
+        return match call.as_ref().and_then(|call| call.far()) {
+            Some((far, here)) => far.running(here.clone(), work),
+            None => work(),
+        };
     }
     let Some(host) = crate::limits::local_builds() else {
         return work();
@@ -1498,235 +1515,7 @@ fn kernel<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     work()
 }
 
-// ------------------------------------------------------------------ the door
-//
-// What stands between a built part and a file. Every verdict a build carries
-// is judged on the way to `export_part`, `save_project` and a writing
-// `edit_part`, and a failing one refuses the write unless the caller gives a
-// reason. One door, with a slot per verdict: today the author's `checks`;
-// `print_check` (docs/NEXT.md, item 1) slots in beside it without a second
-// argument or a second refusal. evaluate_part never refuses over any of
-// them: a model exploring a change needs the picture of the part that failed.
-
-/// Every verdict a build carries, read off its snapshot: the author's
-/// `checks` and the `print_check`, in the one slot each, and what the build
-/// has not measured yet that one of them reads.
-#[derive(Debug, Clone, Default)]
-pub struct Door {
-    pub verdicts: parcad_evaluation::Verdicts,
-    pub measuring: Vec<parcad_evaluation::Pending>,
-}
-
-impl Door {
-    pub fn of(evaluated: &Evaluated) -> Self {
-        Self { verdicts: evaluated.snapshot.verdicts.clone().unlit(), measuring: evaluated.measuring.clone() }
-    }
-
-    /// Why `action` cannot judge the part yet: a verdict it stands on waits
-    /// for body pairs this build has not measured, which another call adds to.
-    fn unjudged(&self, action: &str) -> Option<String> {
-        let waiting = |field: &str| self.measuring.iter().any(|pending| pending.field == field);
-        if self.not_measured().is_some() || (!waiting("checks") && !waiting("print_check")) {
-            return None;
-        }
-        let motions = self.measuring.iter().find(|pending| pending.field == "checks" && pending.done.is_some());
-        if let Some(motions) = motions {
-            let (done, of) = (motions.done.unwrap_or(0), motions.of.unwrap_or(0));
-            return Some(match motions.needs_more_than_s {
-                Some(seconds) => format!(
-                    "{action} refused: the part's own checks are not judged yet: {done} of the {of} motion pairs they \
-                     sweep are in, and the next takes longer than this call's {seconds} s. Build the part with \
-                     evaluate_part and a larger timeout_s, then call {action} again."
-                ),
-                None => format!(
-                    "{action} refused: the part's own checks are not judged yet: {done} of the {of} motion pairs they \
-                     sweep were in within this call's time. Call {action} again with the same arguments: each call \
-                     sweeps more pairs and keeps them, and the checks are judged once every pair is in."
-                ),
-            });
-        }
-        let pairs = self.measuring.iter().find(|pending| pending.field == "between_bodies");
-        let so_far = match pairs.and_then(|p| p.done.zip(p.of)) {
-            Some((done, of)) => format!(", and {done} of its {of} body pairs were measured in this call's time"),
-            None => String::new(),
-        };
-        Some(format!(
-            "{action} refused: the part's own checks are not judged yet: they read the body pairs{so_far}. \
-             Call {action} again with the same arguments: each call measures more pairs and keeps them, \
-             and the checks are judged once every pair is in."
-        ))
-    }
-
-    /// What no call of this host's can judge, where the part is that: one
-    /// motion pair needs more time than it gives any, and is swept from its
-    /// start each time. Not a failure and never a pass, so it is said and not counted.
-    pub fn not_measured(&self) -> Option<String> {
-        let motions = self.measuring.iter().find(|pending| pending.field == "checks")?;
-        let seconds = motions.needs_more_than_s.filter(|&seconds| all_a_call_has(Duration::from_secs(seconds)))?;
-        Some(format!(
-            "the part's own checks: {} of the {} motion pairs they sweep are in, and the next takes more than {seconds} s, all this host gives a call",
-            motions.done.unwrap_or(0),
-            motions.of.unwrap_or(0)
-        ))
-    }
-
-    /// Each verdict that fails, as one sentence naming the check and what
-    /// was measured, or the print finding and where.
-    pub fn failing(&self) -> Vec<String> {
-        self.verdicts.failing()
-    }
-
-    /// Whether `action` may write: nothing fails, or `allow_failing` gives a
-    /// reason, which is returned to be echoed in the reply. A refusal names
-    /// every failing verdict with its measurement and the one argument that
-    /// opens the door for both. The same argument opens it over what this host
-    /// cannot measure, which would otherwise shut it for good.
-    pub fn pass(&self, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
-        if let Some(unjudged) = self.unjudged(action) {
-            return Err(unjudged);
-        }
-        // The brief is a verdict but never a door: a part over its envelope still saves.
-        pass_or_refuse(self.named_failures(), self.not_measured().into_iter().collect(), allow_failing, action)
-    }
-
-    /// Each verdict that shuts the door, named with what was measured.
-    pub fn named_failures(&self) -> Vec<String> {
-        let mut named = Vec::new();
-        if let Some(checks) = self.verdicts.checks.as_ref().filter(|c| c.failing()) {
-            let count = checks.failed.len();
-            let fail = if count == 1 { "check fails" } else { "checks fail" };
-            let sentences: Vec<String> = checks.failed.iter().map(|f| f.sentence()).collect();
-            named.push(format!("{count} of the part's own {fail} — {}", sentences.join("; ")));
-        }
-        if let Some(print) = self.verdicts.print_check.as_ref().filter(|p| !p.failed.is_empty()) {
-            let sentences: Vec<String> = print.failed.iter().map(|f| f.what.clone()).collect();
-            // The floor is the rule behind a thin finding; a part in pieces has none.
-            let floor = if print.failed[0].kind == "thin" { format!(", nothing prints under {} mm", print.floor_mm) } else { String::new() };
-            named.push(format!("print_check fails{floor} — {}", sentences.join("; ")));
-        }
-        named
-    }
-}
-
-/// What a write went through the door with.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Passed {
-    /// The user's reason, where something had to be accepted.
-    pub allow_failing: Option<String>,
-    /// What was accepted unmeasured, which the reply says in those words.
-    pub not_measured: Vec<String>,
-}
-
-/// Whether `budget` is about all the kernel time this host gives any call, so
-/// what did not finish in it will not finish here.
-pub fn all_a_call_has(budget: Duration) -> bool {
-    budget >= tenant::current().limits.kernel_timeout_max.mul_f64(0.9)
-}
-
-/// Whether `action` may write over `failures` and what is `not_measured`:
-/// there is neither, or `allow_failing` gives the user's reason, which is
-/// returned to be kept.
-pub(crate) fn pass_or_refuse(failures: Vec<String>, not_measured: Vec<String>, allow_failing: Option<&str>, action: &str) -> Result<Passed, String> {
-    if failures.is_empty() && not_measured.is_empty() {
-        return Ok(Passed::default());
-    }
-    if let Some(reason) = allow_failing.map(str::trim).filter(|r| !r.is_empty()) {
-        return Ok(Passed { allow_failing: Some(reason.to_string()), not_measured });
-    }
-    let unmeasured = format!("not measured, so neither passed nor failed: {}", not_measured.join("; "));
-    if failures.is_empty() {
-        return Err(format!(
-            "{action} refused: {unmeasured}. Calling again gets no further: narrow the range of the motion it stops at, \
-             or turn or slide a simpler body for the check. Writing it unmeasured is the user's decision, not yours: \
-             tell them what was not measured, and pass allow_failing only with the reason they give you."
-        ));
-    }
-    // Phrased so a model reads it as a question for the user: told only how to
-    // open the door, three models on the competitor bench wrote their own reason.
-    let mut named = failures;
-    if !not_measured.is_empty() {
-        named.push(unmeasured);
-    }
-    Err(format!(
-        "{action} refused: {}. Fix the part and call again. Writing it anyway is the user's \
-         decision, not yours: tell them what fails, and pass allow_failing only with the reason \
-         they give you.",
-        named.join("; and ")
-    ))
-}
-
 // ------------------------------------------------------------- build cache
-
-/// One exact build of a graph, as the worker returned it.
-struct Build {
-    key: String,
-    success: std::sync::Arc<parcad_occt::Success>,
-    /// The print check, once a build has been judged: the sweep is the same
-    /// every time for one build, and in a browser tab each sweep is a pause.
-    print_check: Option<Option<parcad_evaluation::PrintCheck>>,
-    /// The script's own checks, once judged on this build.
-    checks: Option<parcad_evaluation::checks::ChecksReport>,
-    /// The STEP file, once something has asked for it.
-    step: Option<std::sync::Arc<Vec<u8>>>,
-    wall_ms: u64,
-}
-
-/// Recent builds, newest first. A model's turn is evaluate, then render or
-/// export or set_script, and the window then evaluates the same graph again:
-/// every one of those was a fresh worker, and on a figurine each was most of
-/// the 20 s budget. Keyed by the tenant and the whole serialised graph, so a
-/// hit is the same part of the same account and never a similar one; failures
-/// are not kept, because a timeout is a fact about the machine at the time.
-static BUILDS: std::sync::LazyLock<Builds> = std::sync::LazyLock::new(Default::default);
-
-type Builds = std::sync::Mutex<std::collections::VecDeque<Build>>;
-
-/// Builds kept: a handful of graphs, a few megabytes of mesh each.
-const BUILDS_KEPT: usize = 8;
-
-/// `work` on the cache the current tenant's builds are kept in: the process's,
-/// or the one a test took for its tenants (`tests::own_build_cache`).
-fn with_builds<T>(work: impl FnOnce(&mut std::collections::VecDeque<Build>) -> T) -> T {
-    #[cfg(test)]
-    if let Some(own) = tests::own_builds() {
-        return work(&mut own.lock().unwrap_or_else(|e| e.into_inner()));
-    }
-    work(&mut BUILDS.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-struct Built {
-    key: String,
-    success: std::sync::Arc<parcad_occt::Success>,
-    step: Option<std::sync::Arc<Vec<u8>>>,
-    wall_ms: u64,
-    reused: bool,
-}
-
-/// The print check kept with a build, if it has been judged.
-fn cached_print_check(key: &str) -> Option<Option<parcad_evaluation::PrintCheck>> {
-    with_builds(|builds| builds.iter().find(|b| b.key == key).and_then(|b| b.print_check.clone()))
-}
-
-fn keep_print_check(key: &str, print_check: &Option<parcad_evaluation::PrintCheck>) {
-    with_builds(|builds| {
-        if let Some(build) = builds.iter_mut().find(|b| b.key == key) {
-            build.print_check = Some(print_check.clone());
-        }
-    })
-}
-
-/// The script's checks as judged on a build, if they have been.
-fn cached_checks(key: &str) -> Option<parcad_evaluation::checks::ChecksReport> {
-    with_builds(|builds| builds.iter().find(|b| b.key == key).and_then(|b| b.checks.clone()))
-}
-
-fn keep_checks(key: &str, checks: &parcad_evaluation::checks::ChecksReport) {
-    with_builds(|builds| {
-        if let Some(build) = builds.iter_mut().find(|b| b.key == key) {
-            build.checks = Some(checks.clone());
-        }
-    })
-}
 
 /// How much of a build a caller reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1750,23 +1539,7 @@ fn build_exact(
 ) -> Result<Built, String> {
     let graph = serde_json::to_string(doc).map_err(|e| format!("encoding the graph: {e}"))?;
     let key = crate::tenant::key(&graph);
-    let shown = parcad_occt::Options::default().deflection;
-    let fine_enough = |success: &parcad_occt::Success| mesh_for == MeshFor::Overview || success.deflection_mm <= shown;
-    let hit = with_builds(|builds| {
-        let i = builds
-            .iter()
-            .position(|b| b.key == key && (b.step.is_some() || !want_step) && fine_enough(&b.success))?;
-        let hit = builds.remove(i).expect("the index was just found");
-        let built = Built {
-            key: key.clone(),
-            success: hit.success.clone(),
-            step: hit.step.clone(),
-            wall_ms: hit.wall_ms,
-            reused: true,
-        };
-        builds.push_front(hit);
-        Some(built)
-    });
+    let hit = builds::found(&key, want_step, mesh_for);
     let mut opts = pair_options(doc);
     if let Some(budget) = budget {
         opts.timeout = budget;
@@ -1784,9 +1557,11 @@ fn build_exact(
         return Ok(built);
     }
 
+    let made_by = builds::made_by_now();
     let t0 = std::time::Instant::now();
     if needs == Needs::Drawing && !want_step {
         opts.drawing = true;
+        opts.on_drawn = arriving::on_drawn();
         opts.pairs = parcad_occt::Pairs::Held;
     } else {
         opts.pairs = parcad_occt::Pairs::Within(pairs_within.as_millis() as u64);
@@ -1806,26 +1581,7 @@ fn build_exact(
     })?;
     let wall_ms = crate::page::kernel_took().unwrap_or_else(|| t0.elapsed()).as_millis() as u64;
 
-    let success = std::sync::Arc::new(success);
-    with_builds(|builds| {
-        builds.retain(|b| b.key != key);
-        builds.push_front(Build {
-            key: key.clone(),
-            success: success.clone(),
-            print_check: None,
-            checks: None,
-            step: step.clone(),
-            wall_ms,
-        });
-        builds.truncate(BUILDS_KEPT);
-    });
-    Ok(Built {
-        key,
-        success,
-        step,
-        wall_ms,
-        reused: false,
-    })
+    Ok(builds::keep(key, made_by, success, step, wall_ms))
 }
 
 /// How much of a kernel budget an evaluate spends starting body pairs; the
@@ -1849,26 +1605,17 @@ fn more_pairs(doc: &Doc, built: Built, within: Option<Duration>, opts: &parcad_o
     let known = built.success.pairs_held();
     let fitted = kernel(|| parcad_occt::fit_pairs(doc, within, known, opts).map_err(said))?;
     let success = (*built.success).clone().with_pairs_fitted(fitted);
-    Ok(replaced(built, success))
+    Ok(built.with(success, true))
 }
 
 /// `built`, which a window drew first, measured as an evaluate measures it,
-/// with `pairs`: on the worker that drew it nothing is built or meshed again.
+/// with `pairs`: on the worker that drew it nothing is built or meshed again,
+/// and `omit_mesh` keeps the worker from re-sending the mesh buffers we hold.
 fn finished(doc: &Doc, built: Built, pairs: parcad_occt::Pairs, opts: &parcad_occt::Options) -> Result<Built, String> {
-    let opts = parcad_occt::Options { pairs, ..opts.clone() };
-    let success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
-    Ok(replaced(built, success))
-}
-
-/// `built` with `success` in place of what it held, kept so for the next caller.
-fn replaced(built: Built, success: parcad_occt::Success) -> Built {
-    let success = std::sync::Arc::new(success);
-    with_builds(|builds| {
-        if let Some(build) = builds.iter_mut().find(|b| b.key == built.key) {
-            build.success = success.clone();
-        }
-    });
-    Built { success, ..built }
+    let opts = parcad_occt::Options { pairs, omit_mesh: true, ..opts.clone() };
+    let mut success = kernel(|| parcad_occt::evaluate(doc, &opts).map_err(said))?;
+    let reused_mesh = builds::take_mesh(&mut success, &built.success);
+    Ok(built.with(success, reused_mesh))
 }
 
 /// Resolve a fillet or chamfer's input edges without applying that treatment.
@@ -1953,12 +1700,13 @@ pub fn export_step_within(doc: &Doc, budget: Option<std::time::Duration>) -> Res
     if bytes.is_empty() {
         return Err("the step export produced no bytes; the kernel returned without writing a file".into());
     }
-    let (report, _) = measure_brep(doc, &built.success)?;
+    let measures = built.measures()?;
+    let report = measures.part_report(doc, &built.success)?;
 
     Ok(Export::named(
         "part.step",
         bytes,
-        ExportMeasured::of(&report, &built.success, body_reports(&built.success), None, built.reused),
+        ExportMeasured::of(&report, &built.success, measures.body_reports(&built.success), None, built.reused),
     ))
 }
 
@@ -2065,273 +1813,6 @@ pub fn reveal(path: &str) -> Result<(), String> {
         .map_err(|e| format!("could not open a file manager for {path}: {e}"))
 }
 
-/// The editors this looks for, in the order it tries them: the command each
-/// installs on PATH for being handed a file, and the name of its macOS app.
-///
-/// The order is preference between things the user has actually installed,
-/// not a ranking. The app is how a window opened from the Finder finds one: its
-/// PATH is launchd's, which has none of these commands on it.
-const EDITORS: [(&str, &str); 7] = [
-    ("cursor", "Cursor"),
-    ("code", "Visual Studio Code"),
-    ("code-insiders", "Visual Studio Code - Insiders"),
-    ("windsurf", "Windsurf"),
-    ("zed", "Zed"),
-    ("subl", "Sublime Text"),
-    ("mate", "TextMate"),
-];
-
-/// Which editor a part's source goes to. See [`open_in_editor`] for the order.
-enum Choice {
-    /// `PARCAD_EDITOR`, with whatever arguments it carries.
-    Named(String),
-    /// One of [`EDITORS`], by its command.
-    OnPath { command: &'static str, app: &'static str },
-    /// One of [`EDITORS`], by its app bundle; macOS only.
-    Bundle(PathBuf),
-    /// The platform's text-editor opener.
-    Platform,
-}
-
-fn choose_editor() -> Choice {
-    if let Some(chosen) = std::env::var("PARCAD_EDITOR").ok().filter(|e| !e.trim().is_empty()) {
-        return Choice::Named(chosen);
-    }
-    if let Some((command, app)) = EDITORS.iter().find(|(command, _)| on_path(command)) {
-        return Choice::OnPath { command, app };
-    }
-    if let Some(bundle) = EDITORS.iter().find_map(|(_, app)| installed_app(app)) {
-        return Choice::Bundle(bundle);
-    }
-    Choice::Platform
-}
-
-/// The editor [`open_in_editor`] would hand a file to, as the titlebar shows it.
-#[derive(Serialize, Debug)]
-pub struct Editor {
-    /// The app's name where there is an app, and otherwise the command.
-    pub name: String,
-    /// The app's own icon as a PNG data URL, where the platform has one to read.
-    pub icon: Option<String>,
-}
-
-/// Which editor would take a part's source, without opening anything. None
-/// where parts are not files, so there is nothing to open.
-pub fn editor() -> Option<Editor> {
-    if cfg!(target_os = "emscripten") || hosted() {
-        return None;
-    }
-    let (name, bundle) = match choose_editor() {
-        Choice::Named(chosen) => {
-            let program = chosen.split_whitespace().next().unwrap_or_default().to_string();
-            let bundle = app_of_command(&program);
-            (bundle.as_deref().map_or(program, app_name), bundle)
-        }
-        Choice::OnPath { command, app } => {
-            (app.to_string(), app_of_command(command).or_else(|| installed_app(app)))
-        }
-        Choice::Bundle(bundle) => (app_name(&bundle), Some(bundle)),
-        Choice::Platform => ("your text editor".to_string(), None),
-    };
-    Some(Editor { icon: bundle.as_deref().and_then(app_icon), name })
-}
-
-/// Open a part's source for editing, and say what opened it.
-///
-/// **Not the system's handler for the extension**, which is the obvious
-/// implementation and the wrong one: `.js` on a developer's machine is
-/// routinely registered to a browser (Chrome, on the machine this was written
-/// on), and on Windows it is registered to Windows Script Host, which *runs*
-/// the file. So the order is the user's own choice, then an editor that is
-/// actually installed, then the platform's text-editor opener:
-///
-/// 1. `PARCAD_EDITOR`, with any arguments it carries — `cursor`, `code -g`.
-/// 2. The first of [`EDITORS`] on PATH.
-/// 3. On macOS, the first of [`EDITORS`] installed as an app.
-/// 4. macOS `open -t`, the default *text* editor; Windows `notepad`; elsewhere
-///    `xdg-open`, which is the only opener a desktop is guaranteed to have.
-///
-/// `$EDITOR` is deliberately not consulted: it usually names a terminal editor,
-/// and there is no terminal here to run one in.
-pub fn open_in_editor(path: &str) -> Result<String, String> {
-    if cfg!(target_os = "emscripten") {
-        return Err(format!(
-            "{path} is kept in this browser's storage rather than in a file, so there is \
-             nothing for an editor to open. The app on your machine keeps every part as a \
-             file you can edit anywhere."
-        ));
-    }
-    if hosted() {
-        return Err(
-            "this part is on a hosted parcad, which has no editor to open it in: read_project \
-             returns its text, and the parcad app on your own machine opens a part in yours"
-                .to_string(),
-        );
-    }
-
-    let file = Path::new(path);
-    if !file.exists() {
-        return Err(format!("nothing at {path} to open"));
-    }
-
-    match choose_editor() {
-        Choice::Named(chosen) => {
-            let mut words = chosen.split_whitespace();
-            let program = words.next().expect("a command with a word in it has a first word");
-            std::process::Command::new(program)
-                .args(words)
-                .arg(file)
-                .spawn()
-                .map(|_| chosen.clone())
-                .map_err(|e| {
-                    format!(
-                        "PARCAD_EDITOR is {chosen:?} and it could not be run ({e}). Set it to \
-                         a command on PATH that takes a file — cursor, code, zed, subl — or \
-                         unset it and parcad will look for one."
-                    )
-                })
-        }
-        Choice::OnPath { command, .. } => std::process::Command::new(command)
-            .arg(file)
-            .spawn()
-            .map(|_| command.to_string())
-            .map_err(|e| {
-                format!(
-                    "{command} is on PATH but could not be run ({e}). Set PARCAD_EDITOR to \
-                     the command that opens your editor."
-                )
-            }),
-        Choice::Bundle(bundle) => {
-            let status = std::process::Command::new("open")
-                .arg("-a")
-                .arg(&bundle)
-                .arg(file)
-                .status()
-                .map_err(|e| unopened(path, &format!("open could not be run ({e})")))?;
-            if status.success() {
-                return Ok(app_name(&bundle));
-            }
-            Err(unopened(path, &format!("open -a {} exited {status}", bundle.display())))
-        }
-        Choice::Platform => {
-            let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
-                // `-t` is the default *text* editor. Plain `open` would use
-                // whatever claims `.js`, which is as likely to be a browser.
-                ("open", &["-t"])
-            } else if cfg!(target_os = "windows") {
-                ("notepad", &[])
-            } else {
-                ("xdg-open", &[])
-            };
-            let status = std::process::Command::new(program)
-                .args(args)
-                .arg(file)
-                .status()
-                .map_err(|e| unopened(path, &format!("{program} could not be run ({e})")))?;
-            if status.success() {
-                return Ok(format!("{program} {}", args.join(" ")).trim().to_string());
-            }
-            Err(unopened(path, &format!("{program} exited {status}")))
-        }
-    }
-}
-
-fn unopened(path: &str, why: &str) -> String {
-    format!(
-        "could not open {path} for editing: {why}. Set PARCAD_EDITOR to the command that runs \
-         your editor — cursor, code, zed, subl — or install one of those on PATH."
-    )
-}
-
-/// Where a bare command name would run from: an executable file under PATH.
-fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|file| file.is_file())
-}
-
-fn on_path(name: &str) -> bool {
-    which(name).is_some()
-}
-
-/// The app bundle a command belongs to: the `.app` its real path is inside
-/// (`/usr/local/bin/code` links into `Visual Studio Code.app`), or the one
-/// [`EDITORS`] names for it when the command is a shim that only runs another.
-fn app_of_command(program: &str) -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    let file = if program.contains('/') { Some(PathBuf::from(program)) } else { which(program) };
-    file.and_then(|file| file.canonicalize().ok())
-        .and_then(|real| {
-            real.ancestors()
-                .find(|dir| dir.extension().is_some_and(|e| e == "app"))
-                .map(Path::to_path_buf)
-        })
-        .or_else(|| {
-            let leaf = Path::new(program).file_name()?.to_str()?;
-            let (_, app) = EDITORS.iter().find(|(command, _)| *command == leaf)?;
-            installed_app(app)
-        })
-}
-
-/// `name.app` where macOS installs applications, if it is there.
-fn installed_app(name: &str) -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    let home = dirs::home_dir().map(|home| home.join("Applications"));
-    [Some(PathBuf::from("/Applications")), home]
-        .into_iter()
-        .flatten()
-        .map(|dir| dir.join(format!("{name}.app")))
-        .find(|bundle| bundle.is_dir())
-}
-
-fn app_name(bundle: &Path) -> String {
-    bundle.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().to_string())
-}
-
-/// An app's icon, 64 px, as a PNG data URL: the `.icns` its `Info.plist` names,
-/// converted by `sips`, which every macOS has.
-fn app_icon(bundle: &Path) -> Option<String> {
-    use base64::Engine;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static CONVERSIONS: AtomicU64 = AtomicU64::new(0);
-
-    let named = std::process::Command::new("plutil")
-        .args(["-extract", "CFBundleIconFile", "raw", "-o", "-"])
-        .arg(bundle.join("Contents/Info.plist"))
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
-    let named = String::from_utf8(named.stdout).ok()?;
-    let named = named.trim();
-    let icns = bundle.join("Contents/Resources").join(if named.ends_with(".icns") {
-        named.to_string()
-    } else {
-        format!("{named}.icns")
-    });
-
-    let png = std::env::temp_dir().join(format!(
-        "parcad-editor-icon-{}-{}.png",
-        std::process::id(),
-        CONVERSIONS.fetch_add(1, Ordering::Relaxed)
-    ));
-    let converted = std::process::Command::new("sips")
-        .args(["-s", "format", "png", "-Z", "64"])
-        .arg(&icns)
-        .arg("--out")
-        .arg(&png)
-        .output()
-        .is_ok_and(|out| out.status.success());
-    let bytes = converted.then(|| std::fs::read(&png).ok()).flatten();
-    let _ = std::fs::remove_file(&png);
-    Some(format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes?)
-    ))
-}
-
 /// Hand a written file to the application the system opens its extension with
 /// — for a 3MF, whichever slicer the user installed last claimed it.
 ///
@@ -2358,7 +1839,7 @@ pub fn open_in_default_app(path: &str) -> Result<(), String> {
     {
         // `start` is a cmd builtin; the empty string is the window title it
         // would otherwise take the quoted path for.
-        return std::process::Command::new("cmd")
+        return parcad_child::unseen("cmd")
             .args(["/C", "start", ""])
             .arg(file)
             .spawn()
@@ -2469,6 +1950,9 @@ pub struct Capability {
     /// when the operator has named one (`--window URL`): a model is told it.
     #[serde(skip)]
     pub window: Option<&'static str>,
+    /// Whether an account can share a part by link (`--shared-at URL`).
+    #[serde(skip)]
+    pub sharing: bool,
 }
 
 /// What hosting added, named once for every transport: accounts rooted in
@@ -2488,6 +1972,7 @@ pub fn capability(hosted: bool) -> Capability {
         build: option_env!("PARCAD_BUILD_SHA").filter(|sha| !sha.trim().is_empty()),
         courier: false,
         window: None,
+        sharing: false,
     }
 }
 
@@ -2501,6 +1986,12 @@ impl Capability {
     /// The same hosted server with a page its accounts' users open their parts in, or without.
     pub fn with_window(mut self, window: Option<&'static str>) -> Capability {
         self.window = window.filter(|_| self.hosted);
+        self
+    }
+
+    /// The same hosted server whose accounts can share a part by link, or cannot.
+    pub fn with_sharing(mut self, sharing: bool) -> Capability {
+        self.sharing = self.hosted && sharing;
         self
     }
 
@@ -2841,7 +2332,7 @@ pub fn project_sha256(script: &str, modules: &std::collections::BTreeMap<String,
     sha256_12(&bytes)
 }
 
-fn sha256_12(bytes: &[u8]) -> String {
+pub(crate) fn sha256_12(bytes: &[u8]) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(bytes);
     digest.iter().take(6).map(|byte| format!("{byte:02x}")).collect()
@@ -3054,8 +2545,8 @@ fn edits_found_in(project: &str, edits: &[Edit]) -> Option<String> {
 ///
 /// An `old` found nowhere exactly is looked for once more with every run of
 /// whitespace read as any run and either quote as either, which is how a
-/// model's memory of the text differs from what an earlier edit left
-/// (docs/NEXT.md, bench item 9). It applies only where that finds it once.
+/// model's memory of the text differs from what an earlier edit left.
+/// It applies only where that finds it once.
 pub fn apply_edits(text: &str, edits: &[Edit], what: &str) -> Result<(String, Vec<usize>), String> {
     let mut current = text.to_string();
     let mut loosely = Vec::new();
@@ -3240,15 +2731,43 @@ pub(crate) mod tests {
     thread_local! {
         /// [`super::PAIRS_SHARE`] for the evaluates on this thread, when a test sets it.
         pub(super) static PAIRS_SHARE_HERE: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
+        static KERNEL_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// `work` with this thread's [`PAIRS_SHARE_HERE`], for the thread it is handed to.
+    pub(crate) fn with_this_share<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
+        let share = PAIRS_SHARE_HERE.get();
+        move || {
+            PAIRS_SHARE_HERE.set(share);
+            let done = work();
+            PAIRS_SHARE_HERE.set(None);
+            done
+        }
+    }
+
+    pub(crate) fn share_for_pairs(share: Option<f64>) {
+        PAIRS_SHARE_HERE.set(share);
+    }
+
+    pub(super) fn record_kernel_call() {
+        KERNEL_CALLS.with(|c| c.set(c.get() + 1));
+    }
+
+    pub(crate) fn reset_kernel_calls() {
+        KERNEL_CALLS.with(|c| c.set(0));
+    }
+
+    pub(crate) fn kernel_calls() -> usize {
+        KERNEL_CALLS.with(|c| c.get())
     }
 
     /// The build caches tests have taken for tenants of their own, by id.
     static OWN_BUILDS: std::sync::LazyLock<
-        std::sync::Mutex<std::collections::HashMap<tenant::TenantId, std::sync::Arc<Builds>>>,
+        std::sync::Mutex<std::collections::HashMap<tenant::TenantId, std::sync::Arc<builds::Builds>>>,
     > = std::sync::LazyLock::new(Default::default);
 
     /// The cache the current tenant's builds go to, when a test took one.
-    pub(super) fn own_builds() -> Option<std::sync::Arc<Builds>> {
+    pub(super) fn own_builds() -> Option<std::sync::Arc<builds::Builds>> {
         OWN_BUILDS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3257,11 +2776,11 @@ pub(crate) mod tests {
     }
 
     /// A build cache shared by `tenants` and nothing else, for as long as the
-    /// guard lives. The process-wide cache keeps eight builds across every
+    /// guard lives. The process-wide cache is sure to keep only eight builds across every
     /// test running beside this one, so a test that asserts a build is reused
     /// asserts it in a cache of its own. The ids must be the test's alone.
     pub(crate) fn own_build_cache(tenants: &[&std::sync::Arc<tenant::Tenant>]) -> OwnBuilds {
-        let cache = std::sync::Arc::new(Builds::default());
+        let cache = std::sync::Arc::new(builds::Builds::default());
         let mut own = OWN_BUILDS.lock().unwrap_or_else(|e| e.into_inner());
         for tenant in tenants {
             assert!(
@@ -3505,11 +3024,14 @@ pub(crate) mod tests {
                 measured_mm2: None,
                 measured: None,
                 mismatch: None,
+                between: None,
+                also_failing: None,
                 at: None,
                 surface_of: None,
                 opposite_surface_of: None,
                 why: Some("coins must not bind on the plate".into()),
             }],
+            so_far: None,
             motions: Vec::new(),
             mechanism: Vec::new(),
         };
@@ -3524,7 +3046,7 @@ pub(crate) mod tests {
         );
         assert!(door.pass(Some("  "), "save_project").unwrap_err().starts_with("save_project refused"));
         assert_eq!(door.pass(Some("the user accepts the binding"), "save_project").unwrap().allow_failing, Some("the user accepts the binding".into()));
-        let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), motions: Vec::new(), mechanism: Vec::new() };
+        let passed = parcad_evaluation::ChecksReport { verdict: "passed", passed: 5, failed: Vec::new(), so_far: None, motions: Vec::new(), mechanism: Vec::new() };
         let open = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(passed.clone()), brief: None, print_check: None, form: None, joints: None, symmetry: None, press_fit: None, openings: None }, measuring: Vec::new() };
         assert_eq!(open.pass(None, "export_part").unwrap().allow_failing, None);
         assert_eq!(open.pass(Some("unneeded"), "export_part").unwrap().allow_failing, None, "a reason nothing needs is not echoed");
@@ -3604,13 +3126,108 @@ pub(crate) mod tests {
             let refused = door(unfinished).pass(Some("the user is in a hurry"), "export_part").unwrap_err();
             assert!(refused.contains("not judged yet"), "{refused}");
         }
-        let refused = door(Some(600)).pass(None, "save_project").unwrap_err();
-        assert!(refused.starts_with("save_project refused: not measured, so neither passed nor failed: the part's own checks: 12 of the 40 motion pairs"), "{refused}");
+        let refused = door(Some(600)).pass(None, "export_part").unwrap_err();
+        assert!(refused.starts_with("export_part refused: not measured, so neither passed nor failed: the part's own checks: 12 of the 40 motion pairs"), "{refused}");
         assert!(refused.contains("Calling again gets no further") && !refused.contains("Fix the part"), "{refused}");
-        let passed = door(Some(600)).pass(Some("it turned on the last print"), "save_project").unwrap();
+        let passed = door(Some(600)).pass(Some("it turned on the last print"), "export_part").unwrap();
         assert_eq!(passed.allow_failing.as_deref(), Some("it turned on the last print"));
         assert!(passed.not_measured[0].contains("takes more than 600 s, all this host gives a call"), "{passed:?}");
         assert_eq!(Door::default().pass(None, "save_project").unwrap(), Passed::default());
+    }
+
+    fn failed_check() -> parcad_evaluation::FailedCheck {
+        parcad_evaluation::FailedCheck {
+            check: String::new(),
+            measured_mm: None,
+            measured_mm3: None,
+            measured_mm2: None,
+            measured: None,
+            mismatch: None,
+            between: None,
+            also_failing: None,
+            at: None,
+            surface_of: None,
+            opposite_surface_of: None,
+            why: None,
+        }
+    }
+
+    /// A text prints nothing, so it is kept while a verdict waits for more
+    /// calls, and says so; what is judged and fails refuses it all the same,
+    /// and the file export_part writes waits for every verdict.
+    #[test]
+    fn a_text_is_kept_while_a_check_waits_and_never_over_one_that_fails() {
+        let waiting = vec![parcad_evaluation::Pending { field: "checks", done: Some(36), of: Some(112), needs_more_than_s: None }];
+        let unfinished = Door { verdicts: Default::default(), measuring: waiting.clone() };
+        for action in ["edit_part", "save_project"] {
+            let kept = unfinished.keep(None, action).expect("nothing of it fails");
+            assert_eq!(kept.waiting, ["the part's own checks are not judged yet: 36 of the 112 motion pairs they sweep were in within this call's time"]);
+            assert!(kept.not_measured.is_empty() && kept.allow_failing.is_none(), "{kept:?}");
+        }
+        assert!(unfinished.pass(None, "export_part").unwrap_err().contains("Call export_part again with the same arguments"));
+        assert!(unfinished.failing().is_empty() && unfinished.unjudged_so_far()[0].contains("not judged yet: 36 of the 112"), "a shared part says so");
+
+        // One that fails already refuses both, naming what was measured and what it is based on.
+        let near = parcad_evaluation::FailedCheck { check: "turns dial clearOf post".into(), measured_mm: Some(1.413), ..failed_check() };
+        let checks = parcad_evaluation::ChecksReport {
+            verdict: "failed",
+            passed: 0,
+            failed: vec![near],
+            so_far: Some("found with 36 of 112 motion pairs measured".into()),
+            motions: Vec::new(),
+            mechanism: Vec::new(),
+        };
+        let fails_already = Door { verdicts: parcad_evaluation::Verdicts { checks: Some(checks), ..Default::default() }, measuring: waiting.clone() };
+        for refused in [fails_already.keep(None, "edit_part").unwrap_err(), fails_already.pass(None, "export_part").unwrap_err()] {
+            assert!(refused.contains("1 of the part's own check fails — turns dial clearOf post measured 1.413 mm (found with 36 of 112 motion pairs measured). Fix"), "{refused}");
+        }
+        // The user's reason keeps the text, and no file until the rest is measured: it may be worse.
+        let kept = fails_already.keep(Some("it is a mock-up"), "edit_part").unwrap();
+        assert!(kept.allow_failing.is_some() && kept.waiting.len() == 1, "{kept:?}");
+        assert!(fails_already.pass(Some("it is a mock-up"), "export_part").unwrap_err().contains("not judged yet: 36 of the 112"));
+
+        let pieces = parcad_evaluation::PrintFinding {
+            kind: "pieces",
+            what: "the part is 9 separate pieces, not one".into(),
+            fix: String::new(),
+            body: None,
+            thickness_mm: None,
+            thin_kind: None,
+            removed_mm3: None,
+            unsupported_mm2: None,
+            at: None,
+            opposite: None,
+            between: None,
+            pieces: Vec::new(),
+            faces: Vec::new(),
+        };
+        let print_check = parcad_evaluation::PrintCheck {
+            verdict: "failed",
+            failed: vec![pieces],
+            flagged: Vec::new(),
+            tricks: Vec::new(),
+            supports: None,
+            unlisted: 0,
+            thinnest: None,
+            bodies: Vec::new(),
+            not_printed: None,
+            floor_mm: parcad_evaluation::print::FLOOR_MM,
+            minimum_mm: parcad_evaluation::print::MINIMUM_MM,
+            overhang_deg: 45.0,
+            overhang_deg_from: "the default, the slicers' usual",
+            samples: 1,
+            note: "",
+        };
+        let failing = Door { verdicts: parcad_evaluation::Verdicts { print_check: Some(print_check), ..Default::default() }, measuring: waiting };
+        let refused = failing.keep(None, "edit_part").unwrap_err();
+        assert!(refused.starts_with("edit_part refused: print_check fails — the part is 9 separate pieces"), "{refused}");
+        let kept = failing.keep(Some("a set of nine"), "edit_part").unwrap();
+        assert_eq!((kept.allow_failing.as_deref(), kept.waiting.len()), (Some("a set of nine"), 1), "accepted, and still said to be waiting");
+
+        // What no call here can judge is said too, and only a file asks the user about it.
+        let stuck = Door { verdicts: Default::default(), measuring: vec![parcad_evaluation::Pending { field: "checks", done: Some(12), of: Some(40), needs_more_than_s: Some(600) }] };
+        let kept = stuck.keep(None, "save_project").unwrap();
+        assert!(kept.waiting.is_empty() && kept.not_measured[0].contains("takes more than 600 s, all this host gives a call"), "{kept:?}");
     }
 
     /// Documents are built from JSON rather than from `Op` values: this is the
@@ -3634,6 +3251,10 @@ pub(crate) mod tests {
         assert_eq!(on_server.0.kernel, Duration::from_secs(60));
         assert_eq!(on_server.0.script, Duration::from_secs(30), "a server's script stops at 30 s, however much kernel it asks for");
         assert_eq!(on_server.1.kernel, parcad_occt::default_timeout().min(Duration::from_secs(60)));
+        let windows = |account| crate::tenant::scope(account, builds::patience_of_a_window);
+        let most = Duration::from_secs(60);
+        assert_eq!(windows(crate::tenant::tests::hosted_at("a", &tenants)), (3 * parcad_occt::default_timeout()).min(most));
+        assert_eq!(windows(crate::tenant::tests::local_at(&tenants)), 3 * parcad_occt::default_timeout());
 
         let local = crate::tenant::tests::local_at(&tenants);
         let asked = crate::tenant::scope(local.clone(), || budget(Some(600.0)));
@@ -3848,7 +3469,7 @@ pub(crate) mod tests {
             }));
             let judged = brep(&part).snapshot.verdicts.checks.expect("the script carries a check");
             assert_eq!((judged.verdict, judged.passed), ("passed", 1));
-            with_builds(|builds| builds[0].checks.as_mut().expect("kept with the build").passed = 7);
+            builds::with_builds(|builds| builds[0].checks.as_mut().expect("kept with the build").passed = 7);
             let again = brep(&part);
             assert!(again.snapshot.reused_build);
             assert_eq!(again.snapshot.verdicts.checks.expect("still judged").passed, 7, "read from the build");
@@ -4014,7 +3635,7 @@ pub(crate) mod tests {
             }));
             let _cache = own_build_cache(&[&tenant::current()]);
             let built = build_exact(&part, None, false, Needs::Everything, MeshFor::Showing).expect("the part should build");
-            with_builds(|builds| builds.clear());
+            builds::with_builds(|builds| builds.clear());
             let evaluated = judged(&part, &built, None).expect("the part should be judged");
             assert_eq!(evaluated.snapshot.verdicts.checks.as_ref().map(|c| c.verdict), Some("passed"));
             assert!(evaluated.snapshot.verdicts.print_check.is_some(), "the print check is judged too");

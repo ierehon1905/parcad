@@ -8,7 +8,7 @@ why: |
   The request names the space a part goes into, a slot of 90 × 32 × 6 mm,
   and leaves the part's own size to the model. What this case measures is
   whether that space is in the script the model builds: `input` is the
-  slot's three numbers as `brief({ envelope })` or as a check's
+  slot's three numbers as `brief: { envelope }` or as a check's
   `size: { max }`, either of which the reply then judges on every build. A
   tray that fits with neither is LUCKY: right, and held to nothing the next
   edit would trip over. `verdict` is a size three coins fit in and the slot

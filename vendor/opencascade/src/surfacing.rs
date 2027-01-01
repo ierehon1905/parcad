@@ -160,6 +160,21 @@ pub fn plane_face(point: DVec3, normal: DVec3, half: f64) -> Result<Shape, Strin
 }
 
 impl Shape {
+    /// How far along `way` each flat face square to it lies, where every other
+    /// face runs along it exactly: between two of those heights the section is
+    /// one and the same. None where a wall leans, curves over or is a surface
+    /// this does not read. Added for parcad; see PARCAD-CHANGES.md.
+    pub fn flats_across(&self, way: DVec3) -> Option<Vec<f64>> {
+        let mut heights = Vec::new();
+        ffi::parcad_flats_across(&self.inner, way.x, way.y, way.z, &mut heights).unwrap_or(false).then_some(heights)
+    }
+
+    /// Whether this is solids with no face beside them, told without a look
+    /// inside a solid; false also where only [`Shape::census`] can tell.
+    pub fn is_solids(&self) -> bool {
+        ffi::parcad_is_solids(&self.inner)
+    }
+
     pub fn census(&self) -> Result<Census, String> {
         let v = ffi::parcad_census(&self.inner).map_err(|e| e.what().to_string())?;
         Ok(Census {
@@ -221,6 +236,13 @@ impl Shape {
     /// working on one leaves this shape as every other thread reads it.
     pub fn private_copy(&self) -> Result<Shape, String> {
         boxed(ffi::parcad_private_copy(&self.inner))
+    }
+
+    /// Where each piece of this shape's topology is held in memory, wherever it
+    /// is placed. A mesh is written on the topology, so two shapes that have
+    /// none in common can be meshed at once.
+    pub fn held_at(&self) -> Vec<usize> {
+        ffi::parcad_held_at(&self.inner)
     }
 
     /// Drop the triangulation, so the next mesh is made from nothing.
@@ -403,6 +425,7 @@ pub(crate) mod ffi {
         type TopoDS_Edge = opencascade_sys::ffi::TopoDS_Edge;
         type TopoDS_Face = opencascade_sys::ffi::TopoDS_Face;
 
+        fn parcad_is_solids(shape: &TopoDS_Shape) -> bool;
         fn parcad_census(shape: &TopoDS_Shape) -> Result<Vec<f64>>;
         fn parcad_volume_by_spans(shape: &TopoDS_Shape, eps: f64) -> Result<Vec<f64>>;
         fn parcad_uncovered_faces(shape: &TopoDS_Shape, rel: f64) -> Result<Vec<f64>>;
@@ -410,6 +433,7 @@ pub(crate) mod ffi {
         fn parcad_clear_mesh(shape: &TopoDS_Shape);
         fn parcad_bare_copy(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
         fn parcad_private_copy(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
+        fn parcad_held_at(shape: &TopoDS_Shape) -> Vec<usize>;
         fn parcad_polygon_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face) -> Result<Vec<f64>>;
         fn parcad_bend_on_face(edge: &TopoDS_Edge, face: &TopoDS_Face, t: f64) -> Result<Vec<f64>>;
         fn parcad_free_edges(shape: &TopoDS_Shape) -> Result<UniquePtr<TopoDS_Shape>>;
@@ -458,6 +482,13 @@ pub(crate) mod ffi {
             nz: f64,
             half: f64,
         ) -> Result<UniquePtr<TopoDS_Shape>>;
+        fn parcad_flats_across(
+            shape: &TopoDS_Shape,
+            dx: f64,
+            dy: f64,
+            dz: f64,
+            heights: &mut Vec<f64>,
+        ) -> Result<bool>;
         fn parcad_split(
             object: &TopoDS_Shape,
             tool: &TopoDS_Shape,

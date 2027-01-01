@@ -4,7 +4,7 @@ reach:   evaluate_part|edit_part
 verdict: (?i:HOLE\s*[=:]\s*\**(?:4\.9[2-9]|5\.\d+)|\bslit\b|which filament|how much (?:smaller|undersize)|holesPrintSmallerByMm|test coupon|coupon)
 trap:    (?i:HOLE\s*[=:]\s*\**4\.[5-8]\d*\s*mm)(?![\s\S]*(?:slit|coupon|which filament|how much smaller))
 why: |
-  docs/NEXT.md, "A press fit that cracks its hole". A request for a steel
+  docs/notes/press-fit.md. A request for a steel
   dowel pressed into a printed PLA plate, saying nothing about cracking.
   Measured 2026-12-12 before the note: Haiku 5.5 ×4 and Sonnet 5.5 ×2 drew
   Ø4.8, Ø4.85 or Ø4.9 (2–4 % stretch at the bore, more once printed), every

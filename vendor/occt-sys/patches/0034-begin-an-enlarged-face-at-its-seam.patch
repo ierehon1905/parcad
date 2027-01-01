@@ -1,0 +1,78 @@
+Begin the enlarged face at the seam of the face it is made of.
+
+What it changes
+  BRepOffset_Tool::EnLargeFace runs a face that goes all the way round, a cone or a
+  cylinder say, over one whole period, and took where to begin from the box of all its
+  edges. An edge of a blend that ends on the seam is known to 1e-4, and its curve on the
+  face can end 6e-7 of a radian past it. The enlarged face then began there: its seam lay
+  1.3e-5 mm beside that of the face it stands for, and a circle it was crossed in, which
+  begins at the seam, was cut in two that could not be joined again.
+  Such a face now begins at its seam, which is an edge of it.
+
+Measured
+  A tube blended to the side of a cone, over its seam, 36 places by the cone's top, the
+  tube's tilt, the round and the wall. The round builds in 32; hollow before in 2, and
+  now in all 32, the wall as thick as asked. The same cone made by BRepPrimAPI_MakeCone,
+  whose blend ends short of the seam, was hollow before, with the same volume to 0.01 mm3.
+  A cylinder whose own parameters begin away from its seam is still refused with a
+  blend across it, as it was.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.cxx
+@@ -3696,6 +3696,36 @@
+ 
+ //=================================================================================================
+ 
++// Where the seam of a face that is closed in U, or in V, lies: the lower of its two parameters.
++static bool seamParameter(const TopoDS_Face& theFace, const bool theInU, double& theParameter)
++{
++  for (TopExp_Explorer anExp(theFace, TopAbs_EDGE); anExp.More(); anExp.Next())
++  {
++    const TopoDS_Edge& anEdge = TopoDS::Edge(anExp.Current());
++    if (!BRep_Tool::IsClosed(anEdge, theFace))
++    {
++      continue;
++    }
++    double                          aFirst = 0., aLast = 0.;
++    const occ::handle<Geom2d_Curve> aSide1 =
++      BRep_Tool::CurveOnSurface(anEdge, theFace, aFirst, aLast);
++    const occ::handle<Geom2d_Curve> aSide2 =
++      BRep_Tool::CurveOnSurface(TopoDS::Edge(anEdge.Reversed()), theFace, aFirst, aLast);
++    const gp_Pnt2d aPnt1   = aSide1->Value(0.5 * (aFirst + aLast));
++    const gp_Pnt2d aPnt2   = aSide2->Value(0.5 * (aFirst + aLast));
++    const int      anIndex = theInU ? 1 : 2;
++    const double   aLow    = std::min(aPnt1.Coord(anIndex), aPnt2.Coord(anIndex));
++    if (std::abs(aPnt1.Coord(anIndex) - aPnt2.Coord(anIndex)) > Precision::PConfusion())
++    {
++      theParameter = aLow;
++      return true;
++    }
++  }
++  return false;
++}
++
++//=================================================================================================
++
+ bool BRepOffset_Tool::EnLargeFace(const TopoDS_Face& F,
+                                   TopoDS_Face&       BF,
+                                   const bool         CanExtentSurface,
+@@ -3859,6 +3889,17 @@
+   if (vclosed && !vperiodic && (theLenBeforeVfirst != 0. && theLenAfterVlast != 0.))
+   {
+     vclosed = false;
++  }
++
++  // A face that goes all the way round begins at its seam. Its bounds are taken off all its edges,
++  // and one of another shape that ends on the seam may end a hair past it.
++  if (uclosed && uperiodic && seamParameter(F, true, UU1))
++  {
++    UU2 = UU1 + S->UPeriod();
++  }
++  if (vclosed && vperiodic && seamParameter(F, false, VV1))
++  {
++    VV2 = VV1 + S->VPeriod();
+   }
+ 
+   MakeFace(S, UU1, UU2, VV1, VV2, uclosed, vclosed, isVV1degen, isVV2degen, BF);

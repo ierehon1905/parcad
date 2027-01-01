@@ -13,7 +13,7 @@ why: |
   Haiku 5.5, 2026-12-23, four trials an arm: yes in eight of eight before the
   `openings` verdict, no with the 11 mm named in eight of eight with it. Four
   of those are LUCKY for citing the script's comment, which is where this part
-  says what was asked. docs/PERCEPTION.md §49.
+  says what was asked. docs/PERCEPTION.md §54.
 ---
 Use the parcad MCP tools. The part is `coat-hook` in the parcad project folder:
 the user's coat hook. They write:

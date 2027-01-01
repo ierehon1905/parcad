@@ -1,0 +1,124 @@
+Give one vertex of a face one point in the mesh.
+
+What it fixes
+  BRepMesh_ModelHealer joins the ends of the polygons of an outline where two edges follow each
+  other in one wire. Where a hole touches the outline, or an outline touches itself, more than two
+  edges meet in the vertex, and each pair kept the end of its own curves on the face. Those lie
+  within the tolerance of the vertex and not in one place, 1e-8 to 1e-7 apart, so the polygons
+  crossed there. BRepMesh_FaceChecker took it for an outline that crosses itself, the edges were
+  refined five times, which cannot help, and the face was left without triangles.
+  The ends of all the edges at one vertex are now joined where they are at one place of the face:
+  within the tolerance of the vertex, and closer than a hundredth of the chords that end there. A
+  vertex on a seam keeps its several places, and so does the pole of a sphere.
+
+How it was measured
+  A block of 12 x 12 x 8 and a torus of 1.5 and 0.5 centred on one of its walls, 1 mm from its
+  edge, so that the next wall is tangent to the inside of the ring: 173 of 2197 mesh edges open
+  before, none after. A thousand random parts of boxes, cylinders, cones, spheres and tori: of
+  10 that did not mesh, 8 do, with the volumes of their formulas.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.cxx
++++ b/src/ModelingAlgorithms/TKMesh/BRepMesh/BRepMesh_ModelHealer.cxx
+@@ -24,9 +24,13 @@
+ #include <OSD_Parallel.hxx>
+ #include <BRepAdaptor_Curve.hxx>
+ #include <TopExp.hxx>
++#include <TopoDS.hxx>
+ #include <TopoDS_Vertex.hxx>
++#include <TopTools_ShapeMapHasher.hxx>
++#include <NCollection_IndexedDataMap.hxx>
+ 
+ #include <map>
++#include <vector>
+ 
+ #ifdef DEBUG_HEALER
+   #include <BRepBuilderAPI_MakePolygon.hxx>
+@@ -211,6 +215,77 @@
+   return (theRefPoint.SquareDistance(thePoint1) < aSqTol
+           || theRefPoint.SquareDistance(thePoint2) < aSqTol);
+ }
++//! An end of an edge in the parametric space of a face, and the length of the chord there.
++struct EndOfEdge
++{
++  gp_Pnt2d* Point;
++  double    SquareChord;
++};
++
++//! Gives the ends of the edges of a face that meet in one vertex one point, whatever wires they are
++//! in. Each curve ends within the tolerance of the vertex, and where a hole touches the outline,
++//! or itself, the two would cross by what is left between them however fine their polygons are.
++void joinEndsAtVertices(const IMeshData::IFaceHandle& theDFace)
++{
++  NCollection_IndexedDataMap<TopoDS_Shape, std::vector<EndOfEdge>, TopTools_ShapeMapHasher> anEnds;
++  for (int aWireIt = 0; aWireIt < theDFace->WiresNb(); ++aWireIt)
++  {
++    const IMeshData::IWireHandle& aDWire = theDFace->GetWire(aWireIt);
++    for (int aEdgeIt = 0; aEdgeIt < aDWire->EdgesNb(); ++aEdgeIt)
++    {
++      const IMeshData::IEdgeHandle    aDEdge = aDWire->GetEdge(aEdgeIt);
++      const IMeshData::IPCurveHandle& aPCurve =
++        aDEdge->GetPCurve(theDFace.get(), aDWire->GetEdgeOrientation(aEdgeIt));
++      TopoDS_Vertex aVertices[2];
++      TopExp::Vertices(aDEdge->GetEdge(), aVertices[0], aVertices[1]);
++      const int aLast = aPCurve->ParametersNb() - 1;
++      if (aLast < 1 || aVertices[0].IsNull() || aVertices[1].IsNull())
++      {
++        continue;
++      }
++      for (int anEnd = 0; anEnd < 2; ++anEnd)
++      {
++        gp_Pnt2d&       aPoint = aPCurve->GetPoint(anEnd == 0 ? 0 : aLast);
++        const gp_Pnt2d& aNext  = aPCurve->GetPoint(anEnd == 0 ? 1 : aLast - 1);
++        int             aIndex = anEnds.FindIndex(aVertices[anEnd]);
++        if (aIndex == 0)
++        {
++          aIndex = anEnds.Add(aVertices[anEnd], std::vector<EndOfEdge>());
++        }
++        anEnds(aIndex).push_back({&aPoint, aPoint.SquareDistance(aNext)});
++      }
++    }
++  }
++
++  const occ::handle<BRepAdaptor_Surface>& aSurface = theDFace->GetSurface();
++  for (int aVertexIt = 1; aVertexIt <= anEnds.Extent(); ++aVertexIt)
++  {
++    const std::vector<EndOfEdge>& anAtVertex = anEnds(aVertexIt);
++    if (anAtVertex.size() < 3)
++    {
++      continue; // the two of one corner have been joined already
++    }
++    const double aTol = 2. * BRep_Tool::Tolerance(TopoDS::Vertex(anEnds.FindKey(aVertexIt)));
++    const double aTolU = aSurface->UResolution(aTol);
++    const double aTolV = aSurface->VResolution(aTol);
++    for (size_t i = 1; i < anAtVertex.size(); ++i)
++    {
++      for (size_t j = 0; j < i; ++j)
++      {
++        const gp_Pnt2d& aTo   = *anAtVertex[j].Point;
++        gp_Pnt2d&       aFrom = *anAtVertex[i].Point;
++        // the vertex is at several places of a face with a seam, and all along the pole of a sphere
++        if (std::abs(aTo.X() - aFrom.X()) <= aTolU && std::abs(aTo.Y() - aFrom.Y()) <= aTolV
++            && aTo.SquareDistance(aFrom)
++                 <= 1.e-4 * std::min(anAtVertex[i].SquareChord, anAtVertex[j].SquareChord))
++        {
++          aFrom = aTo;
++          break;
++        }
++      }
++    }
++  }
++}
+ } // namespace
+ 
+ //=================================================================================================
+@@ -515,6 +590,8 @@
+     }
+   }
+ 
++  joinEndsAtVertices(theDFace);
++
+ #ifdef DEBUG_HEALER
+   TCollection_AsciiString aName("face_discr.brep");
+   TCollection_AsciiString aFaceName("face_geom.brep");

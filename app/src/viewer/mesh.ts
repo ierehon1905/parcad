@@ -1,6 +1,7 @@
 /**
- * Reads the mesh `crates/parcad-host/src/mesh_walk.rs` writes: a walk over the
- * triangles of each kernel face, repeated here. That file says how it works.
+ * Reads what `crates/parcad-host/src/mesh_walk.rs` writes: the mesh, a walk
+ * over the triangles of each kernel face, repeated here, and the edges on the
+ * same grid. That file says how it works.
  */
 
 import type { FaceRun } from "../viewport";
@@ -15,7 +16,14 @@ const SPLIT = 4;
 const POSITION_BITS = 14;
 const NORMAL_BITS = 10;
 
+/** The grid every point was rounded to: where it starts, and its step in mm. */
+export interface Grid {
+  low: number[];
+  step: number;
+}
+
 export interface Mesh {
+  grid: Grid;
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
@@ -182,5 +190,40 @@ export function readMesh(bytes: Uint8Array, rank: (face: number) => number): Mes
     faceRuns.push({ face: run.face, start, count: run.count });
     start += run.count;
   }
-  return { positions, normals, indices, faceRuns };
+  return { grid: { low, step: grid }, positions, normals, indices, faceRuns };
+}
+
+/** Every edge's points, in the order its edges were sent. */
+export function readLines(bytes: Uint8Array, { low, step }: Grid): [number, number, number][][] {
+  const edgeCount = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true);
+  let at = 4;
+  /** The next `count` numbers, each three bytes wide: all their lowest bytes, then the next. */
+  const numbers = (count: number) => {
+    const values = new Uint32Array(count);
+    for (let i = 0; i < count; i++) values[i] = bytes[at + i]! | (bytes[at + count + i]! << 8) | (bytes[at + 2 * count + i]! << 16);
+    at += 3 * count;
+    return values;
+  };
+  const counts = numbers(edgeCount);
+  const pointCount = counts.reduce((sum, count) => sum + count, 0);
+  const residues = [0, 1, 2].map(() => numbers(pointCount));
+  const edges: [number, number, number][][] = [];
+  const last = [0, 0, 0];
+  const before = [0, 0, 0];
+  let point = 0;
+  for (const count of counts) {
+    const points: [number, number, number][] = [];
+    for (let i = 0; i < count; i++, point++) {
+      for (let axis = 0; axis < 3; axis++) {
+        const residue = residues[axis]![point]!;
+        const expected = i === 0 ? last[axis]! : 2 * last[axis]! - before[axis]!;
+        const placed = expected + ((residue >>> 1) ^ -(residue & 1));
+        before[axis] = i === 0 ? placed : last[axis]!;
+        last[axis] = placed;
+      }
+      points.push([low[0]! + last[0]! * step, low[1]! + last[1]! * step, low[2]! + last[2]! * step]);
+    }
+    edges.push(points);
+  }
+  return edges;
 }

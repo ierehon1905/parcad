@@ -1,0 +1,104 @@
+Judge a face to be offset by the part of its surface it uses.
+
+What it fixes
+  BRepOffset_MakeOffset::CheckInputData refuses a face whose surface has a crease in
+  it, and reads the whole surface. A blend's B-spline runs on past the ends of its
+  face, and the crease can lie out there. Such a face is smooth and has an offset.
+  BRepOffset_Tool::UsedSurface cuts the surface to the face's own bounds, for that
+  check and for the offset surface built after it. A crease inside the face is
+  refused as before.
+
+Measured
+  A 6 mm tube leaving a cylinder 1 mm above its middle, r = 1 mm: the crease of 38 to
+  58 degrees lay past the face's end, and the part now hollows to 1 mm. Of the 243
+  positions in 0026, 217 -> 218 build, and still none is wrong.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeOffset.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeOffset.cxx
+@@ -4469,8 +4469,8 @@
+     const occ::handle<Geom_Surface>& aSurf = BRep_Tool::Surface(aF, L);
+     BRepTools::UVBounds(aF, aUmin, aUmax, aVmin, aVmax);
+ 
+-    // Continuity check.
+-    if (aSurf->Continuity() == GeomAbs_C0)
++    // Continuity check, over the part of the surface the face uses.
++    if (BRepOffset_Tool::UsedSurface(aF, aSurf)->Continuity() == GeomAbs_C0)
+     {
+       myError = BRepOffset_C0Geometry;
+       return false;
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Offset.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Offset.cxx
+@@ -521,7 +521,8 @@
+     }
+   }
+ 
+-  occ::handle<Geom_Surface> TheSurf = BRepOffset::Surface(S, myOffset, myStatus);
++  occ::handle<Geom_Surface> TheSurf =
++    BRepOffset::Surface(BRepOffset_Tool::UsedSurface(Face, S), myOffset, myStatus);
+ 
+   // processing offsets of faces with possible degenerated edges
+   bool   UminDegen = false;
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.cxx
+@@ -61,6 +61,7 @@
+ #include <Geom2dInt_GInter.hxx>
+ #include <Geom_BezierSurface.hxx>
+ #include <Geom_BSplineCurve.hxx>
++#include <Geom_BSplineSurface.hxx>
+ #include <Geom_Conic.hxx>
+ #include <Geom_ConicalSurface.hxx>
+ #include <Geom_Curve.hxx>
+@@ -4656,4 +4657,27 @@
+       }
+     }
+   }
++}
++
++//=================================================================================================
++
++occ::handle<Geom_Surface> BRepOffset_Tool::UsedSurface(const TopoDS_Face&               theFace,
++                                                       const occ::handle<Geom_Surface>& theSurface)
++{
++  const occ::handle<Geom_BSplineSurface> aSpline = occ::down_cast<Geom_BSplineSurface>(theSurface);
++  if (aSpline.IsNull() || aSpline->Continuity() != GeomAbs_C0 || aSpline->IsUPeriodic()
++      || aSpline->IsVPeriodic())
++  {
++    return theSurface;
++  }
++  double aUMin, aUMax, aVMin, aVMax, aU1, aU2, aV1, aV2;
++  BRepTools::UVBounds(theFace, aUMin, aUMax, aVMin, aVMax);
++  aSpline->Bounds(aU1, aU2, aV1, aV2);
++  occ::handle<Geom_BSplineSurface> aUsed =
++    occ::down_cast<Geom_BSplineSurface>(aSpline->Copy());
++  aUsed->Segment(std::max(aU1, aUMin),
++                 std::min(aU2, aUMax),
++                 std::max(aV1, aVMin),
++                 std::min(aV2, aVMax));
++  return aUsed;
+ }
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.hxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.hxx
+@@ -39,6 +39,7 @@
+ class BRepAlgo_AsDes;
+ class BRepAlgo_Image;
+ class Geom_Curve;
++class Geom_Surface;
+ 
+ class BRepOffset_Tool
+ {
+@@ -206,6 +207,13 @@
+   Standard_EXPORT static bool CheckPlanesNormals(const TopoDS_Face& theFace1,
+                                                  const TopoDS_Face& theFace2,
+                                                  const double       theTolAng = 1.e-8);
++
++  //! Returns the part of <theSurface> that <theFace> uses, when the surface is a B-spline with a
++  //! crease in it, and <theSurface> itself otherwise. A blend carries its surface past its own
++  //! ends, and a crease out there is no part of the face.
++  Standard_EXPORT static occ::handle<Geom_Surface> UsedSurface(
++    const TopoDS_Face&               theFace,
++    const occ::handle<Geom_Surface>& theSurface);
+ };
+ 
+ #endif // _BRepOffset_Tool_HeaderFile

@@ -34,21 +34,25 @@ use parcad_core::{
     },
 };
 
-use crate::protocol::{breadcrumb, edge_curve, Collision, EdgeCurve, TargetVertex, TreatmentEdges};
+use crate::protocol::{breadcrumb, edge_curve, note, Collision, EdgeCurve, TargetVertex, TreatmentEdges};
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 
 #[path = "../surfaces.rs"]
 pub(crate) mod surfaces;
-pub use surfaces::{kind_of, Kind};
+pub use kind::{kind_of, Kind};
 
+mod ahead;
 mod anchors;
 mod assembly;
 mod boolean;
 mod cache;
+mod cut_check;
+mod dfm;
 mod fit;
 mod frames;
+mod kind;
 mod lineage;
 mod measure;
 mod ops;
@@ -63,6 +67,7 @@ mod validity;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use ahead::build_ahead;
 pub use anchors::{anchors_to_measure, resolve_motion_specs};
 pub use assembly::{build_part, build_with_treatment_edges, BuiltBody, BuiltPart, NamedFaces};
 pub use cache::{with_reuse, BuildCache};
@@ -71,7 +76,7 @@ pub use measure::{measuring_fits, Measured};
 pub use section::section_face_verdict;
 pub use selectors::{inspect_edge_target, TargetGeometry};
 pub use topology::{logical_edges, LogicalEdge};
-pub use validity::{check_finished, node_that_broke};
+pub use validity::{check_finished, node_that_broke, shares_an_edge};
 
 pub(crate) use fit::box_gap;
 pub(crate) use selectors::{hole_rims, HoleRim};
@@ -88,6 +93,7 @@ use assembly::*;
 use boolean::*;
 #[allow(unused_imports)]
 use cache::*;
+use cut_check::*;
 #[allow(unused_imports)]
 use fit::*;
 #[allow(unused_imports)]

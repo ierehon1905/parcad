@@ -116,7 +116,7 @@ pub struct Reference {
 }
 
 /// Claude Code saves a tool result longer than this many characters to a file
-/// and shows the model a 2 KB preview of it; see docs/GOTCHAS.md.
+/// and shows the model a 2 KB preview of it; see docs/DEV_GOTCHAS.md.
 pub const CLIENT_RESULT_LIMIT_CHARS: usize = 50_000;
 
 /// What one section's text may take once escaped into JSON: far under the
@@ -125,22 +125,6 @@ const SECTION_BUDGET_CHARS: usize = 12_000;
 
 /// The name under which a split topic's index is served.
 const CONTENTS: &str = "contents";
-
-/// The entries the competitor bench's models fetched one by one after reading
-/// the `dsl` contents, most first (96 trials, 2026-10-13): their signatures
-/// ride in the contents, which saves the call when a signature was all it was.
-const MOST_READ: [&str; 10] = [
-    "Shape.fillet",
-    "cylinder",
-    "box",
-    "sphere",
-    "Shape.edges",
-    "Shape.cut",
-    "Shape.union",
-    "EdgeSelection.fillet",
-    "union",
-    "EdgeSelection.expect",
-];
 
 /// Read one topic, or one section of it. No topic is the language reference,
 /// which is what a caller who has not asked for anything in particular needs
@@ -363,7 +347,7 @@ impl Document {
 
         let chapters = [
             ("Functions", "", Kind::Function),
-            ("Shape methods", "", Kind::Method("Shape")),
+            ("Shape methods", "", Kind::Method("Shape")), ("Group methods", "What `group(...)` returns: a multi-body sub-assembly moved as one unit.\n", Kind::Method("Group")),
             ("FaceSelection methods", "What `.faces(...)` returns.\n", Kind::Method("FaceSelection")),
             ("EdgeSelection methods", "What `.edges(...)` returns.\n", Kind::Method("EdgeSelection")),
             ("VertexSelection methods", "What `.vertices(...)` returns.\n", Kind::Method("VertexSelection")),
@@ -521,7 +505,7 @@ impl Document {
         if topic == "dsl" {
             out.push_str(&format!(
                 "\n## Signatures read most\n\nThe rules and an example for each are in its entry.\n{}\n",
-                self.signatures(&MOST_READ)
+                self.signatures(&crate::docs_most_read::MOST_READ)
             ));
         }
         for section in sections {
@@ -610,7 +594,7 @@ struct Item {
 
 /// The classes a script calls into. Their methods are half the language, and
 /// they are the half no list of exports mentions.
-const DOCUMENTED_CLASSES: [&str; 6] = ["Shape", "FaceSelection", "EdgeSelection", "VertexSelection", "Line2d", "Frame"];
+const DOCUMENTED_CLASSES: [&str; 7] = ["Shape", "Group", "FaceSelection", "EdgeSelection", "VertexSelection", "Line2d", "Frame"];
 
 /// The language reference, built from `dsl.ts` every time it is asked for.
 pub fn reference() -> String {

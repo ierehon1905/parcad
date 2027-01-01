@@ -1,0 +1,117 @@
+Carry a sharp edge's crease round the corner patch it arrives at.
+
+What it fixes
+  ChFi3d_Builder::PerformMoreThreeCorner fills a corner with a plate held tangent
+  to every fillet that ends there. Where a sharp edge arrives at the corner beside
+  one of those fillets, as the ledge under a wider cap does, the plate's next
+  boundary is drawn on the face across that edge: at the point the two boundaries
+  share, the plate is asked to lie in two planes at once. No surface does. The one
+  returned missed its own boundary by about a tenth of the radius, and the gap was
+  written into the tolerances of the corner's edges and vertices, IsDone() == true.
+  On a short cap the widened vertices of two corners reached each other.
+
+  A fillet that ends beside such an edge now holds the plate in position only. The
+  crease goes on between that fillet and the plate, and the plate stays tangent to
+  the other fillets. Corners where every normal agrees are filled as before.
+
+  Chamfers ask the same impossible thing of each other. Two that meet at a corner
+  are planes at an angle, so a plate tangent to both has no normal at the point
+  they share; every corner of four or more chamfers was filled that way. The same
+  test releases them: it compares the two boundaries' normals at a shared end,
+  whether the next boundary is a face or another strip.
+
+Measured
+  With 0021 applied. A rectangular post under a cap flared at 45 degrees, r = 1 mm:
+    widest vertex tolerance     0.22 mm -> 0.0011 mm
+    crease against the slopes   up to 86 degrees, in waves -> 9 at most
+    against the post's fillet   asked tangent, up to 20 off -> a crease of 51 to 63
+  Ledges turning 10, 20, 30, 45 and 60 degrees, vertex tolerance: 0.0081, 0.0277,
+  0.0334, 0.0011, 0.0010 -> 0.0037, 0.0023, 0.0012, 0.0011, 0.0010 mm. Where it
+  does not move the volume does not either: the tangency had been given up already.
+
+  0021 alone left radii of that post and of a tapered triangular foot refused or
+  invalid; with both, 0.4 to 1.5 mm builds on each. The volumes follow
+  A r^2 - B r^3 with one B to 0.4 % and 1.5 %, where 0021 alone lets B drift by a
+  tenth and by two fifths.
+
+  Chamfers, the corner above the ledge, a 14 x 8 mm post flared to 17.5 x 10 mm
+  over 1.5 mm, 1 mm chamfers: the plate missed its boundary by 0.019 mm and does by
+  0.000005; the surface fitted to it was 0.185 mm off and is 0.0004.
+  How far apart the normals are, over eight posts: rounds that agree, 3e-14 rad at
+  most; chamfers, 0.54 to 1.08. The test's limit is 0.01.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_CnCrn.cxx
+@@ -1226,7 +1226,50 @@
+   else
+   {
+     return TopAbs_REVERSED;
++  }
++}
++
++//=======================================================================
++// function : EndsBesideSharpEdge
++// purpose  : Whether boundary <theIndex> of the plate, the end of a fillet or
++//           a chamfer, shares an end with a boundary on a face it is not
++//           tangent to there. A sharp edge arrives at that end, between a
++//           fillet and the face the next boundary lies on, or between two
++//           chamfers, and the crease has to go on round the plate.
++//=======================================================================
++
++static bool EndsBesideSharpEdge(const GeomPlate_BuildPlateSurface& thePlate,
++                                const int                          theIndex,
++                                const int                          theNbCurves,
++                                const double                       theTol3d,
++                                const double                       theTolAng)
++{
++  const occ::handle<GeomPlate_CurveConstraint> aFillet = thePlate.CurveConstraint(theIndex);
++  for (int i = 1; i <= theNbCurves; i++)
++  {
++    const occ::handle<GeomPlate_CurveConstraint> aNext = thePlate.CurveConstraint(i);
++    if (i == theIndex)
++    {
++      continue;
++    }
++    for (int anEnds = 0; anEnds < 4; anEnds++)
++    {
++      gp_Pnt aP1, aP2;
++      gp_Vec aDU1, aDV1, aDU2, aDV2;
++      aFillet->D1((anEnds & 1) ? aFillet->LastParameter() : aFillet->FirstParameter(),
++                  aP1,
++                  aDU1,
++                  aDV1);
++      aNext->D1((anEnds & 2) ? aNext->LastParameter() : aNext->FirstParameter(), aP2, aDU2, aDV2);
++      const gp_Vec aN1 = aDU1 ^ aDV1, aN2 = aDU2 ^ aDV2;
++      if (aP1.Distance(aP2) < theTol3d && aN1.Magnitude() > gp::Resolution()
++          && aN2.Magnitude() > gp::Resolution() && !aN1.IsParallel(aN2, theTolAng))
++      {
++        return true;
++      }
++    }
+   }
++  return false;
+ }
+ 
+ //=======================================================================
+@@ -3491,6 +3534,19 @@
+   ChFi3d_InitChron(ch); // init performances for plate
+ #endif
+ 
++  // A plate held tangent to a fillet that ends beside a sharp edge has to
++  // leave the next boundary's face across that edge, and has no such surface:
++  // it misses its own boundary by a tenth of the radius. Two chamfers that meet
++  // at an angle ask the same of it. The crease goes on between that fillet or
++  // chamfer and the plate instead.
++  for (ic = 0, num = 0; ic < nedge; ic++)
++  {
++    if (!sharp.Value(ic) && EndsBesideSharpEdge(PSurf, ++num, n3d, tolapp, angular))
++    {
++      PSurf.CurveConstraint(num)->SetOrder(0);
++    }
++  }
++
+   PSurf.Perform();
+ 
+ #ifdef OCCT_DEBUG

@@ -8,6 +8,7 @@ import { useComputed, useSignalEffect, type Signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 
 import type { Bounds, Viewport } from "../viewport";
+import { measured, words } from "../words";
 import { Glass } from "./components/Glass";
 import { Segments } from "./components/Segments";
 import { Icon } from "./icons";
@@ -21,6 +22,20 @@ export interface SectionSignals {
   axis: Signal<"" | "x" | "y" | "z">;
   at: Signal<number>;
   keep: Signal<"below" | "above">;
+}
+
+/** Cut across `axis`, or put the section away with "". */
+export function cutAcross(axis: "" | "x" | "y" | "z", section: SectionSignals, bounds: Bounds | undefined, viewport: Viewport | undefined) {
+  if (axis !== "" && bounds) {
+    // A fresh axis starts in the middle of the part, where a section is most
+    // likely to cross something worth seeing — the same default the kernel
+    // picks when an agent names an axis and no position. Open it facing the
+    // camera: keeping the near half instead puts the cut on the far side of the
+    // material, which looks exactly like no section at all.
+    section.at.value = (bounds.min[axis] + bounds.max[axis]) / 2;
+    section.keep.value = viewport?.keepFacingCamera(axis) ?? "below";
+  }
+  section.axis.value = axis;
 }
 
 /**
@@ -75,37 +90,26 @@ export function ViewToolsPanel({
       <div
         class={ROW}
         {...tip({
-          title: "Section",
-          text: "Cut the part open on a plane, to see a wall or a pocket from inside. The same section an agent asks for by name through evaluate_part.",
+          title: words.value.section,
+          text: words.value.sectionText,
         })}
       >
         <Icon name="section" class="size-4 shrink-0" />
-        <span class="max-[30rem]:hidden">section</span>
+        <span class="max-[30rem]:hidden">{words.value.sectionLabel}</span>
         <Segments
           value={section.axis.value}
           options={[
-            { value: "", label: "off", tip: { title: "No section", text: "The whole part." } },
+            { value: "", label: words.value.off, tip: { title: words.value.noSection, text: words.value.noSectionText } },
             ...(["x", "y", "z"] as const).map((axis) => ({
               value: axis,
               label: axis.toUpperCase(),
-              tip: { title: `Cut across ${axis.toUpperCase()}`, text: `Cut the part open on a plane square to the ${axis.toUpperCase()} axis, through its middle. Move the plane with the slider that appears.` },
+              tip: { title: words.value.cutAcross(axis.toUpperCase()), text: words.value.cutAcrossText(axis.toUpperCase()) },
             })),
           ]}
           onPick={(value) => {
             const axis = value as "" | "x" | "y" | "z";
             if (axis === section.axis.value) return;
-            const bounds = partBounds.peek();
-            if (axis !== "" && bounds) {
-              // A fresh axis starts in the middle of the part, where a section
-              // is most likely to cross something worth seeing — the same
-              // default the kernel picks when an agent names an axis and no
-              // position. Open it facing the camera: keeping the near half
-              // instead puts the cut on the far side of the material, which
-              // looks exactly like no section at all.
-              section.at.value = (bounds.min[axis] + bounds.max[axis]) / 2;
-              section.keep.value = viewportRef.current?.keepFacingCamera(axis) ?? "below";
-            }
-            section.axis.value = axis;
+            cutAcross(axis, section, partBounds.peek(), viewportRef.current);
           }}
         />
       </div>
@@ -125,12 +129,12 @@ export function ViewToolsPanel({
           {/* Holds its width as the slider moves, so the flip button beside it
               does not shuffle sideways while you drag. */}
           <span class="font-mono text-ink min-w-[7ch] text-right">
-            {section.at.value.toFixed(1)} mm
+            {measured(section.at.value, 1)} {words.value.mm}
           </span>
           <button
             type="button"
             class="flex p-1 rounded border border-line bg-panel-2 cursor-pointer hover:border-accent"
-            {...tip({ title: "Flip the cut", text: "Keep the other half." })}
+            {...tip({ title: words.value.flip, text: words.value.flipText })}
             onClick={() => (section.keep.value = section.keep.value === "below" ? "above" : "below")}
           >
             <Icon name="flip" class="size-3.5 shrink-0" />

@@ -14,6 +14,16 @@ if [ -z "${PARCAD_PUBLIC_HOST:-}" ]; then
     echo "parcad-entrypoint: PARCAD_PUBLIC_HOST is unset. Set it to the name clients reach this server by (-e PARCAD_PUBLIC_HOST=cad.example.com); without it every request through the proxy is a 403" >&2
     exit 64
 fi
+# A spare (edge/spare) has nothing mounted: parcad writes its tokens file from storage, and the link secret comes in the environment, which no worker is to inherit.
+if [ "${PARCAD_SPARE:-}" = 1 ]; then
+    tokens=/tmp/parcad-tokens
+    (umask 077 && : > "$tokens")
+fi
+if [ -n "${PARCAD_LINK_SECRET:-}" ]; then
+    (umask 077 && printf '%s' "$PARCAD_LINK_SECRET" | base64 -d > /data/link-secret)
+fi
+unset PARCAD_LINK_SECRET
+
 if [ ! -r "$tokens" ]; then
     echo "parcad-entrypoint: no tokens file at $tokens. Mount one read-only (-v /srv/parcad/tokens:$tokens:ro), written by 'parcad token new <tenant-id> --tokens <file>'" >&2
     exit 64
@@ -34,9 +44,17 @@ fi
 if [ "${PARCAD_LIST_WITHOUT_SIGN_IN:-}" = 1 ]; then
     edge+=(--list-without-sign-in)
 fi
+# PARCAD_GUESTS=1: a person with no account makes a first part before signing in, kept for a day beside the accounts (docs/HOSTING.md).
+if [ "${PARCAD_GUESTS:-}" = 1 ]; then
+    edge+=(--guests /data/guests)
+fi
 # PARCAD_WINDOW: the page where an account's user opens their parts, which a model is told (docs/HOSTING.md).
 if [ -n "${PARCAD_WINDOW:-}" ]; then
     edge+=(--window "$PARCAD_WINDOW")
+fi
+# PARCAD_SHARED_AT: where people reach this server's pages of shared parts, ending in /p; unset, no part can be shared by link.
+if [ -n "${PARCAD_SHARED_AT:-}" ]; then
+    edge+=(--shared-at "$PARCAD_SHARED_AT")
 fi
 # PARCAD_REVOKED: account ids refused however they arrive, separated by spaces or commas.
 if [ -n "${PARCAD_REVOKED:-}" ]; then

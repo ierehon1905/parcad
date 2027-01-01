@@ -1,48 +1,33 @@
 /**
  * Model, Print or Photo: the same part as it is used, its pieces on the
- * printer's bed, or a photograph of it where the host takes them. A way of looking at whichever variant is on screen, so it is on the
- * view and not beside the part's name, where the variants are.
+ * printer's bed, or a photograph of it where the host takes them. A way of
+ * looking at whichever variant is on screen, so it is on the view and not
+ * beside the part's name, where the variants are. What it does to the bodies
+ * is `standing.ts`.
  */
 
-import { effect } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 
 import { photosOffered } from "../backend";
+import { lookForCard, missingHere, tracedHere } from "../photo-here";
 import * as photo from "../photo-view";
-import { standAsDrawn, standOnBed } from "../print-view";
 import * as S from "../state";
 import { Glass } from "./components/Glass";
 import { SEGMENT_TROUGH, Toggle } from "./components/Toggle";
 import { tip } from "./tooltip";
 
 export function PrintSwitch() {
-  // three.js is not reactive: this is the seam, run again for a new build, which draws every body afresh.
-  // A plain effect, which runs at once: `useSignalEffect` waits a frame, and that frame shows the part assembled.
   useEffect(() => {
-    // The view goes round the bodies only when what they stand on changes, never on an edit.
-    let standing = false;
-    return effect(() => {
-      void S.lastFaces.value;
-      const viewport = S.viewportRef.current;
-      const snapshot = S.snapshot.value;
-      if (!viewport || !snapshot) return;
-      const bodies = snapshot.named_bodies?.map((body) => body.name) ?? [""];
-      const layout = snapshot.print_layout;
-      const print = S.printView.value && layout !== undefined;
-      if (print) standOnBed(viewport, layout, bodies, S.hiddenBodies.value);
-      else standAsDrawn(viewport, bodies, S.hiddenBodies.value);
-      if (print !== standing) viewport.lookAgain();
-      standing = print;
+    void photosOffered().then((offer) => {
+      photo.offer.value = offer;
+      lookForCard();
     });
   }, []);
 
-  useEffect(() => {
-    void photosOffered().then((offer) => (photo.offer.value = offer));
-  }, []);
-
   const printed = S.snapshot.value?.print_layout !== undefined;
-  const photographed = S.snapshot.value !== undefined && photo.offer.value?.live;
-  if (!printed && !photographed) return null;
+  const photographed = S.snapshot.value !== undefined && (photo.offer.value?.live || tracedHere.value);
+  const missing = S.snapshot.value === undefined ? undefined : missingHere.value;
+  if (!printed && !photographed && !missing) return null;
   const show = (view: typeof S.view.value) => {
     if (view === S.view.peek()) return;
     S.view.value = view;
@@ -75,6 +60,11 @@ export function PrintSwitch() {
             onClick={() => show("photo")}
             {...tip({ title: "Photo", text: "Lit and photographed as you turn it. It sharpens once you stop." })}
           >
+            <span class="px-1">Photo</span>
+          </Toggle>
+        )}
+        {missing && (
+          <Toggle size="segment" off pressed={false} {...tip({ title: "Photo", text: missing })}>
             <span class="px-1">Photo</span>
           </Toggle>
         )}

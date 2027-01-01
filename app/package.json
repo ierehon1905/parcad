@@ -1,11 +1,11 @@
 {
   "name": "parcad-app",
   "private": true,
-  "version": "0.0.77",
+  "version": "0.0.107",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && vite build --config vite.viewer.config.ts",
+    "build": "tsc --noEmit && vite build && vite build --config vite.viewer.config.ts && vite build --config vite.shared.config.ts",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "bun test src",

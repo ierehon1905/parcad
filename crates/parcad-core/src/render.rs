@@ -5,6 +5,9 @@
 //! Shading uses ambient occlusion, which is not decoration: creases and pockets
 //! are close to invisible under flat lighting.
 
+mod card;
+pub use card::{card, from_side, sunlit};
+
 use crate::measure::Aabb;
 use crate::occlusion::{blur_ssao, compute_ssao};
 use crate::view::{Cut, Frame, Section, View};
@@ -688,7 +691,7 @@ pub fn raster(
         // integers: a shared edge evaluates to exactly opposite values in its
         // two triangles, and the top-left rule then gives a sample on it to
         // exactly one. In f32 a sample on an edge the view sees along the
-        // pixel grid could fall to neither, losing a crossing — docs/GOTCHAS.md,
+        // pixel grid could fall to neither, losing a crossing — docs/DEV_GOTCHAS.md,
         // "A section cap with a line through it".
         let fixed = |v: f32| (v as f64 * SUBPIXEL as f64).round();
         // Past 2^30 an edge function's product would overflow i64.

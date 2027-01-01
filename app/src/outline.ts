@@ -164,7 +164,7 @@ export class OutlineRenderer {
     // Half-float, and an OutputPass last: three tone-maps and sRGB-encodes
     // only what is drawn straight to the canvas, so without them the canvas
     // showed linear values — every colour darker and greyer than asked for
-    // (docs/GOTCHAS.md, "The viewport showed linear colour").
+    // (docs/DEV_GOTCHAS.md, "The viewport showed linear colour").
     const beauty = new THREE.WebGLRenderTarget(w, h, { samples: 4, stencilBuffer: true, type: THREE.HalfFloatType });
     this.composer = new EffectComposer(renderer, beauty);
     this.composer.addPass(new RenderPass(scene, camera));
@@ -173,7 +173,9 @@ export class OutlineRenderer {
     this.outlinePass.uniforms.tNormal.value = this.normalTarget.texture;
     this.outlinePass.uniforms.tDepth.value = this.normalTarget.depthTexture;
     this.composer.addPass(this.outlinePass);
-    this.composer.addPass(new OutputPass());
+    const output = new OutputPass();
+    output.material.fragmentShader = weighedByAlpha(output.material.fragmentShader);
+    this.composer.addPass(output);
 
     this.setSize(size.x, size.y);
   }
@@ -279,6 +281,16 @@ export class OutlineRenderer {
     this.composer.dispose();
   }
 }
+
+/**
+ * `OutputPass` encodes a colour as if nothing were behind the canvas. Where
+ * the scene draws no backdrop the page is, and it takes colours already
+ * weighed by their alpha: a faint grid line came out white without this.
+ */
+const weighedByAlpha = (shader: string) =>
+  shader
+    .replace("gl_FragColor = texture2D( tDiffuse, vUv );", "$& float seen = clamp(gl_FragColor.a, 0.0, 1.0); if (seen > 0.0) gl_FragColor.rgb /= seen;")
+    .replace(/}\s*$/, "gl_FragColor.rgb *= seen; }");
 
 function isDescendant(o: THREE.Object3D, root: THREE.Object3D): boolean {
   let p: THREE.Object3D | null = o.parent;

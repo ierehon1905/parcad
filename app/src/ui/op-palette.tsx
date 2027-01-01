@@ -24,12 +24,13 @@
  * The catalogue it draws is `ops.ts`; what pressing one writes is `snippet.ts`.
  */
 
-import { useSignal } from "@preact/signals";
+import { useSignal, type Signal } from "@preact/signals";
+import type { RefObject } from "preact";
 import { useRef } from "preact/hooks";
 
 import { type Op, type OpGroup, OP_GROUPS } from "../ops";
 import { insertSnippet } from "../snippet";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Toggle } from "./components/Toggle";
 import { Icon } from "./icons";
 import { tip } from "./tooltip";
@@ -39,7 +40,7 @@ export function OpPalette() {
   const open = useSignal<string | undefined>(undefined);
   const bar = useRef<HTMLDivElement>(null);
 
-  useDismiss(bar, () => (open.value = undefined), { or: inFlyout, onResize: true });
+  useDismiss(bar, () => (open.value = undefined));
 
   return (
     <div
@@ -50,63 +51,43 @@ export function OpPalette() {
       onScroll={() => (open.value = undefined)}
     >
       {OP_GROUPS.map((group) => (
-        <div key={group.id} class="relative">
-          <Toggle
-            pressed={open.value === group.id}
-            {...tip({ title: group.label, text: group.blurb })}
-            onClick={() => (open.value = open.value === group.id ? undefined : group.id)}
-          >
-            <Icon name={group.icon} class="size-5 shrink-0" />
-            <span class="text-small">{group.label}</span>
-          </Toggle>
-          {open.value === group.id && (
-            <Flyout
-              group={group}
-              onChoose={(op) => {
-                open.value = undefined;
-                insertSnippet(op.snippet);
-              }}
-            />
-          )}
-        </div>
+        <Group key={group.id} group={group} open={open} />
       ))}
     </div>
   );
 }
 
-/** Whether a node is inside an open flyout, which is not inside the bar. */
-function inFlyout(node: Node): boolean {
-  return !!(node as Element).closest?.("[data-flyout]");
+function Group({ group, open }: { group: OpGroup; open: Signal<string | undefined> }) {
+  const host = useRef<HTMLDivElement>(null);
+  const isOpen = open.value === group.id;
+  return (
+    <div ref={host}>
+      <Toggle
+        pressed={isOpen}
+        {...tip({ title: group.label, text: group.blurb })}
+        onClick={() => (open.value = isOpen ? undefined : group.id)}
+      >
+        <Icon name={group.icon} class="size-5 shrink-0" />
+        <span class="text-small">{group.label}</span>
+      </Toggle>
+      {isOpen && (
+        <Flyout
+          from={host}
+          group={group}
+          onChoose={(op) => {
+            open.value = undefined;
+            insertSnippet(op.snippet);
+          }}
+        />
+      )}
+    </div>
+  );
 }
 
-/**
- * One group's ops, as a panel of rows.
- *
- * Positioned `fixed` rather than `absolute`, which is not a detail: the bar
- * above scrolls sideways, so it computes to `overflow: auto` on *both* axes,
- * and an absolutely-positioned child was clipped to the bar's own 41 px height.
- * The panel laid out correctly and reported a sensible rectangle — it simply
- * was not drawn, which is why this needed a screenshot to catch rather than a
- * query. `fixed` escapes the clip; the coordinates come from the button.
- */
-function Flyout({ group, onChoose }: { group: OpGroup; onChoose: (op: Op) => void }) {
+/** One group's ops, as a panel of rows. */
+function Flyout({ from, group, onChoose }: { from: RefObject<HTMLElement>; group: OpGroup; onChoose: (op: Op) => void }) {
   return (
-    <Glass
-      variant="menu"
-      data-flyout
-      layout="fixed z-40 w-[min(430px,86vw)] max-h-[62vh] overflow-auto p-1.5"
-      ref={(element: HTMLDivElement | null) => {
-        if (!element) return;
-        // The parent is the group's own wrapper, which is exactly the button's
-        // box — so no ref has to be threaded through the map above.
-        const anchor = element.parentElement!.getBoundingClientRect();
-        const box = element.getBoundingClientRect();
-        element.style.top = `${Math.round(anchor.bottom + 6)}px`;
-        element.style.left = `${Math.round(
-          Math.min(Math.max(anchor.left, 6), window.innerWidth - box.width - 6),
-        )}px`;
-      }}
-    >
+    <Popup from={from} layout="w-[430px] [--most:62vh] p-1.5">
       <p class="m-0 px-2 pt-1 pb-2 text-ink-dim text-tiny leading-[1.5]">{group.blurb}</p>
       {group.ops.map((op) => (
         <button
@@ -133,6 +114,6 @@ function Flyout({ group, onChoose }: { group: OpGroup; onChoose: (op: Op) => voi
           </span>
         </button>
       ))}
-    </Glass>
+    </Popup>
   );
 }

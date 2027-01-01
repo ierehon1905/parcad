@@ -8,17 +8,36 @@
 //! capabilities and both hosts are `parcad-host`, which `parcad serve` embeds
 //! too, with no window.
 
-use parcad_host::{http, live_photo, mcp, photo, projects, routes, service, session, variants};
-use service::Evaluated;
+mod updates;
 
-#[tauri::command]
-fn evaluate(graph: serde_json::Value, measure_later: Option<bool>) -> Result<Evaluated, String> {
+use parcad_host::{http, live_photo, mcp, meshed, photo, projects, routes, service, session, variants};
+
+#[tauri::command(async)]
+async fn evaluate(
+    graph: serde_json::Value,
+    measure_later: Option<bool>,
+    first_draw: Option<bool>,
+    arriving: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
     let doc = service::parse_graph(graph)?;
-    if measure_later == Some(true) {
-        service::evaluate_first(&doc, None)
-    } else {
-        service::evaluate(&doc, None)
-    }
+    tokio::task::spawn_blocking(move || {
+        let evaluated = if measure_later == Some(true) {
+            let budget = (first_draw == Some(true)).then(service::patience_of_a_window);
+            service::arriving::watched(arriving, || service::evaluate_first(&doc, budget))?
+        } else {
+            service::evaluate(&doc, None)?
+        };
+        meshed::pack(evaluated)
+    })
+    .await
+    .map_err(|e| format!("the evaluation task did not finish: {e}"))?
+    .map(tauri::ipc::Response::new)
+}
+
+/// The bodies drawn so far of an evaluation still under way, after the first `seen`.
+#[tauri::command(async)]
+async fn arriving(name: String, seen: usize) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(service::arriving::next(&name, seen).await.concat())
 }
 
 /// Off the main thread: the part is on screen while this runs.
@@ -41,8 +60,11 @@ fn beside_each_other(variants: Vec<variants::InWindow>) -> Result<variants::Besi
 /// Off the main thread: a thumbnail is built in the background, and must not
 /// hold up the window while it is.
 #[tauri::command(async)]
-fn build_project(name: String) -> Result<Evaluated, String> {
-    routes::build_project(&name)
+async fn build_project(name: String) -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(move || meshed::pack(routes::build_project(&name)?))
+        .await
+        .map_err(|e| format!("the build task did not finish: {e}"))?
+        .map(tauri::ipc::Response::new)
 }
 
 /// A font beside a part, read into the glyph table its `text()` lays out. Off
@@ -249,8 +271,8 @@ fn editor() -> Option<service::Editor> {
 /// The thumbnail alone. See the HTTP adapter's `save_project_preview` for why
 /// this does not go through `save_project`.
 #[tauri::command]
-fn save_project_preview(name: String, preview: String, source: String, look: u32) -> Result<(), String> {
-    projects::write_preview_data_url(&name, &preview, &source, look)
+fn save_project_preview(name: String, preview: String, source: String, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
+    projects::write_preview_data_url(&name, &preview, &source, look, framed)
 }
 
 /// A part's thumbnail as a data URL, asked for one card at a time.
@@ -310,62 +332,6 @@ fn host_port() -> u16 {
     http::port()
 }
 
-/// A release newer than this app, as the updater last found it.
-///
-/// Kept so installing downloads what the prompt announced, not whatever the
-/// endpoint says a minute later.
-#[derive(Default)]
-struct PendingUpdate(std::sync::Mutex<Option<tauri_plugin_updater::Update>>);
-
-/// Ask the release endpoint whether there is a newer app. `null` when there is
-/// none, and always in a debug build, which is not a bundle an update can replace.
-#[tauri::command]
-async fn check_for_update<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    pending: tauri::State<'_, PendingUpdate>,
-) -> Result<Option<serde_json::Value>, String> {
-    use tauri_plugin_updater::UpdaterExt;
-    if cfg!(debug_assertions) {
-        return Ok(None);
-    }
-    let update = app
-        .updater()
-        .map_err(|e| format!("the updater is not configured: {e}"))?
-        .check()
-        .await
-        .map_err(|e| format!("could not check for an update: {e}"))?;
-    let reply = update.as_ref().map(|u| {
-        serde_json::json!({ "version": u.version, "current": u.current_version, "notes": u.body })
-    });
-    *pending.0.lock().unwrap() = update;
-    Ok(reply)
-}
-
-/// Download, verify and install the update `check_for_update` found, then
-/// relaunch. On Windows the installer exits this process itself and restarts it.
-#[tauri::command]
-async fn install_update<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    pending: tauri::State<'_, PendingUpdate>,
-) -> Result<(), String> {
-    let update = pending.0.lock().unwrap().clone().ok_or(
-        "there is no update to install: check for one first, and if this repeats, \
-         download the latest release from https://github.com/ierehon1905/parcad/releases",
-    )?;
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| {
-            format!(
-                "the update to {} did not install: {e}\n\
-                 This copy of ParCAD is unchanged. Download the release by hand from \
-                 https://github.com/ierehon1905/parcad/releases/tag/v{}",
-                update.version, update.version
-            )
-        })?;
-    app.restart()
-}
-
 /// Host the UI, API and MCP, waiting briefly for a port the previous process
 /// still holds: an updated app is launched before the old one has exited.
 async fn serve_http<R: tauri::Runtime>(assets: std::sync::Arc<TauriAssets<R>>) {
@@ -394,7 +360,7 @@ async fn serve_http<R: tauri::Runtime>(assets: std::sync::Arc<TauriAssets<R>>) {
 /// port, the window comes up, paints nothing, and says nothing, while the HTTP
 /// host below still serves the UI by reading `app/dist` off disk. "Browser
 /// works, webview dead" reads as a broken webview and is nothing of the kind;
-/// the fix is a build flag, so name it. See docs/GOTCHAS.md.
+/// the fix is a build flag, so name it. See docs/DEV_GOTCHAS.md.
 fn warn_if_the_window_awaits_a_dev_server<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
 
@@ -471,10 +437,12 @@ pub fn run() {
     // pass `--features e2e` to a release build.
     #[cfg(all(feature = "e2e", debug_assertions))]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(updates::menu).on_menu_event(updates::on_menu_event);
 
     builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(PendingUpdate::default())
+        .manage(updates::Updates::default())
         .setup(|app| {
             // Seed before the host comes up: the frontend asks for the project
             // list as it loads, and an empty first launch would look like a
@@ -513,6 +481,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             evaluate,
+            arriving,
             measure,
             measure_aside,
             beside_each_other,
@@ -547,8 +516,8 @@ pub fn run() {
             push_session,
             report_shown,
             host_port,
-            check_for_update,
-            install_update
+            updates::check_for_update,
+            updates::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running parcad");

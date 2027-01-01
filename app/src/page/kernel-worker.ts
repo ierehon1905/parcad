@@ -34,6 +34,7 @@ const post = (message: FromWorker, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(message, transfer);
 
 const BREADCRUMB = "@stage ";
+const NOTE = "@note ";
 /** `parcad_call`'s reply kinds, from crates/parcad-wasm/src/kernel.rs. */
 const PACKET = 1;
 let kernel: KernelModule | undefined;
@@ -51,7 +52,7 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         print: () => {},
         printErr(line: string) {
           if (line.startsWith(BREADCRUMB)) post({ kind: "stage", stage: line.slice(BREADCRUMB.length) });
-          else console.warn(line);
+          else if (!line.startsWith(NOTE)) console.warn(line);
         },
       });
       post({ kind: "ready" });

@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
   const base = web ? (process.env.PARCAD_WEB_BASE ?? "/app/") : "/";
   return {
     // Tailwind v4 as a Vite plugin: no PostCSS pipeline and no config file. The
-    // design tokens live in `src/style.css`'s `@theme` block, which is also where
+    // design tokens live in `src/tokens.css`'s `@theme` block, which is also where
     // anything that is not markup — the CodeMirror theme, the viewport's clear
     // colour — reads them from as ordinary custom properties.
     // Preact rather than React: the same JSX and the same hooks, which is what a

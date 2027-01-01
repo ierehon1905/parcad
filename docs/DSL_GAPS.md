@@ -56,7 +56,7 @@ impossible, check the layer that would implement it, not the layer above.
   A helical groove cut through the cylinder it wraps was recorded here as
   opening past two turns. That was parcad's seam-pcurve pass damaging the
   cylinder's side, not the boolean, and a guard added on main for another part
-  had already fixed it when the helix landed (docs/GOTCHAS.md, "A helix cut
+  had already fixed it when the helix landed (docs/DEV_GOTCHAS.md, "A helix cut
   through its own cylinder"); `helical-groove` holds it to a closed form.
 - **a screw thread** — `threadedRod(size, length, { clearance, chamfer, hand, pitch })`
   and `threadedHole(size, depth, { through, clearance, chamfer, hand, pitch })`, lowered
@@ -288,8 +288,8 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   covers PLA or PETG) and the head's `"counterbore"` and `"countersink"`;
   `clearance`, `tapDrill`, `counterbore`, `countersink` and
   `holeFor({ fit })` size the same way. Each draws the brief's tested
-  diameter for that hole, `brief({ holeFits: { "M2 self-tap": { diameter,
-  because } } })`, else the standard's, plus `holesPrintSmallerByMm` where
+  diameter for that hole, `brief: { holeFits: { "M2 self-tap": { diameter,
+  because } } }`, else the standard's, plus `holesPrintSmallerByMm` where
   `drawHolesLarger: true` asks for it; a tested diameter is never corrected
   again, a depth never is. A hole on its side takes its own entry
   (`"M2 self-tap sideways"`, `{ sideways: true }`) where the brief has one:
@@ -305,7 +305,7 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
   from, and how many lie on their side. It follows a helper's number to the
   cylinder it ends in, so two kinds of one size keep their names, and a
   number the script added to, or passed as a radius, is said to be
-  (`holes-of-one-size`; docs/GOTCHAS.md, "A number does not say which call
+  (`holes-of-one-size`; docs/DEV_GOTCHAS.md, "A number does not say which call
   returned it"). `holes_note` asks for the calibration when a hole that may
   be printed is at the standard's size, in one short sentence, and never for
   a body that is bought or cut from a sheet. The graph is the one the script
@@ -357,7 +357,7 @@ and after, in each of its configurations):
   time is `pending` by name. Saving, editing and exporting refuse while any
   variant fails or is pending. `against: "saved"` with `edits` says which of all
   the variants a change left alone, and which rules it changed, matching every face and edge within 0.001 mm
-  (docs/GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
+  (docs/DEV_GOTCHAS.md, "Two bodies with one volume, one size and one centroid").
   A `sameInEvery` check holds a body to one shape across the variants that
   state it, and `inPlace` to one place. The window has a switch beside the
   part's name, with a mark per variant.
@@ -387,7 +387,7 @@ become four named variants; every graph byte for byte what the flags gave):
   and what differs between two forms is as spread out as it was.
 - **Two of the four fail checks of their own, and no reply had named one.** The
   form the part opens as is one of them. Its reply, over the budget, said
-  `failed` and listed no check under it (docs/GOTCHAS.md, "Halving every list
+  `failed` and listed no check under it (docs/DEV_GOTCHAS.md, "Halving every list
   for the longest one emptied the verdicts").
 - **Cold, four forms cost what four forms cost; after that an edit does not.**
   987 s for all four from nothing, over two calls, against 234 s for one, nearly
@@ -411,7 +411,7 @@ become four named variants; every graph byte for byte what the flags gave):
 |---|---|---|
 | **thread forms past the basic 60° profile** | a trapezoidal lead screw, a buttress or bottle-cap thread, a tapered pipe thread, a rounded root | `Op::Thread` sweeps one trapezoid; another profile is another tooth and its own closed form, a taper a conical core and helix |
 | **gear forms past the shifted spur** | an undercut or fillet-rooted hobbed gear, a helical, internal or bevel gear, a rack; a real GT2 flank (`timing-pulley.js` approximates it and says so) | the involute and the profile shift are drawn and certified (above). Below the base circle `spurGearOutline` runs the flank straight in, inside the trochoid fillet a hob leaves (measured), so a strength-critical root is thinner than the part a hob cuts; an undercut gear is refused, because its flank is the trochoid of the rack's tip radius — an offset of an extended involute, certifiable like the involute, meeting the involute at a point found by root-finding. A rack and an internal gear are other `{ curve }` entries with their own closed forms; a helical gear is a twisted loft or sweep of the outline; GT2 is missing its numbers, not a curve type |
-| **hollowing a part with faces left open** (Fusion's Shell with faces picked) | a bell blended to three tubes, one wall thick, open at every mouth | `shell` shrinks the whole solid, and OpenCASCADE's offset aborts on a blended union with either join (docs/GOTCHAS.md, "A sharp shell"). A turned part hollows with `revolve`'s `wall`, its ends open; a part with features through the wall is its outside minus a cavity built the same way, the tubes `2t` thinner and the seams blended `t` larger, and the mouths come out open because the cavity's parts run past the outside's (the steam top in NEXT.md, "Found recreating the Fusion steam top") |
+| **hollowing a part with faces left open** (Fusion's Shell with faces picked) | a bell blended to three tubes, one wall thick, open at every mouth | `shell(t, { open: part.faces({ facing: "+z" }) })` opens the faces it names, on a plain part and since 2026-12-30 on one with blends across its edges, wherever the round is no tighter than the wall: `eval/scripts/shell-three-tubes-on-a-bell.js` is this part with straight tubes. A turned part hollows with `revolve`'s `wall`, its ends open; a part with features through the wall is its outside minus a cavity built the same way, the tubes `2t` thinner and the seams blended `t` larger, and the mouths come out open because the cavity's parts run past the outside's (the steam top in docs/NEXT.md, "Found recreating the Fusion steam top") |
 | **draft on a curved or re-entrant outline** | a moulded boss with rounded corners in one op | the drafted top is a half-plane inset, which only a convex polygon has; draft the polygon and fillet its vertical edges |
 | **variable-radius treatments** | a casting fillet that tapers | `Fillet` takes one scalar. A chamfer's legs may differ since 2026-12-05: `.chamfer(1.2, { face: "-z", other: 0.4 })`, or `angle` in place of `other`, with the face the distance lies on named by its outward normal or `{ on: tag }` and refused where an edge has no such face, or two |
 | **every combination of a part's parameters** | a family sold by size and colour and fitting, where the named few are not enough | named variants are what is built now, 32 at most, because a save judges each. The whole product of inputs is another question, sampled (pairwise cover) and reported by the input that breaks it, never a door |
@@ -601,7 +601,7 @@ matched at all".
 
 **Half done (2026-12-23):** a hole of any section can be *checked*, with
 `{ holes: { across: [5.5, 6] } }`, and is measured in every reply where no
-check reads it (docs/PERCEPTION.md §49). Those holes are found by the inner
+check reads it (docs/PERCEPTION.md §54). Those holes are found by the inner
 boundaries this section asks for, and, where a mouth runs over several faces,
 by the walls that close round. The selector still wants a full circle.
 
@@ -703,8 +703,12 @@ of the retainer each removes — not a plan, a list to pick from knowingly:
   arithmetic: `.at(R_DISC, PLATE_L, H_DISC / 2)`.
 - **A shop vocabulary, not a kernel one** — `slot`, `pocket`, `boss`, `rib`,
   `counterbore`, `keyway`, each one thing a machinist says.
-- **A plane to work on.** `extrude` takes a 2D outline; siting it is 3D
-  arithmetic.
+- **A plane to work on — LANDED.** An outline was drawn flat, extruded
+  up z and turned into place, two rotations for a part that lies along x. Now
+  `extrude(outline, 90, { on: "YZ" })` draws it where it stands: `"XZ"`, `"YZ"`, or a
+  frame for a slope or a part's face. Why it is spelled that way, and what it did
+  for models: [PERCEPTION.md](PERCEPTION.md) §53. `ngon`, `surfaceExtrude`, `text` and
+  `svgPath` take the same `on`, and one file reads it: `app/src/dsl/drawing-plane.ts`.
 
 Not asked for: a constraint solver — see OP_ROADMAP, "What is deliberately not on
 this list". The gap is not that dimensions cannot be related, it is that the
@@ -739,7 +743,8 @@ recorded here:
   could not see it: the thick-solid builder returns the grown body inside out.
   The lowering now closes the grown body into a solid and turns it outward
   (`facing_outward`, docs/VALIDITY_CHECKS.md); `eval/cases/offset-filleted-cutter` holds
-  the pocket against its closed form. GOTCHAS, "`offset_surface` lies".
+  the pocket against its closed form. docs/DEV_GOTCHAS.md,
+  "`offset_surface` lies".
 - **A cut that removed nothing was silent — FIXED.** Four VESA 100 holes fell
   outside a Ø120 hub and vanished; the face count said so one evaluation later.
   A subtract that makes no edge and takes no face now refuses, naming both
@@ -787,7 +792,7 @@ recorded here:
   5 mm in a script. A `DEVICES` table of four MacBooks and `device(name,
   { clearance })` sat in `dsl.ts` for a while and were removed on 2026-10-13:
   objects a part holds are an extension, not the core language, and belong
-  in the parts library (NEXT.md, queue item 4), as saved parts imported with
+  in the parts library (docs/NEXT.md, "A measured parts library"), as saved parts imported with
   `importPart` (§0). Until that library exists a part draws the object itself
   and says where its numbers came from. `vesaPattern(size)` stays: it is a published standard.
 - **Two printable halves need a flag and two evaluations — FIXED**, from the

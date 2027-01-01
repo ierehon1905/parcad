@@ -1,0 +1,1199 @@
+Meet where the crossing of two surfaces crosses itself.
+
+What it changes
+  Two equal ellipsoids that mirror each other are tangent at two points, and their
+  intersection crosses itself there: four arcs meet. IntPatch_PrmPrm walks each arc
+  until the normals are too nearly parallel to go on, so the ends stop 0.00005 to
+  0.0006 mm short of one another while the lines carry a tolerance of 1e-7, or a walk
+  runs through the point and leaves two arcs out. The section edges then close no loop.
+  BRepAlgoAPI_Fuse dropped an operand, or returned both whole and uncut, with no alert.
+  Where the point is also a pole of the surface, as it is for ellipsoids turned about
+  their own middle, the walk divides by zero, throws, and no line is left at all.
+
+  IntPatch_Intersection now looks at the walked lines for such a point. Newton finds it
+  (one point, one tangent plane), or it is a pole and known. The difference of the two
+  second fundamental forms says whether arcs cross there and in which directions. The
+  lines are cut and ended on the exact point, and an arc nobody walked is walked, past
+  the seam if it goes on there. Surfaces that touch and part, or touch along a line, are
+  left as they were. IntImp_ZerParFunc refuses a parameter that has run away. Which arc a
+  line comes in on is read off its points clear of the crossing: one that lies on it is
+  1e-17 mm away, in a direction that is rounding.
+
+  A closed line that crosses the seams of both surfaces is walked a piece at a time, and
+  the piece between two seams that lie close together was never walked: a mound on a
+  hill lost 0.25 mm of a 69 mm loop, and the union came back uncut. A line that ends on
+  a seam where no other line begins is now walked on from the far side.
+
+Measured
+  Pairs of equal ellipsoids against the exact volume, to 2e-5. Side by side as leaves
+  about one point: 364 of 365, where 10 of the first 54 were right before. With the seam
+  and poles laid five ways, a third of them turned about their middle: 419 of 420, where
+  155 were. Sizes that differ by 1e-9 to 0.1: 168 of 168, unchanged from 1e-5 up. Of the
+  two left, one has tips that overlap by 0.001 mm3 and no walk starts there, and one has
+  every arc and is lost by the builder. Turned about their middle, a pole on a pole: 400
+  of 400. A mound on a hill, one squashed sphere on another with their seams within a
+  millimetre: 120 of 120, where 108 were.
+
+  The same with -ffp-contract=off, which is how x86-64 counts. While the way a line comes
+  in was read off its nearest point, four pairs more were lost there and none on a Mac.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKGeomAlgo/IntImp/IntImp_ZerParFunc.gxx	2026-12-30 18:21:03
++++ b/src/ModelingAlgorithms/TKGeomAlgo/IntImp/IntImp_ZerParFunc.gxx	2026-12-30 18:22:53
+@@ -162,6 +162,13 @@
+ 
+ bool IntImp_ZerParFunc::Values(const math_Vector& X, math_Vector& F, math_Matrix& D)
+ {
++  // Where a surface closes to a point a step across it has no length to divide by, and runs away.
++  const double aFarAway = 1.e10;
++  if (!(std::abs(paramConst) < aFarAway && std::abs(X(1)) < aFarAway && std::abs(X(2)) < aFarAway
++        && std::abs(X(3)) < aFarAway))
++  {
++    return false;
++  }
+ 
+   switch (chxIso)
+   {
+--- a/src/ModelingAlgorithms/TKGeomAlgo/IntPatch/IntPatch_Intersection.cxx	2026-12-30 18:10:42
++++ b/src/ModelingAlgorithms/TKGeomAlgo/IntPatch/IntPatch_Intersection.cxx	2026-12-31 01:14:13
+@@ -12,6 +12,7 @@
+ // Alternatively, this file may be used under the terms of Open CASCADE
+ // commercial license or contractual agreement.
+ 
++#include <algorithm>
+ #include <cstdio>
+ #include <IntPatch_Intersection.hxx>
+ 
+@@ -23,7 +24,14 @@
+ #include <IntPatch_ImpImpIntersection.hxx>
+ #include <IntPatch_ImpPrmIntersection.hxx>
+ #include <IntPatch_PrmPrmIntersection.hxx>
++#include <IntPatch_RstInt.hxx>
++#include <gp_Ax2.hxx>
+ #include <IntPatch_WLineTool.hxx>
++#include <IntSurf_LineOn2S.hxx>
++#include <IntWalk_PWalking.hxx>
++#include <NCollection_DynamicArray.hxx>
++#include <math_Gauss.hxx>
++#include <math_Matrix.hxx>
+ 
+ #include <ProjLib_ProjectOnPlane.hxx>
+ #include <Geom_Plane.hxx>
+@@ -1655,7 +1663,1094 @@
+ }
+ 
+ //=================================================================================================
++// Two surfaces that touch at a point where their intersection crosses itself: four arcs meet
++// there, and a walk along any of them stops short of the point, runs through it, or misses an arc.
++//=================================================================================================
+ 
++namespace
++{
++//! A surface near one of its points: its tangent plane, how it curves, and where a direction leads.
++class LocalSurface
++{
++public:
++  //! At a parameter where the surface is regular.
++  bool SetRegular(const Adaptor3d_Surface& theS, const double theU, const double theV)
++  {
++    myS    = &theS;
++    myPole = 0;
++    myU    = theU;
++    myV    = theV;
++    theS.D2(theU, theV, myP, myDU, myDV, myDUU, myDVV, myDUV);
++    const gp_Vec aN     = myDU.Crossed(myDV);
++    const double aSizeU = myDU.Magnitude(), aSizeV = myDV.Magnitude();
++    // Beside a pole one derivative vanishes and the parameters say nothing about the direction.
++    if (aN.Magnitude() <= 1.e-6 * aSizeU * aSizeV
++        || aSizeU * Span(true) <= 1.e-6 * aSizeV * Span(false)
++        || aSizeV * Span(false) <= 1.e-6 * aSizeU * Span(true))
++    {
++      return false;
++    }
++    myN = gp_Dir(aN);
++    return true;
++  }
++
++  //! At a pole: the side of the domain that is one point. theSide 1, 2: first, last V; 3, 4: U.
++  //! False when that side is no point, or the surface has no tangent plane there.
++  bool SetPole(const Adaptor3d_Surface& theS, const int theSide)
++  {
++    myS    = &theS;
++    myPole = theSide;
++    if (Precision::IsInfinite(Around(0.)) || Precision::IsInfinite(Around(1.))
++        || Precision::IsInfinite(Side()))
++    {
++      return false;
++    }
++    gp_Vec aT[3], aC;
++    for (int i = 0; i < 3; ++i)
++    {
++      gp_Pnt aP;
++      gp_Vec anAcross;
++      Meridian(Around(0.07 + 0.29 * i), aP, aT[i], aC, anAcross);
++      if (aT[i].Magnitude() <= gp::Resolution()
++          || anAcross.Magnitude() * Span(!IsAroundU()) > 1.e-9 * aT[i].Magnitude() * Span(IsAroundU())
++          || (i > 0 && aP.Distance(myP) > Precision::Confusion()))
++      {
++        return false;
++      }
++      myP = aP;
++    }
++    const gp_Vec aN = aT[0].Crossed(aT[1]);
++    if (aN.Magnitude() <= 1.e-3 * aT[0].Magnitude() * aT[1].Magnitude()
++        || std::abs(aN.Dot(aT[2])) > 1.e-6 * aN.Magnitude() * aT[2].Magnitude())
++    {
++      return false;
++    }
++    myN = gp_Dir(aN);
++    return true;
++  }
++
++  const gp_Pnt& Point() const { return myP; }
++
++  const gp_Dir& Normal() const { return myN; }
++
++  //! How far the surface rises over the plane of theE along theN, as a quadratic form of theE.
++  bool Curvature(const gp_Dir& theN, const gp_Dir theE[2], double theQ[3]) const
++  {
++    if (myPole == 0)
++    {
++      double aUV[2][2];
++      for (int k = 0; k < 2; ++k)
++      {
++        Resolve(gp_Vec(theE[k]), aUV[k][0], aUV[k][1]);
++      }
++      const gp_Vec aN(theN);
++      const double aL = aN.Dot(myDUU), aM = aN.Dot(myDUV), aNN = aN.Dot(myDVV);
++      auto         aForm = [&](const int i, const int j) {
++        return aL * aUV[i][0] * aUV[j][0] + aM * (aUV[i][0] * aUV[j][1] + aUV[i][1] * aUV[j][0])
++               + aNN * aUV[i][1] * aUV[j][1];
++      };
++      theQ[0] = aForm(0, 0);
++      theQ[1] = aForm(0, 1);
++      theQ[2] = aForm(1, 1);
++      return true;
++    }
++    // Every meridian through the pole gives the curvature of its own direction.
++    math_Matrix aM(1, 3, 1, 3);
++    math_Vector aB(1, 3), aX(1, 3);
++    double      aLast[4] = {};
++    for (int i = 0; i < 4; ++i)
++    {
++      gp_Pnt aP;
++      gp_Vec aT, aC, anAcross;
++      Meridian(Around(0.07 + 0.13 * i), aP, aT, aC, anAcross);
++      const double aSize = aT.Magnitude();
++      const double x = aT.Dot(gp_Vec(theE[0])) / aSize, y = aT.Dot(gp_Vec(theE[1])) / aSize;
++      const double aRow[4] = {x * x, 2. * x * y, y * y, aC.Dot(gp_Vec(theN)) / (aSize * aSize)};
++      for (int j = 0; j < 4; ++j)
++      {
++        if (i == 3)
++        {
++          aLast[j] = aRow[j];
++        }
++        else if (j == 3)
++        {
++          aB(i + 1) = aRow[j];
++        }
++        else
++        {
++          aM(i + 1, j + 1) = aRow[j];
++        }
++      }
++    }
++    math_Gauss aSolver(aM, 1.e-12);
++    if (!aSolver.IsDone())
++    {
++      return false;
++    }
++    aSolver.Solve(aB, aX);
++    const double aCheck = aLast[0] * aX(1) + aLast[1] * aX(2) + aLast[2] * aX(3);
++    if (std::abs(aCheck - aLast[3]) > 1.e-4 * (std::abs(aX(1)) + std::abs(aX(3)) + std::abs(aX(2))))
++    {
++      return false; // not one curvature for every direction: the surface is only tangent here
++    }
++    for (int j = 0; j < 3; ++j)
++    {
++      theQ[j] = aX(j + 1);
++    }
++    return true;
++  }
++
++  //! The parameters a step theStep long along theDir leads to.
++  bool Along(const gp_Dir& theDir, const double theStep, double& theU, double& theV) const
++  {
++    if (myPole == 0)
++    {
++      double aDU, aDV;
++      Resolve(gp_Vec(theDir), aDU, aDV);
++      theU = myU + theStep * aDU;
++      theV = myV + theStep * aDV;
++      return true;
++    }
++    gp_Pnt       aP;
++    gp_Vec       aT, aC, anAcross;
++    auto         aTurn = [&](const double theW) {
++      Meridian(theW, aP, aT, aC, anAcross);
++      return aT.Crossed(gp_Vec(theDir)).Dot(gp_Vec(myN)) / aT.Magnitude();
++    };
++    const int aNb   = 24;
++    double    aLow  = Around(0.);
++    double    aFLow = aTurn(aLow);
++    for (int i = 1; i <= aNb; ++i)
++    {
++      double aHigh  = Around(double(i) / aNb);
++      double aFHigh = aTurn(aHigh);
++      if ((aFLow <= 0.) != (aFHigh <= 0.) || std::abs(aFLow) <= 1.e-12)
++      {
++        double a = aLow, b = aHigh;
++        for (int k = 0; k < 60; ++k)
++        {
++          const double aMid = 0.5 * (a + b);
++          ((aTurn(aMid) <= 0.) == (aFLow <= 0.) ? a : b) = aMid;
++        }
++        const double aW = std::abs(aFLow) <= 1.e-12 ? aLow : 0.5 * (a + b);
++        aTurn(aW);
++        if (aT.Dot(gp_Vec(theDir)) > 0.)
++        {
++          const double aFixed = Side() + (IsFirst() ? 1. : -1.) * theStep / aT.Magnitude();
++          theU                = IsAroundU() ? aW : aFixed;
++          theV                = IsAroundU() ? aFixed : aW;
++          return true;
++        }
++      }
++      aLow  = aHigh;
++      aFLow = aFHigh;
++    }
++    return false;
++  }
++
++private:
++  bool IsAroundU() const { return myPole <= 2; }
++
++  bool IsFirst() const { return myPole == 1 || myPole == 3; }
++
++  double Span(const bool theIsU) const
++  {
++    return theIsU ? myS->LastUParameter() - myS->FirstUParameter()
++                  : myS->LastVParameter() - myS->FirstVParameter();
++  }
++
++  double Around(const double thePart) const
++  {
++    return (IsAroundU() ? myS->FirstUParameter() : myS->FirstVParameter()) + thePart * Span(IsAroundU());
++  }
++
++  double Side() const
++  {
++    return IsAroundU() ? (IsFirst() ? myS->FirstVParameter() : myS->LastVParameter())
++                       : (IsFirst() ? myS->FirstUParameter() : myS->LastUParameter());
++  }
++
++  //! First and second derivative away from the pole, and the derivative around it.
++  void Meridian(const double theW, gp_Pnt& theP, gp_Vec& theT, gp_Vec& theC, gp_Vec& theAcross) const
++  {
++    gp_Vec aDU, aDV, aDUU, aDVV, aDUV;
++    myS->D2(IsAroundU() ? theW : Side(), IsAroundU() ? Side() : theW, theP, aDU, aDV, aDUU, aDVV, aDUV);
++    theT      = (IsAroundU() ? aDV : aDU) * (IsFirst() ? 1. : -1.);
++    theC      = IsAroundU() ? aDVV : aDUU;
++    theAcross = IsAroundU() ? aDU : aDV;
++  }
++
++  void Resolve(const gp_Vec& theDir, double& theDU, double& theDV) const
++  {
++    const double aE = myDU.Dot(myDU), aF = myDU.Dot(myDV), aG = myDV.Dot(myDV);
++    const double aDet = aE * aG - aF * aF, aA = theDir.Dot(myDU), aB = theDir.Dot(myDV);
++    theDU = (aA * aG - aB * aF) / aDet;
++    theDV = (aB * aE - aA * aF) / aDet;
++  }
++
++private:
++  const Adaptor3d_Surface* myS    = nullptr;
++  int                      myPole = 0;
++  double                   myU = 0., myV = 0.;
++  gp_Pnt                   myP;
++  gp_Dir                   myN;
++  gp_Vec                   myDU, myDV, myDUU, myDVV, myDUV;
++};
++
++//! A point where the surfaces are tangent and their intersection crosses itself.
++struct SelfCrossing
++{
++  gp_Pnt          Where;
++  IntSurf_PntOn2S Point[4];  //!< the point as each arc reaches it: a pole has a parameter per direction
++  LocalSurface    L1, L2;
++  gp_Dir          Branch[4]; //!< directions in which the four arcs leave the point
++  int             Arc[4] = {-1, -1, -1, -1}; //!< the arc kept along each branch, or -1
++  double          Bend     = 0.; //!< how fast the surfaces part, 1/length
++};
++
++using SeqOfPnts = NCollection_DynamicArray<IntSurf_PntOn2S>;
++
++//! Sine of the angle between the normals at a point of the line; 1 where one is not defined.
++double NormalSine(const Adaptor3d_Surface& theS1,
++                  const Adaptor3d_Surface& theS2,
++                  const IntSurf_PntOn2S&   theP)
++{
++  double u1, v1, u2, v2;
++  theP.Parameters(u1, v1, u2, v2);
++  gp_Pnt aP;
++  gp_Vec aDU1, aDV1, aDU2, aDV2;
++  theS1.D1(u1, v1, aP, aDU1, aDV1);
++  theS2.D1(u2, v2, aP, aDU2, aDV2);
++  const gp_Vec aN1 = aDU1.Crossed(aDV1), aN2 = aDU2.Crossed(aDV2);
++  const double aM = aN1.Magnitude() * aN2.Magnitude();
++  return aM > gp::Resolution() ? aN1.Crossed(aN2).Magnitude() / aM : 1.;
++}
++
++//! The four arcs that meet where two surfaces have one tangent plane, if arcs cross there.
++bool Classify(const LocalSurface& theL1,
++              const LocalSurface& theL2,
++              const double        theTol,
++              SelfCrossing&       theCrossing)
++{
++  const gp_Dir& aN = theL1.Normal();
++  if (theL1.Point().Distance(theL2.Point()) > theTol || gp_Vec(aN).Crossed(gp_Vec(theL2.Normal())).Magnitude() > 1.e-5)
++  {
++    return false;
++  }
++  const gp_Ax2 anAxes(theL1.Point(), aN);
++  const gp_Dir aE[2] = {anAxes.XDirection(), anAxes.YDirection()};
++  double       aQ1[3], aQ2[3];
++  if (!theL1.Curvature(aN, aE, aQ1) || !theL2.Curvature(aN, aE, aQ2))
++  {
++    return false;
++  }
++  // The surfaces part as this form of the direction; where it is zero an arc leaves the point.
++  const double a11 = aQ1[0] - aQ2[0], a12 = aQ1[1] - aQ2[1], a22 = aQ1[2] - aQ2[2];
++  const double aMean = 0.5 * (a11 + a22), aHalf = 0.5 * (a11 - a22);
++  const double aSwing = std::sqrt(aHalf * aHalf + a12 * a12);
++  if (aSwing <= 1.e-6 || std::abs(aMean) >= 0.9999 * aSwing)
++  {
++    return false; // the surfaces touch and part, or touch along a line
++  }
++  const double aPhase = std::atan2(a12, aHalf), anOpen = std::acos(-aMean / aSwing);
++  for (int k = 0; k < 2; ++k)
++  {
++    const double anAngle = 0.5 * (k == 0 ? aPhase + anOpen : aPhase - anOpen);
++    const gp_Vec aDir    = gp_Vec(aE[0]) * std::cos(anAngle) + gp_Vec(aE[1]) * std::sin(anAngle);
++    theCrossing.Branch[k]     = gp_Dir(aDir);
++    theCrossing.Branch[k + 2] = gp_Dir(aDir.Reversed());
++  }
++  theCrossing.Bend  = aSwing;
++  theCrossing.Where = gp_Pnt(0.5 * (theL1.Point().XYZ() + theL2.Point().XYZ()));
++  theCrossing.L1    = theL1;
++  theCrossing.L2    = theL2;
++  for (int b = 0; b < 4; ++b)
++  {
++    double u1, v1, u2, v2;
++    if (!theL1.Along(theCrossing.Branch[b], 0., u1, v1) || !theL2.Along(theCrossing.Branch[b], 0., u2, v2))
++    {
++      return false;
++    }
++    theCrossing.Point[b].SetValue(theCrossing.Where, u1, v1, u2, v2);
++  }
++  return true;
++}
++
++//! Brings a parameter that left the domain by going round back into it. False when it left otherwise.
++bool BringIn(const Adaptor3d_Surface& theS, double& theU, double& theV)
++{
++  auto aFit = [](double& theX, const double theLow, const double theHigh, const bool isRound, const double thePeriod) {
++    if (isRound && theX < theLow)
++    {
++      theX += thePeriod;
++    }
++    if (isRound && theX > theHigh)
++    {
++      theX -= thePeriod;
++    }
++    if (theX < theLow - Precision::PConfusion() || theX > theHigh + Precision::PConfusion())
++    {
++      return false;
++    }
++    theX = std::min(std::max(theX, theLow), theHigh);
++    return true;
++  };
++  const bool isU = theS.IsUPeriodic(), isV = theS.IsVPeriodic();
++  return aFit(theU, theS.FirstUParameter(), theS.LastUParameter(), isU, isU ? theS.UPeriod() : 0.)
++         && aFit(theV, theS.FirstVParameter(), theS.LastVParameter(), isV, isV ? theS.VPeriod() : 0.);
++}
++
++//! The self-crossing nearest to theNear: Newton on "one point, one tangent plane".
++bool FindSelfCrossing(const Adaptor3d_Surface& theS1,
++                      const Adaptor3d_Surface& theS2,
++                      const IntSurf_PntOn2S&   theNear,
++                      const double             theTol,
++                      SelfCrossing&            theCrossing)
++{
++  double x[4];
++  theNear.Parameters(x[0], x[1], x[2], x[3]);
++  gp_Pnt aP1, aP2;
++  gp_Vec aU1, aV1, aUU1, aVV1, aUV1, aU2, aV2, aUU2, aVV2, aUV2, aN;
++  bool   isFound = false;
++  for (int anIter = 0; anIter < 20 && !isFound; ++anIter)
++  {
++    theS1.D2(x[0], x[1], aP1, aU1, aV1, aUU1, aVV1, aUV1);
++    theS2.D2(x[2], x[3], aP2, aU2, aV2, aUU2, aVV2, aUV2);
++    aN                 = aU1.Crossed(aV1);
++    const double aNMag = aN.Magnitude();
++    if (aNMag <= 1.e-9 * aU1.Magnitude() * aV1.Magnitude() || aNMag <= gp::Resolution())
++    {
++      return false;
++    }
++    aN /= aNMag;
++    gp_Vec aNu = (aUU1.Crossed(aV1) + aU1.Crossed(aUV1)) / aNMag;
++    gp_Vec aNv = (aUV1.Crossed(aV1) + aU1.Crossed(aVV1)) / aNMag;
++    aNu -= aN * aN.Dot(aNu);
++    aNv -= aN * aN.Dot(aNv);
++
++    const gp_Vec aGap(aP2, aP1);
++    const double aF[5]    = {aGap.X(), aGap.Y(), aGap.Z(), aN.Dot(aU2), aN.Dot(aV2)};
++    const double aJ[5][4] = {{aU1.X(), aV1.X(), -aU2.X(), -aV2.X()},
++                             {aU1.Y(), aV1.Y(), -aU2.Y(), -aV2.Y()},
++                             {aU1.Z(), aV1.Z(), -aU2.Z(), -aV2.Z()},
++                             {aNu.Dot(aU2), aNv.Dot(aU2), aN.Dot(aUU2), aN.Dot(aUV2)},
++                             {aNu.Dot(aV2), aNv.Dot(aV2), aN.Dot(aUV2), aN.Dot(aVV2)}};
++    math_Matrix  aM(1, 4, 1, 4);
++    math_Vector  aB(1, 4), aStep(1, 4);
++    for (int i = 0; i < 4; ++i)
++    {
++      double aSum = 0.;
++      for (int k = 0; k < 5; ++k)
++      {
++        aSum -= aJ[k][i] * aF[k];
++      }
++      aB(i + 1) = aSum;
++      for (int j = 0; j < 4; ++j)
++      {
++        double aProd = 0.;
++        for (int k = 0; k < 5; ++k)
++        {
++          aProd += aJ[k][i] * aJ[k][j];
++        }
++        aM(i + 1, j + 1) = aProd;
++      }
++    }
++    math_Gauss aSolver(aM, 1.e-20);
++    if (!aSolver.IsDone())
++    {
++      return false;
++    }
++    aSolver.Solve(aB, aStep);
++    for (int i = 0; i < 4; ++i)
++    {
++      x[i] += aStep(i + 1);
++    }
++    if (!BringIn(theS1, x[0], x[1]) || !BringIn(theS2, x[2], x[3]))
++    {
++      return false;
++    }
++    isFound = (aU1 * aStep(1) + aV1 * aStep(2)).Magnitude() < 1.e-3 * theTol;
++  }
++  LocalSurface aL1, aL2;
++  return isFound && aL1.SetRegular(theS1, x[0], x[1]) && aL2.SetRegular(theS2, x[2], x[3])
++         && Classify(aL1, aL2, theTol, theCrossing);
++}
++
++//! The surface at the point theP of it nearest to the parameters given.
++bool ProjectOn(const Adaptor3d_Surface& theS, const gp_Pnt& theP, double theU, double theV, const double theTol, LocalSurface& theL)
++{
++  for (int anIter = 0; anIter < 15; ++anIter)
++  {
++    gp_Pnt aP;
++    gp_Vec aDU, aDV;
++    theS.D1(theU, theV, aP, aDU, aDV);
++    const double aE = aDU.Dot(aDU), aF = aDU.Dot(aDV), aG = aDV.Dot(aDV), aDet = aE * aG - aF * aF;
++    if (aDet <= 1.e-12 * aE * aG || aDet <= gp::Resolution())
++    {
++      return false;
++    }
++    const gp_Vec aGap(aP, theP);
++    const double aA = aGap.Dot(aDU), aB = aGap.Dot(aDV);
++    const double aStepU = (aA * aG - aB * aF) / aDet, aStepV = (aB * aE - aA * aF) / aDet;
++    theU += aStepU;
++    theV += aStepV;
++    if (!BringIn(theS, theU, theV))
++    {
++      return false;
++    }
++    if ((aDU * aStepU + aDV * aStepV).Magnitude() < 1.e-3 * theTol)
++    {
++      return theL.SetRegular(theS, theU, theV) && theL.Point().Distance(theP) <= theTol;
++    }
++  }
++  return false;
++}
++
++//! Splits and completes the walked lines at the points where the intersection crosses itself.
++class SelfCrossingTool
++{
++public:
++  SelfCrossingTool(const occ::handle<Adaptor3d_Surface>&   theS1,
++                   const occ::handle<Adaptor3d_TopolTool>& theD1,
++                   const occ::handle<Adaptor3d_Surface>&   theS2,
++                   const occ::handle<Adaptor3d_TopolTool>& theD2,
++                   const double                            theTolTang,
++                   const double                            theEpsilon,
++                   const double                            theDeflection,
++                   const double                            theIncrement)
++      : myS1(theS1),
++        myS2(theS2),
++        myD1(theD1),
++        myD2(theD2),
++        myTol(theTolTang),
++        myEpsilon(theEpsilon),
++        myDeflection(theDeflection),
++        myIncrement(theIncrement)
++  {
++  }
++
++  void Perform(NCollection_Sequence<occ::handle<IntPatch_Line>>& theLines)
++  {
++    for (int k = 0; k < 2; ++k)
++    {
++      for (int aSide = 1; aSide <= 4; ++aSide)
++      {
++        LocalSurface aPole;
++        if (aPole.SetPole(k == 0 ? *myS1 : *myS2, aSide))
++        {
++          myPoles[k].Append(aPole);
++        }
++      }
++    }
++    for (const LocalSurface& aPole1 : myPoles[0])
++    {
++      for (const LocalSurface& aPole2 : myPoles[1])
++      {
++        SelfCrossing aCrossing;
++        if (Classify(aPole1, aPole2, myTol, aCrossing))
++        {
++          Register(aCrossing);
++        }
++      }
++    }
++    NCollection_Sequence<occ::handle<IntPatch_Line>> aKept, aSpent;
++    bool                                             isAny = false;
++    for (int i = 1; i <= theLines.Length(); ++i)
++    {
++      occ::handle<IntPatch_WLine> aWLine = occ::down_cast<IntPatch_WLine>(theLines(i));
++      if (aWLine.IsNull() || aWLine->NbPnts() < 3)
++      {
++        aKept.Append(theLines(i));
++        continue;
++      }
++      SeqOfPnts aPnts;
++      for (int k = 1; k <= aWLine->NbPnts(); ++k)
++      {
++        aPnts.Append(aWLine->Point(k));
++      }
++      if (Take(aPnts))
++      {
++        isAny = true;
++        if (!myIsCarriedOn)
++        {
++          aSpent.Append(theLines(i));
++        }
++      }
++      else
++      {
++        aKept.Append(theLines(i));
++      }
++    }
++    // Walk the arcs nothing has walked yet. An arc may lead to a crossing not seen before.
++    for (int c = 0; c < myCrossings.Length() && c < 64; ++c)
++    {
++      for (int b = 0; b < 4; ++b)
++      {
++        // A start too near the point is as badly placed as the point; one too far may be on another arc.
++        for (const double aStep : {0.05, 0.15, 0.4, 0.015})
++        {
++          if (myCrossings(c).Arc[b] < 0)
++          {
++            Walk(myCrossings(c), b, aStep);
++          }
++        }
++      }
++    }
++    // A line too short to leave an arc is needed only where the arcs did not all come to be walked.
++    bool isWhole = true;
++    for (const SelfCrossing& aCrossing : myCrossings)
++    {
++      isWhole = isWhole && *std::min_element(aCrossing.Arc, aCrossing.Arc + 4) >= 0;
++    }
++    if (!isWhole)
++    {
++      aKept.Append(aSpent);
++    }
++    // A line that ends on a seam goes on from its other side, on a line of its own.
++    for (int i = 1; i <= aKept.Length(); ++i)
++    {
++      GoOnPastSeam(aKept(i), aKept);
++    }
++    for (int i = 0; i < myArcs.Length() && i < 64; ++i)
++    {
++      GoOnPastSeam(myArcs(i).Line, aKept);
++    }
++    if (!isAny && myArcs.IsEmpty())
++    {
++      return;
++    }
++    theLines.Clear();
++    theLines.Append(aKept);
++    for (int i = 0; i < myArcs.Length(); ++i)
++    {
++      if (!myArcs(i).Line.IsNull())
++      {
++        theLines.Append(myArcs(i).Line);
++      }
++    }
++  }
++
++private:
++  struct Walked
++  {
++    occ::handle<IntPatch_Line> Line;
++    bool                       IsWhole; //!< a crossing at both ends
++  };
++
++  //! Cuts a walked line at its self-crossings and keeps the arcs. False when it has none.
++  bool Take(const SeqOfPnts& thePnts)
++  {
++    const int                  aNb = thePnts.Length();
++    NCollection_Array1<double> aSine(0, aNb - 1);
++    for (int i = 0; i < aNb; ++i)
++    {
++      aSine(i) = NormalSine(*myS1, *myS2, thePnts(i));
++    }
++    FindPoleCrossings(thePnts);
++    struct Cut
++    {
++      int Before; //!< last point kept before the crossing
++      int After;  //!< first point kept after it
++      int Index;
++    };
++
++    NCollection_DynamicArray<Cut> aCuts;
++    auto aDistance = [&](const int i, const gp_Pnt& theP) { return thePnts(i).Value().Distance(theP); };
++    for (int i = 0; i < aNb; ++i)
++    {
++      const bool isEnd = i == 0 || i == aNb - 1;
++      double     aStep = 0.;
++      if (i > 0)
++      {
++        aStep = aDistance(i - 1, thePnts(i).Value());
++      }
++      if (i < aNb - 1)
++      {
++        aStep = std::max(aStep, aDistance(i + 1, thePnts(i).Value()));
++      }
++      auto isNear = [&](const SelfCrossing& theCrossing) {
++        const double aReach = 0.05 / theCrossing.Bend, aFar = aDistance(i, theCrossing.Where);
++        // On a thin body the crossing on the other side is as near, and is straight across it.
++        const gp_Vec anOffset(theCrossing.Where, thePnts(i).Value());
++        return aFar <= (isEnd ? aReach : std::max(aReach, aStep))
++               && std::abs(anOffset.Dot(gp_Vec(theCrossing.L1.Normal()))) <= 0.5 * aFar + myTol;
++      };
++      // The one this point leads to is looked for first: a known one may be a neighbour.
++      int anIndex = -1;
++      if (aSine(i) <= (isEnd ? 0.05 : 0.3) && (i == 0 || aSine(i) <= aSine(i - 1))
++          && (i == aNb - 1 || aSine(i) < aSine(i + 1)))
++      {
++        SelfCrossing aCrossing;
++        if (FindSelfCrossing(*myS1, *myS2, thePnts(i), myTol, aCrossing) && isNear(aCrossing))
++        {
++          anIndex = Register(aCrossing);
++        }
++      }
++      for (int c = 0; c < myCrossings.Length(); ++c)
++      {
++        const gp_Pnt& aP = myCrossings(c).Where;
++        if (isNear(myCrossings(c)) && (i == 0 || aDistance(i, aP) <= aDistance(i - 1, aP))
++            && (i == aNb - 1 || aDistance(i, aP) < aDistance(i + 1, aP))
++            && (anIndex < 0 || aDistance(i, aP) < aDistance(i, myCrossings(anIndex).Where)))
++        {
++          anIndex = c;
++        }
++      }
++      if (anIndex < 0)
++      {
++        continue;
++      }
++      const gp_Pnt& aP = myCrossings(anIndex).Where;
++      // Points this near are placed by a nearly singular system, so the exact one replaces them.
++      const double aClear  = 0.005 / myCrossings(anIndex).Bend;
++      const double aLength = std::max(aDistance(0, aP), aDistance(aNb - 1, aP));
++      // Where the line comes from and goes: a point on the crossing itself has only noise for a direction.
++      int aFrom = i, aTo = i;
++      while (aFrom > 0 && aDistance(aFrom, aP) < aClear)
++      {
++        --aFrom;
++      }
++      while (aTo < aNb - 1 && aDistance(aTo, aP) < aClear)
++      {
++        ++aTo;
++      }
++      // A line that ends on the seam is whole: the way on to the crossing is another line.
++      const IntSurf_PntOn2S& anInner = thePnts(i == 0 ? aTo : aFrom);
++      if (isEnd && IsAcrossSeam(anIndex, BranchOf(anIndex, anInner.Value()), anInner))
++      {
++        continue;
++      }
++      const gp_Vec anAlong(i == 0 ? aP : thePnts(std::min(aFrom, i - 1)).Value(),
++                           i == aNb - 1 ? aP : thePnts(std::max(aTo, i + 1)).Value());
++      Cut          aCut{i, i, anIndex};
++      auto         aSpread = [&](const double theClear) {
++        aCut = Cut{i, i, anIndex};
++        while (aCut.Before >= 0
++               && (aDistance(aCut.Before, aP) < theClear
++                   || gp_Vec(aP, thePnts(aCut.Before).Value()).Dot(anAlong) > 0.))
++        {
++          --aCut.Before;
++        }
++        while (aCut.After < aNb
++               && (aDistance(aCut.After, aP) < theClear
++                   || gp_Vec(aP, thePnts(aCut.After).Value()).Dot(anAlong) < 0.))
++        {
++          ++aCut.After;
++        }
++      };
++      aSpread(aClear);
++      if (isEnd && aCut.Before < 1 && aCut.After > aNb - 2)
++      {
++        aSpread(std::min(aClear, 0.1 * aLength)); // a seam may leave no more than this of an arc
++      }
++      if (!aCuts.IsEmpty() && aCuts.Last().Index == aCut.Index && aCuts.Last().After >= aCut.Before)
++      {
++        continue;
++      }
++      aCuts.Append(aCut);
++    }
++    if (aCuts.IsEmpty())
++    {
++      return false;
++    }
++    myIsCarriedOn = false;
++    for (int k = 0; k <= aCuts.Length(); ++k)
++    {
++      const Cut* aFrom  = k > 0 ? &aCuts(k - 1) : nullptr;
++      const Cut* aTo    = k < aCuts.Length() ? &aCuts(k) : nullptr;
++      const int  aFirst = aFrom ? aFrom->After : 0;
++      const int  aLast  = aTo ? aTo->Before : aNb - 1;
++      if (aLast - aFirst < 1)
++      {
++        continue;
++      }
++      const int aB1 = aFrom ? BranchOf(aFrom->Index, thePnts(aFirst).Value()) : -1;
++      const int aB2 = aTo ? BranchOf(aTo->Index, thePnts(aLast).Value()) : -1;
++      // An arc walked twice is kept once: the walk that reached a crossing at both ends, if one did.
++      const int  anOld1  = aFrom ? myCrossings(aFrom->Index).Arc[aB1] : -1;
++      const int  anOld2  = aTo ? myCrossings(aTo->Index).Arc[aB2] : -1;
++      const bool isWhole = aFrom && aTo;
++      if ((anOld1 >= 0 && (!isWhole || myArcs(anOld1).IsWhole))
++          || (anOld2 >= 0 && (!isWhole || myArcs(anOld2).IsWhole)))
++      {
++        myIsCarriedOn = true;
++        continue;
++      }
++      occ::handle<IntSurf_LineOn2S> aLine = new IntSurf_LineOn2S();
++      if (aFrom)
++      {
++        aLine->Add(End(aFrom->Index, aB1, thePnts(aFirst)));
++      }
++      for (int i = aFirst; i <= aLast; ++i)
++      {
++        aLine->Add(thePnts(i));
++      }
++      if (aTo)
++      {
++        aLine->Add(End(aTo->Index, aB2, thePnts(aLast)));
++      }
++      if (!Keep(aLine, isWhole))
++      {
++        continue;
++      }
++      myIsCarriedOn = true;
++      for (const int anOld : {anOld1, anOld2})
++      {
++        if (anOld >= 0)
++        {
++          myArcs.ChangeValue(anOld).Line.Nullify();
++        }
++      }
++      if (aFrom)
++      {
++        myCrossings.ChangeValue(aFrom->Index).Arc[aB1] = myArcs.Length() - 1;
++      }
++      if (aTo)
++      {
++        myCrossings.ChangeValue(aTo->Index).Arc[aB2] = myArcs.Length() - 1;
++      }
++    }
++    return true;
++  }
++
++  //! A pole of one surface that lies on the other, looked for from the line's nearest point.
++  void FindPoleCrossings(const SeqOfPnts& thePnts)
++  {
++    for (int k = 0; k < 2; ++k)
++    {
++      for (const LocalSurface& aPole : myPoles[k])
++      {
++        int aNearest = 0;
++        for (int i = 1; i < thePnts.Length(); ++i)
++        {
++          if (thePnts(i).Value().SquareDistance(aPole.Point())
++              < thePnts(aNearest).Value().SquareDistance(aPole.Point()))
++          {
++            aNearest = i;
++          }
++        }
++        double u[2], v[2];
++        thePnts(aNearest).Parameters(u[0], v[0], u[1], v[1]);
++        LocalSurface anOther;
++        SelfCrossing aCrossing;
++        if (ProjectOn(k == 0 ? *myS2 : *myS1, aPole.Point(), u[1 - k], v[1 - k], myTol, anOther)
++            && Classify(k == 0 ? aPole : anOther, k == 0 ? anOther : aPole, myTol, aCrossing))
++        {
++          Register(aCrossing);
++        }
++      }
++    }
++  }
++
++  //! The crossing as the arc theBranch ends on it, on the side of the seam theNext is.
++  IntSurf_PntOn2S End(const int theIndex, const int theBranch, const IntSurf_PntOn2S& theNext) const
++  {
++    double x[4], y[4];
++    myCrossings(theIndex).Point[theBranch].Parameters(x[0], x[1], x[2], x[3]);
++    theNext.Parameters(y[0], y[1], y[2], y[3]);
++    auto aTurn = [](double& theX, const double theY, const bool isRound, const double thePeriod, const double theLow, const double theHigh) {
++      if (!isRound || std::abs(theX - theY) <= 0.5 * thePeriod)
++      {
++        return;
++      }
++      const double aTurned = theX + (theX < theY ? thePeriod : -thePeriod);
++      if (aTurned >= theLow - Precision::PConfusion() && aTurned <= theHigh + Precision::PConfusion())
++      {
++        theX = aTurned;
++      }
++    };
++    for (int k = 0; k < 2; ++k)
++    {
++      const Adaptor3d_Surface& aS  = k == 0 ? *myS1 : *myS2;
++      const bool               isU = aS.IsUPeriodic(), isV = aS.IsVPeriodic();
++      aTurn(x[2 * k], y[2 * k], isU, isU ? aS.UPeriod() : 0., aS.FirstUParameter(), aS.LastUParameter());
++      aTurn(x[2 * k + 1], y[2 * k + 1], isV, isV ? aS.VPeriod() : 0., aS.FirstVParameter(), aS.LastVParameter());
++    }
++    IntSurf_PntOn2S aPnt;
++    aPnt.SetValue(myCrossings(theIndex).Where, x[0], x[1], x[2], x[3]);
++    return aPnt;
++  }
++
++  bool IsAcrossSeam(const int theIndex, const int theBranch, const IntSurf_PntOn2S& theNext) const
++  {
++    double x[4], y[4];
++    End(theIndex, theBranch, theNext).Parameters(x[0], x[1], x[2], x[3]);
++    theNext.Parameters(y[0], y[1], y[2], y[3]);
++    return (myS1->IsUPeriodic() && std::abs(x[0] - y[0]) > 0.5 * myS1->UPeriod())
++           || (myS1->IsVPeriodic() && std::abs(x[1] - y[1]) > 0.5 * myS1->VPeriod())
++           || (myS2->IsUPeriodic() && std::abs(x[2] - y[2]) > 0.5 * myS2->UPeriod())
++           || (myS2->IsVPeriodic() && std::abs(x[3] - y[3]) > 0.5 * myS2->VPeriod());
++  }
++
++  int Register(const SelfCrossing& theCrossing)
++  {
++    for (int i = 0; i < myCrossings.Length(); ++i)
++    {
++      if (myCrossings(i).Where.Distance(theCrossing.Where) < 10. * myTol)
++      {
++        return i;
++      }
++    }
++    myCrossings.Append(theCrossing);
++    return myCrossings.Length() - 1;
++  }
++
++  int BranchOf(const int theIndex, const gp_Pnt& theP) const
++  {
++    const SelfCrossing& aCrossing = myCrossings(theIndex);
++    const gp_Vec        aDir(aCrossing.Where, theP);
++    int                 aBest = 0;
++    for (int b = 1; b < 4; ++b)
++    {
++      if (aDir.Dot(gp_Vec(aCrossing.Branch[b])) > aDir.Dot(gp_Vec(aCrossing.Branch[aBest])))
++      {
++        aBest = b;
++      }
++    }
++    return aBest;
++  }
++
++  void Walk(const SelfCrossing theCrossing, const int theBranch, const double theStep)
++  {
++    NCollection_Array1<double> aStart(1, 4);
++    auto isPlaced = [&](const double theLength, const bool isSeamAllowed) {
++      double x[4], y[4];
++      if (!theCrossing.L1.Along(theCrossing.Branch[theBranch], theLength, x[0], x[1])
++          || !theCrossing.L2.Along(theCrossing.Branch[theBranch], theLength, x[2], x[3]))
++      {
++        return false;
++      }
++      std::copy(x, x + 4, y);
++      if (!BringIn(*myS1, y[0], y[1]) || !BringIn(*myS2, y[2], y[3]))
++      {
++        return false;
++      }
++      bool isSame = true;
++      for (int i = 0; i < 4; ++i)
++      {
++        aStart(i + 1) = y[i];
++        isSame        = isSame && std::abs(x[i] - y[i]) <= Precision::PConfusion();
++      }
++      return isSame || isSeamAllowed;
++    };
++    // A start past the seam would walk another line, so it is brought nearer until it is not.
++    const double aLength = theStep / theCrossing.Bend;
++    bool         isOn    = false;
++    for (int k = 0; k < 7 && !isOn; ++k)
++    {
++      isOn = isPlaced(aLength / double(1 << k), false);
++    }
++    if (!isOn && !isPlaced(aLength, true))
++    {
++      return;
++    }
++    const SeqOfPnts aPnts = WalkFrom(aStart);
++    if (aPnts.Length() >= 3)
++    {
++      Take(aPnts);
++    }
++  }
++
++  SeqOfPnts WalkFrom(const NCollection_Array1<double>& theStart) const
++  {
++    SeqOfPnts        aPnts;
++    IntWalk_PWalking aWalker(myS1, myS2, myTol, myEpsilon, myDeflection, myIncrement);
++    aWalker.Perform(theStart,
++                    myS1->FirstUParameter(),
++                    myS1->FirstVParameter(),
++                    myS2->FirstUParameter(),
++                    myS2->FirstVParameter(),
++                    myS1->LastUParameter(),
++                    myS1->LastVParameter(),
++                    myS2->LastUParameter(),
++                    myS2->LastVParameter());
++    if (aWalker.IsDone() && aWalker.NbPoints() >= 3)
++    {
++      aWalker.PutToBoundary(myS1, myS2);
++      for (int i = 1; i <= aWalker.NbPoints(); ++i)
++      {
++        aPnts.Append(aWalker.Value(i));
++      }
++    }
++    return aPnts;
++  }
++
++  void GoOnPastSeam(const occ::handle<IntPatch_Line>                         theLine,
++                    const NCollection_Sequence<occ::handle<IntPatch_Line>>& theKept)
++  {
++    const occ::handle<IntPatch_WLine> aLine = occ::down_cast<IntPatch_WLine>(theLine);
++    if (!aLine.IsNull() && aLine->NbPnts() > 1)
++    {
++      GoOnPastSeam(aLine->Point(1), theKept);
++      GoOnPastSeam(aLine->Point(aLine->NbPnts()), theKept);
++    }
++  }
++
++  //! Walks on from an end that lies on a seam, unless a line already leaves from there.
++  void GoOnPastSeam(const IntSurf_PntOn2S&                                  theEnd,
++                    const NCollection_Sequence<occ::handle<IntPatch_Line>>& theKept)
++  {
++    double x[4];
++    theEnd.Parameters(x[0], x[1], x[2], x[3]);
++    const double aLow[4]    = {myS1->FirstUParameter(),
++                               myS1->FirstVParameter(),
++                               myS2->FirstUParameter(),
++                               myS2->FirstVParameter()};
++    const double aHigh[4]   = {myS1->LastUParameter(),
++                               myS1->LastVParameter(),
++                               myS2->LastUParameter(),
++                               myS2->LastVParameter()};
++    // A side of the domain is a seam where the domain goes all the way round.
++    const double aPeriod[4] = {myS1->IsUPeriodic() ? myS1->UPeriod() : 0.,
++                               myS1->IsVPeriodic() ? myS1->VPeriod() : 0.,
++                               myS2->IsUPeriodic() ? myS2->UPeriod() : 0.,
++                               myS2->IsVPeriodic() ? myS2->VPeriod() : 0.};
++    bool         isRound[4];
++    for (int i = 0; i < 4; ++i)
++    {
++      isRound[i] = aPeriod[i] > 0. && std::abs(aHigh[i] - aLow[i] - aPeriod[i]) <= Precision::PConfusion();
++    }
++    NCollection_Array1<double> aStart(1, 4);
++    bool                       isOnSeam = false;
++    for (int i = 0; i < 4; ++i)
++    {
++      aStart(i + 1) = x[i];
++      if (isRound[i] && std::abs(x[i] - aLow[i]) <= Precision::PConfusion())
++      {
++        aStart(i + 1) = aHigh[i];
++        isOnSeam      = true;
++      }
++      else if (isRound[i] && std::abs(x[i] - aHigh[i]) <= Precision::PConfusion())
++      {
++        aStart(i + 1) = aLow[i];
++        isOnSeam      = true;
++      }
++    }
++    if (!isOnSeam)
++    {
++      return;
++    }
++    const double aNear = 1.e3 * myTol;
++    for (int c = 0; c < myCrossings.Length(); ++c)
++    {
++      if (myCrossings(c).Where.Distance(theEnd.Value()) <= aNear)
++      {
++        return;
++      }
++    }
++    auto isFrom = [&](const occ::handle<IntPatch_Line>& theLine) {
++      const occ::handle<IntPatch_WLine> aLine = occ::down_cast<IntPatch_WLine>(theLine);
++      if (aLine.IsNull())
++      {
++        return false;
++      }
++      for (const int anIndex : {1, aLine->NbPnts()})
++      {
++        const IntSurf_PntOn2S& aP = aLine->Point(anIndex);
++        double                 y[4];
++        aP.Parameters(y[0], y[1], y[2], y[3]);
++        bool isOther = false;
++        for (int i = 0; i < 4; ++i)
++        {
++          isOther = isOther || (isRound[i] && std::abs(x[i] - y[i]) > 0.5 * (aHigh[i] - aLow[i]));
++        }
++        if (isOther && aP.Value().Distance(theEnd.Value()) <= aNear)
++        {
++          return true;
++        }
++      }
++      return false;
++    };
++    for (int i = 0; i < myArcs.Length(); ++i)
++    {
++      if (isFrom(myArcs(i).Line))
++      {
++        return;
++      }
++    }
++    for (int i = 1; i <= theKept.Length(); ++i)
++    {
++      if (isFrom(theKept(i)))
++      {
++        return;
++      }
++    }
++    const SeqOfPnts aPnts = WalkFrom(aStart);
++    if (aPnts.Length() < 3
++        || std::min(aPnts.First().Value().Distance(theEnd.Value()), aPnts.Last().Value().Distance(theEnd.Value()))
++             > aNear
++        || Take(aPnts))
++    {
++      return;
++    }
++    occ::handle<IntSurf_LineOn2S> aLine = new IntSurf_LineOn2S();
++    for (const IntSurf_PntOn2S& aP : aPnts)
++    {
++      aLine->Add(aP);
++    }
++    Keep(aLine, false);
++  }
++
++  bool Keep(const occ::handle<IntSurf_LineOn2S>& theLine, const bool theIsWhole)
++  {
++    const int              aNb  = theLine->NbPoints();
++    const int              aMid = std::max(1, aNb / 2);
++    const IntSurf_PntOn2S& aP   = theLine->Value(aMid);
++    const gp_Vec           aTangent(aP.Value(), theLine->Value(aMid + 1).Value());
++    double                 u1, v1, u2, v2;
++    aP.Parameters(u1, v1, u2, v2);
++    gp_Pnt aPnt;
++    gp_Vec aDU, aDV;
++    myS1->D1(u1, v1, aPnt, aDU, aDV);
++    const gp_Vec aN1 = aDU.Crossed(aDV);
++    myS2->D1(u2, v2, aPnt, aDU, aDV);
++    const gp_Vec                aN2    = aDU.Crossed(aDV);
++    const bool                  isOut  = aTangent.DotCross(aN2, aN1) >= 0.;
++    occ::handle<IntPatch_WLine> aWLine = new IntPatch_WLine(theLine,
++                                                            false,
++                                                            isOut ? IntSurf_Out : IntSurf_In,
++                                                            isOut ? IntSurf_In : IntSurf_Out);
++    aWLine->SetCreatingWayInfo(IntPatch_WLine::IntPatch_WLPrmPrm);
++    aWLine->EnablePurging(false);
++    IntPatch_RstInt::PutVertexOnLine(aWLine, myS1, myD1, myS2, true, myTol);
++    if (aWLine->NbPnts() < 2)
++    {
++      return false;
++    }
++    IntPatch_RstInt::PutVertexOnLine(aWLine, myS2, myD2, myS1, false, myTol);
++    if (aWLine->NbPnts() < 2)
++    {
++      return false;
++    }
++    if (aWLine->NbVertex() == 0)
++    {
++      for (const int anIndex : {1, aWLine->NbPnts()})
++      {
++        IntPatch_Point aVertex;
++        aWLine->Point(anIndex).Parameters(u1, v1, u2, v2);
++        aVertex.SetValue(aWLine->Point(anIndex).Value(), myTol, false);
++        aVertex.SetParameters(u1, v1, u2, v2);
++        aVertex.SetParameter(anIndex);
++        aWLine->AddVertex(aVertex);
++      }
++    }
++    myArcs.Append(Walked{aWLine, theIsWhole});
++    return true;
++  }
++
++private:
++  occ::handle<Adaptor3d_Surface>                   myS1, myS2;
++  occ::handle<Adaptor3d_TopolTool>                 myD1, myD2;
++  double                                           myTol, myEpsilon, myDeflection, myIncrement;
++  NCollection_DynamicArray<LocalSurface>           myPoles[2];
++  NCollection_DynamicArray<SelfCrossing>           myCrossings;
++  NCollection_DynamicArray<Walked>                 myArcs;
++  bool                                             myIsCarriedOn = false; //!< the last line cut left an arc
++};
++} // namespace
++
++//=================================================================================================
++
+ void IntPatch_Intersection::ParamParamPerfom(const occ::handle<Adaptor3d_Surface>&   theS1,
+                                              const occ::handle<Adaptor3d_TopolTool>& theD1,
+                                              const occ::handle<Adaptor3d_Surface>&   theS2,
+@@ -1763,13 +2858,20 @@
+       }
+     }
+ 
++    NCollection_Sequence<occ::handle<IntPatch_Line>> aWalked;
+     for (int i = 1; i <= interpp.NbLines(); i++)
+     {
+       if (interpp.Line(i)->ArcType() == IntPatch_Walking)
+       {
+-        slin.Append(interpp.Line(i));
++        aWalked.Append(interpp.Line(i));
+       }
+     }
++    if (!theD1->DomainIsInfinite() && !theD2->DomainIsInfinite())
++    {
++      SelfCrossingTool(theS1, theD1, theS2, theD2, TolTang, TolArc, myFleche, myUVMaxStep)
++        .Perform(aWalked);
++    }
++    slin.Append(aWalked);
+   }
+ }
+ 

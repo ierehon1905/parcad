@@ -162,7 +162,7 @@ so a boss standing off a part's +Y face drew at column 94 of 128 in the `left`
 view where it belongs at 34. Nothing had noticed, because a mirrored picture of
 a symmetric part is the same picture and every part in `examples/` is symmetric
 about at least one of these planes; an agent reading a side view of a *handed*
-part got the handedness backwards. docs/GOTCHAS.md has the fix and the pixels.
+part got the handedness backwards. docs/DEV_GOTCHAS.md has the fix and the pixels.
 
 ## 3. Point and ray probes — **DONE**, and moved onto the exact kernel
 
@@ -468,8 +468,14 @@ along a ray fired inward from the point.
   gets one row), then the tessellation's nodes — the first of those in each
   cell `spacing / √3` across, per face, so every point of every face is within
   the spacing of a sample on it (`sample_spacing_mm` in the reply). The
-  spacing is the finest, down to a hundredth of the diagonal, whose samples
-  fit `max_samples`. Each is evaluated on its face at the triangle's own
+  spacing is one for the whole part: the finest step of a ladder, each step 5 %
+  above the last, down to a hundredth of the diagonal, whose samples fit
+  `max_samples`. The ladder is for the worker's cache: a body's sweep is kept
+  across edits and can be read again only at its own spacing, and an edit to
+  one body rarely moves the part to another step. Sharing the samples out by
+  the body instead, so many each, kept every sweep but left a handle beside 12
+  washers so few that a smooth 3.2 mm waist in it was missed 12 times of 12.
+  Each is evaluated on its face at the triangle's own
   interpolated parameters, for the exact point and normal — the ball must be
   tangent to the surface, not to a chord. Until the thin-detect work the
   candidates were decimated with a stride, which left a screw thread's faces 8
@@ -852,7 +858,7 @@ stencil examples do by clearing the stencil between objects, and what the
 window's signed stencil count already gave it (two overlapping shells count
 ±2, not 0). And a parity is only as good as its count: a sample on a shared
 edge used to fall to neither triangle in f32, which drew a line down an M10
-bolt's cut face; GOTCHAS, "A section cap with a line through it".
+bolt's cut face; DEV_GOTCHAS, "A section cap with a line through it".
 
 **What is reported, because the failure is silent.** A plane clear of the
 material, or one this view looks *along*, produces a perfectly ordinary picture
@@ -1320,7 +1326,7 @@ whole 900-byte part sent as `script` instead of `{ project, edits }`, the
 behaviour §19's first table already recorded. `note()` was never called in
 any transcript of either round, so the sliver case measures the risk §2.6
 named only as an absence: no trial quoted a note, and the non-thinking arm's
-0.725 mm wall (NEXT.md, "Left from the engine wave", item 10) is the same
+0.725 mm wall (docs/NEXT.md, "Left from the engine wave") is the same
 wrong answer as before.
 
 Two regressions to read rather than count. The screen case's two LUCKY trials
@@ -1336,7 +1342,7 @@ paragraph on `checks` and reference bodies, and whether a longer description
 moves a deferred-tool client's first call is the unmeasured variable —
 docs/WRITING_FOR_MODELS.md, "What parcad measured".
 
-**The print-check round, 2026-09-21.** docs/NEXT.md's item 1 landed whole
+**The print-check round, 2026-09-21.** The check a model had to remember to ask for landed whole
 in four commits: `collisions` in every reply (what each cut took from the
 features it was not for), `print_check` beside the author's `checks` on every
 build with the door reading both slots through one `allow_failing`, overhang
@@ -1648,11 +1654,17 @@ carry the design (`checks.rs` in `parcad-core`, judged in `parcad-evaluation`):
   `role: "hole"` selects by — grouped by radius and axis line into one hole
   however many features cross it, each end then tested for material just
   past the outermost rim near the wall, so a counterbore reads as a blind
-  Ø11 above a through Ø6. Asked of the worker only when a part carries a
-  `holes` check, once for any number of them, so a part without one costs
-  nothing more. A hole with one circular rim, its other end on a slanted or
-  curved face, is found by it, and one whose both ends leave through such
-  faces has no rim: both are read off the hole's walls since §49.
+  Ø11 above a through Ø6, and a ball-nosed or drill-pointed floor, which
+  closes in from the wall past the rim, as a floor. Two rims that share no
+  wall are one hole only while a plug 1 % under its width goes from one to the
+  other without touching the part, by the kernel's own distance: before
+  2026-12-28 two blind holes from opposite ends read as one through hole, and
+  a right part was refused (`eval/cases/blind-holes-from-both-ends`). Asked of
+  the worker only when a part carries a `holes` check, once for any number of
+  them, so a part without one costs nothing more. A hole with one circular
+  rim, its other end on a slanted or curved face, is blind where that rim is
+  its floor, and a hole whose both ends leave through such faces has no rim:
+  where the rims do not say, the hole's walls do, since §54.
 - **`feature: { tag: "notch", size: [10, 8, 6], center: [0, 21, 0] }`**,
   read off `tag_extents`: the faces carrying the tag in the finished part,
   which for a cutter are the walls it cut.
@@ -1800,7 +1812,8 @@ reply's `worst_pose` is what both will read.
 ## 25. A reply that fits — parts in many bodies
 
 A reply the client hides does not exist for the model (§15, and
-docs/GOTCHAS.md, "A tool reply over 50,000 characters…"). `read_docs` was
+docs/DEV_GOTCHAS.md, "A tool reply over 50,000 characters
+reaches the model as a 2 KB preview"). `read_docs` was
 held to that in September; evaluate_part and edit_part were not, and a part
 in many bodies passed the limit by itself. The plant-shelves session
 (2026-11-08..11) lost 9 of 32 of those replies to "result (87,631
@@ -1911,7 +1924,7 @@ so the cut description lost neither the curve nor the framing rules.
 `between_bodies` too, unheld: a part of 20 printed bodies would send about
 27 KB of pairs. No open model was measured: opencode 2.0.29, the one client
 its free models answer, stalls before it starts any MCP server
-(docs/GOTCHAS.md). The real plant-shelves question — does every plant clear
+(docs/DEV_GOTCHAS.md). The real plant-shelves question — does every plant clear
 the shelf above — was not put to a model.
 
 ## 26. A flag a model is not asked about — the ceiling that reads as a bridge
@@ -1922,7 +1935,7 @@ bed, 226 mm² of it, cut through by slots. It was the fifth of five
 flags, behind four thin walls a 0.4 mm nozzle lays, described as "bridges
 14.79 mm", under a note that said a flagged part prints.
 
-Three things changed (docs/GOTCHAS.md, "A ceiling with a slot through it was
+Three things changed (docs/DEV_GOTCHAS.md, "A ceiling with a slot through it was
 reported as a bridge"). The kernel measures what of a ceiling no straight
 strand carries from wall to wall, the best of ninety directions; a ceiling
 that hangs is the first flag, named by the tag only its own faces carry; and
@@ -2835,8 +2848,7 @@ that is missing.
 A model making a four-colour keychain in ChatGPT drew 44 views of it in an
 hour, every one `front`, `back`, `iso` or `bottom`, and never saw the face its
 colours were on: `front` of a part lying flat is its 5 mm edge. A decal it had
-placed 10 mm past the outline went unseen (docs/NEXT.md, "A flat part in
-several colours, from a picture"). Since 2026-12-18 a view looking across a
+placed 10 mm past the outline went unseen. Since 2026-12-18 a view looking across a
 part whose thinnest extent is at most a fifth of the next carries `edge_on`:
 "this view sees only the 5 mm edge of a flat part 94 x 60 mm across; `top` or
 `bottom` sees its face" (`service::edge_on`). A section view never does.
@@ -2929,7 +2941,7 @@ change a day, and ChatGPT.
 ## 44. A script that does not build, answered instead of refused
 
 `evaluate_part` answered a script that does not build as a tool error, which a
-directory counts against the server (docs/GOTCHAS.md, "A script that does not
+directory counts against the server (docs/DEV_GOTCHAS.md, "A script that does not
 build is an answer"). Since 2026-12-21 it is an ordinary result, `{ built:
 false, error }`. The risk is a model reading an ordinary result as a build that
 went through, so the same prompts ran on both hosts the same day, Haiku 5.5 and
@@ -3191,8 +3203,172 @@ feather at a lobe. Two things the reply did not stop:
 - One trial told the user to slide the halves together along the body, where
   the sentence says one drops into the other along z.
 
+## 49. One whole part on the first page, and one place for what is said of it
 
-## 49. The hole nobody checked — "passed" says what it did not read
+A hosted server refused about one build in four, most often for `.rotate(0, 90, 0)`.
+The entry for `Shape.rotate` gives the right form, and 13 of 75 trials opened it:
+all 13 turned their shape right. Of the 40 that turned one without opening it,
+28 were refused. So the first page of `read_docs dsl` now carries a whole part,
+which turns a cylinder, picks edges, and states its brief and checks; and the
+brief is a key of what the part returns, beside `checks`. Saved parts that call
+`brief()` build as before.
+
+Three requests (a headphone peg, a ribbon spool, half a gate hinge), five models
+(Haiku 5.5, Sonnet 5.5 and 5.6, Opus 5.5 and 5.6), five trials each, thinking at
+the client's default: 75 trials a row. Run 2026-12-25.
+
+| first page | first build refused | builds refused | trials that turned wrong | calls | docs read |
+|---|---|---|---|---|---|
+| before | 35 | 47 of 164 | 28 | 9.2 | 5.5 |
+| with the whole part | 12 | 26 of 146 | 0 | 7.9 | 4.6 |
+| and `brief` a key | 9 | 22 of 145 | 0 | 7.4 | 4.1 |
+| and the wording below | 7 | 10 of 125 | 0 | 7.4 | 4.3 |
+
+The first row to the second is the finding. The rows after it are too close to
+rank by first builds: `brief` as a key is there for one form, not for a number.
+
+- **An example teaches its words as well as its form.** Its comment first said a
+  turned cylinder "lies along Y", and `holes: { along: "y" }`, in none of the 75
+  trials before, came in 9 of the next 150. It now says the axis is y, the
+  `evaluate_part` description shows `axis`, and the last 75 have none.
+- **What the first page answers is not looked up.** Docs calls fell by a sixth
+  to a quarter, so a refusal has to carry the line to write: `role: "outer"`,
+  `along`, and a `why` or `ignore` put inside its check now do.
+- `>Z or <Z` is not settled: 5, 1, 5 and 2 trials, and in the last row both are
+  Haiku, with the rule on the page.
+- The parts came out as right as before. The peg and the spool have one volume
+  each, reached in 47, 47, 48 and 46 of 50 trials; what fell is the calls spent.
+
+## 50. The bodies in a key of their own
+
+What a part returns mixed its bodies with `brief`, `checks` and `mechanism`, so
+each key added took a name from the bodies of saved parts. The form taught is
+now `return { bodies: { base, lid }, brief, checks }`; the mixed one builds the
+same graph, and no key added later is read in it.
+
+The three requests of §49 and a box with a separate lid, the same five models,
+five trials each. Run 2026-12-25.
+
+| form taught | trials | first build in the new form | refused for its form | first build refused |
+|---|---|---|---|---|
+| mixed, §49's last row | 75 | 0 | 0 | 7 |
+| mixed, the box and lid | 25 | 0 | 0 | 2 |
+| `bodies`, all four requests | 100 | 96 | 0 | 9 |
+| `bodies`, the box and lid, the intro below | 25 | 25 | 0 | 3 |
+
+- **Two forms in one short text become a third.** The four that mixed had read
+  only the server's instructions, which said `{ base, lid }` for several bodies
+  and, a sentence later, `{ bodies: { part }, checks }`. The instructions and
+  `evaluate_part` now show the one form.
+- The rest of the refusals are the ones §49 lists: edge queries, and a `why`
+  inside its check.
+
+## 51. A link nobody knew to ask for: offered with the first file
+
+`share_part` had no call in its first two days on the hosted server, while 23
+people saved a part on one of them. People work in their own chats, and nothing
+there said a part can have a public page. The first file exported of a saved
+part now carries `offer_a_link`, and the card in a chat has a Share icon.
+
+`eval/field/the-file-then-a-link.md`: the user asks only for the file. Run
+2026-12-28, 8000 tokens of thinking, a hosted server of its own per trial.
+
+| the reply carries | Haiku 5.5 | Sonnet 5.6 |
+|---|---|---|
+| no offer | 0/4 | 0/4 |
+| the offer last, "then offer the user, in one sentence" | 2/4 | not run |
+| the offer before `hand_over`, "end your reply by offering" | 8/10 | 4/4 |
+
+- **Three things to tell the user in one reply, and the last is dropped.** Its
+  place among the fields and a place named for it in the reply moved it.
+- One of the two Haiku trials without it asked how the file would travel and
+  wrote none, so there was nothing for the offer to come with.
+- No trial called `share_part` unasked, and `the-file-for-my-own-printer` stayed
+  4/4, so the offer does not turn a file into a page.
+
+**Not measured:** ChatGPT and claude.ai, and whether people say yes.
+
+## 52. A refusal is obeyed, wrong advice included: the loaf in slices
+
+Asked for a loaf, a small model describes it from the bed up, a width at each height,
+and writes that as a smooth `loft`. It bulges past its sections and is refused, and
+the refusal offered two ways on: a section more, or no `smooth`. Both keep the
+slices. All 25 loaves that met it took the second, so our own sentence made the round
+top into flat strips. The part it wanted is one slice seen from the end, extruded.
+
+The refusal now says so, with the finished `extrude` in the loft's own sizes
+(`crates/parcad-core/src/loft_advice.rs`). Haiku 4.5, 2026-12-31, the trials that met
+it, a round top judged from a render:
+
+| the refusal offers | loaf | treasure chest |
+|---|---|---|
+| a section more, or no `smooth` | 0/25 | 0/4 |
+| the slice, in words | 2/20 | not run |
+| the finished call | 11/15 | 6/11 |
+
+- **It measures before it offers.** Offered in every refusal, the call turned a boat
+  into a slab with no bow. Now the part has to lie, with every section straight across
+  at both ends. Of 6 boats and a vase that met it since, all kept their `loft`.
+- **The place matters more than the wording.** The same advice in the reference, in
+  `loft`'s own entry, in the tool descriptions or in the opening instructions moved 0
+  to 2 of 6. The entry is read for how to write a call already chosen.
+- **Look at the part, not only at the call.** Counted by the call alone, "in words"
+  read 10 of 20; the other 8 stood on end, had two humps or a crown of straight lines.
+
+**Not reached:** a script that never meets the refusal, 19 of 30 chests among them, and
+a detailed train carriage, which met it in none of 6. Haiku 5.5 drew the loaf right
+without it.
+
+## 53. Draw the outline where it stands: `extrude` on a plane
+
+`extrude` drew every outline flat and pushed it up z, so a gusset, a runner or a pocket
+in a side wall was drawn lying down and then turned into place, and small models turned
+it the wrong way. `on` names the plane instead: `extrude(outline, 6, { on: "YZ" })`.
+
+Four spellings were compared on 13 parts given by coordinates, written in one go and
+judged by the volume shared with the right part (2026-12-31):
+
+| the reference shows | GPT-6 Luna | Haiku 5.5 | Sonnet 5.6 |
+|---|---|---|---|
+| `.rotate()` after, as before | 39/78 | 64/65 | 65/65 |
+| `.in(frame().facing("front"))` | 26/78 | 64/65 | 65/65 |
+| `{ on: "front" }` | 39/78 | 65/65 | 65/65 |
+| `{ on: "XZ" }` | 58/78 | 63/65 | 65/65 |
+| the same, in the entry as it stands | 56/78 | 37/39 | 39/39 |
+
+Then Luna worked through the server, reading what it chose, on five parts whose slice
+stands upright:
+
+| | right on the first build | right at the end |
+|---|---|---|
+| before | 4/40 | 10/40 |
+| with `on`, in its entry only | 7/20 | 10/20 |
+| and in the contents and the refusal | 19/40 | 28/40 |
+
+- **Name the axes, not the side.** "front" says where you look from and leaves which way
+  x runs to be worked out; `"XZ"` is the two axes the outline is written in.
+- **A small model reads the contents and starts.** Luna opened `extrude`'s entry in 65
+  of 180 runs, so the planes stand in the signature itself, and the signature in the
+  contents.
+- **A wrong spelling said the right thing.** Luna writes `{ y: 0, z: 40 }` for a corner,
+  which names the plane. That is still refused, with the outline rewritten as pairs and
+  its `on`.
+- **The larger models gain only length.** Haiku 5.5 and Sonnet 5.6 place the slice right
+  either way, and write about 35 % and 15 % fewer tokens.
+- **A sentence cut for length was carrying weight.** Without "the outline places it in X
+  and Y" Luna moved a flat plate a second time, 1 right of 6 where it had been 6.
+
+An option `extrude` does not know, `{ axis: "x" }`, is still ignored, so a saved part
+builds as it did. The reply's `notes` now say so and give the plane it meant. A value of
+`on` that is no plane is refused: `on` was ignored before too, and none of 325 answers
+written then had it.
+
+**Not reached:** the solid is centred on its plane, so a raised arrow or a pocket set at
+the face can come out half buried. A slice that also leans back is still turned by hand
+after it is drawn, and was right in 7 of 16: the rest leaned forward, lay flat or lost a
+corner.
+
+## 54. The hole nobody checked — "passed" says what it did not read
 
 A knob for a 6 mm D-shaft was saved with a 0.5 mm slit where the shaft goes,
 and every verdict passed: its checks were the size, one body and a closed mesh
@@ -3256,8 +3432,13 @@ another body. The check the
 verdict asks for has `axis` in it where a hole is not along z, and is a
 `feature` for one on a slant, which no `holes` check can read.
 
-The other 7 are the kernel's: `union` leaves some balls on a wall as bodies of
-their own, which is in docs/NEXT.md.
+The other 7 were the kernel's: `union` left some balls on a wall as bodies of
+their own. Since 2026-12-30 such a union is refused, and the refusal says to
+turn or grow one of the two.
+
+A hole drawn in an outline, `extrude({ outer, holes })`, on any plane, is a loop
+missing from a face like one that was cut, and reads the same
+(`eval/cases/holes-drawn-in-an-outline.json`).
 
 The reply then names what is left. `openings`, after the print check, lists
 each size of hole or pocket no check of the part reads, and asks for it to be
@@ -3308,10 +3489,16 @@ build, 136 have an opening, 884 in all, and 63 have one that is not round, 296 o
 them, most of those engraved digits. The older reading, `holes`, counts round
 rims: 9 of its 546 have no opening here. Those have a mouth the list below says
 is not seen, or are two rims of one stepped hole. A teardrop is read to its
-point, 6.6 × 7.967. The measurement takes 9 ms on the middle one of the 38
-examples and under 0.15 s on nine in ten; the dearest are `pipe-tee.js` at 0.2 s,
-`screw-top-jar.js` at 0.4 s, where asking whether the cap stands in the jar's
-mouth meets a thread, and `pleated-shade.js` at 0.8 s.
+point, 6.6 × 7.967.
+
+**What it costs** (2027-01-01, twelve cores, this and §55 together, against a
+worker without them): 9 ms on the middle one of 43 examples and under 0.15 s on
+nine in ten. The dearest are `pleated-shade.js` at 0.8 s of 11, `pendant-lamp.js`
+with its 122 tapered holes, and `screw-top-jar.js` at 0.4 s, where every cut
+crosses a thread. Of the showpieces, `wright-j5.js` (146 bodies, 161 openings)
+takes 3.8 s where it took 3.5, and `f1-engine.js` 4.2 either way. Bodies are read
+side by side, each keeps its openings until its own shape changes, and the reply
+is the one a single thread gives.
 
 **What it does not see.**
 
@@ -3320,7 +3507,7 @@ mouth meets a thread, and `pleated-shade.js` at 0.8 s.
 - A blind opening under 1 mm deep is taken for lettering or a grip mark and is
   not listed, so a 0.8 mm seat for a label is not either.
 - A hole of the wrong shape for the body drawn in it, where only a motion check
-  names the two. Where a `clear` or `touching` check does, §50 reads it.
+  names the two. Where a `clear` or `touching` check does, §55 reads it.
 - A thread, which is held to its closed form where it is cut, and the holes of
   a `.bought()` body, which are its maker's. A check can still state those.
 - Both ends of a taper. It reads as its wider end, with the bar that gets
@@ -3329,12 +3516,12 @@ mouth meets a thread, and `pleated-shade.js` at 0.8 s.
 - The window. The verdict is in the reply a model reads; the Problems tab does
   not list it.
 
-## 50. A hole that fits and is the wrong shape — the widest gap
+## 55. A hole that fits and is the wrong shape — the widest gap
 
 A crank hub for a 10 mm shaft with a 3 mm key had a keyway 6.2 mm wide. The
 part had a check, `{ clear: ["hub", "shaft"], atLeast: 0.05 }`, and it passed
 (2026-12-24). A least gap is one point of a fit: a hole keeps it whatever its
-shape, as long as it is big enough. Two widths (§49) do not say the shape
+shape, as long as it is big enough. Two widths (§54) do not say the shape
 either, and no list of shapes would end.
 
 The general statement of a hole is the thing that goes in it. So the thing is
@@ -3371,13 +3558,16 @@ that, none of it a case of its own:
 `atMost` judges the holes the body is what the hole is for, by at least half of
 the section, and whatever is on the same axis; where it fills none so far, the
 one it fills most. A post in some other box of the pair is no fit, and one with
-no `atMost` leaves the box in `openings` as a size nothing reads.
+no `atMost` leaves the box in `openings` as a size nothing reads. Held to a group,
+it judges the bodies of it that stand in a hole, and fails at the loosest: a
+shaft runs in one half of a housing and only passes the other.
 
 The last three points came from two reviews of the first version. It passed a
 Ø8 lug round a Ø5 pin and a hub 1 mm off its shaft, and called a sound lid
 18 mm loose: `eval/cases/the-wrong-hole-of-two.json`. All holes that run one way
-are cut by one sheet, so 200 pegs in 200 holes cost 5 s to measure, where each
-cut on its own cost 29.
+are cut by one sheet, and the heights are cut side by side, each thread on copies
+of its own, so 200 pegs in 200 holes cost 2 s to measure, where each cut on its
+own cost 29.
 
 **Checked against drawings.** 400 shafts of random section (stars, polygons,
 crosses, tees, ells; sharp, rounded, blunted; turned and tilted), half of them

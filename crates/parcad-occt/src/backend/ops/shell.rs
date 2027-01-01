@@ -1,5 +1,5 @@
 use super::*;
-use opencascade::primitives::Compound;
+use opencascade::primitives::{BoundaryPoint, Compound, NearestBoundary};
 use parcad_core::selectors::FaceTarget;
 
 pub(in crate::backend) fn lower_shell(
@@ -103,13 +103,15 @@ fn lower_shell_closed(
     // past `thickness` into a corner, which is what it is for.
     let reach = thickness + 2.0 * SLIP_TOLERANCE_MM;
     let samples = cavity.face_grid(8);
-    let states = solid.shape.classify_points(&samples, 1e-7);
     let mut nearest = solid.shape.nearest_boundary();
+    let hits: Vec<Option<BoundaryPoint>> = samples.iter().map(|p| nearest.nearest_within(*p, reach)).collect();
+    let normals: Vec<_> = hits.iter().map(|hit| with_normal(&mut nearest, (*hit)?)).collect();
+    let states = states_beside(&solid.shape, &samples, &normals);
     let mut thinnest: Option<(f64, DVec3)> = None;
     let mut beyond: Option<DVec3> = None;
-    for (p, state) in samples.iter().zip(states) {
+    for ((p, hit), state) in samples.iter().zip(&hits).zip(states) {
         let depth = match state {
-            PointState::Inside => nearest.nearest_within(*p, reach).map(|b| b.distance),
+            PointState::Inside => hit.map(|b| b.distance),
             _ => Some(0.0),
         };
         match depth {
@@ -159,7 +161,7 @@ fn lower_shell_closed(
     let hollow = hollowed.shape;
     // The cavity lies inside the part, so the hollow part holds the
     // difference of the two volumes, to the volume integral's own noise:
-    // 2e-6 of the part on a revolved B-spline wall (docs/GOTCHAS.md,
+    // 2e-6 of the part on a revolved B-spline wall (docs/DEV_GOTCHAS.md,
     // "`shell` refused every revolved B-spline wall"). What is left to
     // catch here is a cut that removed nothing or too much.
     let (outer, inner, left) = (solid.shape.signed_volume(), cavity.signed_volume(), hollow.signed_volume());
@@ -184,6 +186,7 @@ fn lower_shell_closed(
         collisions: solid.collisions,
         frame: solid.frame,
         anchors: solid.anchors,
+        group: None,
     }
     .named(node.tag.as_deref()))
 }
@@ -449,23 +452,32 @@ fn lower_shell_open(
 
     let reach = thickness + 2.0 * SLIP_TOLERANCE_MM;
     let samples = inner_compound.face_grid(8);
-    let states = input.classify_points(&samples, 1e-7);
+    let kept: Vec<Option<BoundaryPoint>> = samples.iter().map(|p| kept_nearest.nearest_within(*p, reach)).collect();
+    let removed: Vec<Option<BoundaryPoint>> = samples.iter().map(|p| removed_nearest.nearest_within(*p, reach)).collect();
+    let normals: Vec<_> = kept
+        .iter()
+        .zip(&removed)
+        .map(|(kept, removed)| match (*kept, *removed) {
+            (Some(k), Some(r)) if r.distance < k.distance => with_normal(&mut removed_nearest, r),
+            (Some(k), _) => with_normal(&mut kept_nearest, k),
+            (None, removed) => with_normal(&mut removed_nearest, removed?),
+        })
+        .collect();
+    let states = states_beside(&input, &samples, &normals);
     let mut thinnest: Option<(f64, DVec3)> = None;
     let mut beyond: Option<DVec3> = None;
 
-    for (p, state) in samples.iter().zip(states) {
-        let on_open_rim = matches!(state, PointState::OnBoundary)
-            && removed_nearest.nearest_within(*p, 1e-3).is_some();
+    for (((p, kept), removed), state) in samples.iter().zip(&kept).zip(&removed).zip(states) {
+        let on_open_rim =
+            matches!(state, PointState::OnBoundary) && removed.is_some_and(|b| b.distance < 1e-3);
         let depth = match state {
-            PointState::Inside => kept_nearest.nearest_within(*p, reach).map(|b| b.distance),
-            PointState::OnBoundary if on_open_rim => {
-                kept_nearest.nearest_within(*p, reach).map(|b| b.distance)
-            }
+            PointState::Inside => kept.map(|b| b.distance),
+            PointState::OnBoundary if on_open_rim => kept.map(|b| b.distance),
             _ => Some(0.0),
         };
         match depth {
             Some(d) if thinnest.is_none_or(|(t, _)| d < t) => thinnest = Some((d, *p)),
-            None if beyond.is_none() && removed_nearest.nearest_within(*p, reach).is_none() => {
+            None if beyond.is_none() && removed.is_none() => {
                 beyond = Some(*p);
             }
             _ => {}
@@ -520,8 +532,49 @@ fn lower_shell_open(
         collisions: solid.collisions,
         frame: solid.frame,
         anchors: solid.anchors,
+        group: None,
     }
     .named(node.tag.as_deref()))
+}
+
+/// [`Shape::classify_points`] for points whose nearest boundary point is known,
+/// as `nearest`, with the outward normal there. The segment between the two
+/// crosses no other face, so the side it leaves that one on is the answer; only
+/// a point that settles nothing is asked of the kernel, which can take a
+/// millisecond over one.
+fn states_beside(solid: &Shape, points: &[DVec3], nearest: &[Option<(BoundaryPoint, DVec3)>]) -> Vec<PointState> {
+    let read: Vec<Option<PointState>> =
+        points.iter().zip(nearest).map(|(p, hit)| hit.and_then(|(at, normal)| side_of(*p, at, normal))).collect();
+    let unsettled: Vec<DVec3> =
+        points.iter().zip(&read).filter(|(_, state)| state.is_none()).map(|(p, _)| *p).collect();
+    let mut asked = solid.classify_points(&unsettled, POINT_TOLERANCE_MM).into_iter();
+    read.into_iter().map(|state| state.or_else(|| asked.next()).unwrap_or(PointState::Unknown)).collect()
+}
+
+/// `hit`, with the outward normal of its face there.
+fn with_normal(faces: &mut NearestBoundary, hit: BoundaryPoint) -> Option<(BoundaryPoint, DVec3)> {
+    faces.project(hit.face, hit.point).map(|(_, normal)| (hit, normal))
+}
+
+/// How near the boundary a point counts as on it.
+const POINT_TOLERANCE_MM: f64 = 1e-7;
+
+/// Which side of the boundary `p` is on, from the boundary point nearest it
+/// and the outward normal there. `None` beside an edge, where `p` lies between
+/// the normals of two faces, and too near the boundary to have a direction.
+fn side_of(p: DVec3, nearest: BoundaryPoint, normal: DVec3) -> Option<PointState> {
+    if nearest.distance <= POINT_TOLERANCE_MM {
+        return Some(PointState::OnBoundary);
+    }
+    if nearest.distance < 100.0 * POINT_TOLERANCE_MM {
+        return None;
+    }
+    let along = (p - nearest.point).normalize_or_zero().dot(normal);
+    match along {
+        _ if along > 1.0 - 1e-6 => Some(PointState::Outside),
+        _ if along < 1e-6 - 1.0 => Some(PointState::Inside),
+        _ => None,
+    }
 }
 
 /// Whether two analytic faces lie on the exact same oriented geometric surface
@@ -602,5 +655,37 @@ fn same_oriented_analytic(
                 && normals_match()
         }
         SurfaceType::BSpline | SurfaceType::Other => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::dvec3;
+
+    /// A cube with a round boss: flat, round, convex and concave, and edges
+    /// where a point lies between the normals of two faces.
+    #[test]
+    fn a_side_read_from_the_nearest_face_is_the_one_the_kernel_reads() {
+        let doc: Doc = serde_json::from_value(serde_json::json!({"units":"mm","root":3,"nodes":[
+            {"op":"cuboid","size":{"x":20,"y":20,"z":10}},
+            {"op":"cylinder","r":5,"h":12},
+            {"op":"translate","child":1,"by":{"x":0,"y":0,"z":8}},
+            {"op":"union","children":[0,2],"blend":0}
+        ]}))
+        .unwrap();
+        let solid = build_node(&doc, doc.root, DVec3::ZERO).unwrap().shape;
+        let steps = |low: i32, high: i32| (low..=high).map(|i| f64::from(i) * 1.7);
+        let mut points: Vec<DVec3> =
+            steps(-7, 7).flat_map(|x| steps(-7, 7).flat_map(move |y| steps(-4, 9).map(move |z| dvec3(x, y, z)))).collect();
+        points.extend([dvec3(10.0, 0.0, 0.0), dvec3(3.0, 4.0, 9.0), dvec3(10.0, 10.0, 5.0), dvec3(10.0 + 1e-6, 0.0, 0.0)]);
+        let mut faces = solid.nearest_boundary();
+        let nearest: Vec<_> = points.iter().map(|p| faces.nearest_within(*p, 100.0).and_then(|hit| with_normal(&mut faces, hit))).collect();
+        assert!(nearest.iter().filter(|hit| hit.is_some()).count() * 2 > points.len());
+        let read = states_beside(&solid, &points, &nearest);
+        assert_eq!(read, solid.classify_points(&points, POINT_TOLERANCE_MM));
+        for state in [PointState::Inside, PointState::Outside, PointState::OnBoundary] {
+            assert!(read.contains(&state), "{state:?} was never the answer");
+        }
     }
 }

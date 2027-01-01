@@ -23,7 +23,7 @@
 //! an error outside a function body; the window's editor compiles the document
 //! wrapped in one, and a file on disk cannot be. Completion, hover and
 //! signature help need no such wrapper and are the whole of what this is for.
-//! docs/GOTCHAS.md, "A part in somebody else's editor".
+//! docs/DEV_GOTCHAS.md, "A part in somebody else's editor".
 
 use std::path::Path;
 

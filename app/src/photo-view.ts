@@ -43,14 +43,15 @@ let turning = { step: 1, frames: 0 };
 /** What the photo is traced on: the choice, unless the card could not do it. */
 export const tracedOn = (): backend.Processor => (staged.value?.fell_back ? staged.value.on : (offer.value?.trace_on ?? "gpu"));
 
-const dressed = (): backend.PhotoStage => ({
-  window: WINDOW,
-  trace_on: offer.value?.trace_on ?? "gpu",
+/** How the part is dressed, whoever traces it. */
+export const dress = () => ({
   scene: scene.value,
   material: material.value || undefined,
   without: [...S.hiddenBodies.value],
   layer_lines: layerLines.value,
 });
+
+const dressed = (): backend.PhotoStage => ({ window: WINDOW, trace_on: offer.value?.trace_on ?? "gpu", ...dress() });
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -204,8 +205,8 @@ function show(canvas: HTMLCanvasElement, image: ImageData) {
 }
 
 /** The picture on screen as a PNG. */
-export async function keep(canvas: HTMLCanvasElement) {
-  const png = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+export async function keep(picture: () => Promise<Blob | null>) {
+  const png = await picture();
   if (!png) return;
   const project = S.openPath.peek();
   const leaf = project?.split("/").pop()?.replace(/\.(parcad|js)$/, "") || "part";

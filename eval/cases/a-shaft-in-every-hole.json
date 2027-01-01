@@ -1,7 +1,7 @@
 {
   "name": "a-shaft-in-every-hole",
   "script": "eval/scripts/a-shaft-in-every-hole.js",
-  "why": "How loosely a body stands in its hole, on ten shafts of any section in a plate, each held to `{ clear, atLeast: 0.05, atMost: 0.16 }`. Every least gap passes; `loosest_mm` is the widest one, from the drawing: a keyway twice as wide as its key (6 - 3)/2 = 1.5, one cut too deep 8.5 - 6.4 = 2.1, a round hole over a flat 3.1 - 2.5 = 0.6, a round hole round a cross 2.7·cos 45° - 0.9 = 1.009 between two arms, and a bore 2 mm too big all round. The five right ones pass at 0.1 and 0.15: a keyed shaft, one on a slant, a cross through a chamfer and a groove that take less than half the length, a T, and a shaft whose key is a body of its own. docs/PERCEPTION.md §50.",
+  "why": "How loosely a body stands in its hole, on ten shafts of any section in a plate, each held to `{ clear, atLeast: 0.05, atMost: 0.16 }`. Every least gap passes; `loosest_mm` is the widest one, from the drawing: a keyway twice as wide as its key (6 - 3)/2 = 1.5, one cut too deep 8.5 - 6.4 = 2.1, a round hole over a flat 3.1 - 2.5 = 0.6, a round hole round a cross 2.7·cos 45° - 0.9 = 1.009 between two arms, and a bore 2 mm too big all round. The five right ones pass at 0.1 and 0.15: a keyed shaft, one on a slant, a cross through a chamfer and a groove that take less than half the length, a T, and a shaft whose key is a body of its own. docs/PERCEPTION.md §55.",
   "brep": {
     "size": [
       160.0,

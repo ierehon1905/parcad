@@ -26,14 +26,12 @@
 import { signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 
 /** Long enough not to fire while the pointer crosses a toolbar. */
 const DELAY_MS = 300;
 /** Once one tip is up, moving to a neighbour should not wait again. */
 const CHAIN_MS = 90;
-/** Clear of the control, and of the pointer. */
-const GAP = 8;
 
 /**
  * What counts as a tipped element.
@@ -48,18 +46,12 @@ interface Tip {
   code?: string;
   key?: string;
   text?: string;
-  at: { top: number; left: number; bottom: number; width: number };
+  from: HTMLElement;
 }
 
 const shown = signal<Tip | undefined>(undefined);
 
-/**
- * The panel.
- *
- * Rendered once at the root and positioned from the signal, rather than being
- * mounted next to whatever is hovered: a tooltip anchored inside the toolbar
- * would be clipped by the toolbar's own horizontal scroll.
- */
+/** The panel, rendered once at the root and hung from whatever is pointed at. */
 export function TooltipLayer() {
   useEffect(delegate, []);
 
@@ -67,14 +59,7 @@ export function TooltipLayer() {
   if (!tip) return null;
 
   return (
-    <Glass
-      variant="tip"
-      layout="fixed z-50 max-w-[34ch] px-2.5 py-2 pointer-events-none
-              text-ink-dim text-tiny leading-[1.5]"
-      ref={(element: HTMLDivElement | null) => {
-        if (element) place(element, tip);
-      }}
-    >
+    <Popup variant="tip" from={tip.from} align="center" layout="max-w-[34ch] px-2.5 py-2 text-ink-dim text-tiny leading-[1.5]">
       {(tip.title || tip.key) && (
         <div class="flex items-baseline gap-2.5 text-ink font-medium">
           <span>{tip.title ?? ""}</span>
@@ -92,28 +77,8 @@ export function TooltipLayer() {
           {tip.text}
         </div>
       )}
-    </Glass>
+    </Popup>
   );
-}
-
-/**
- * Below the control, unless there is no room — then above.
- *
- * Clamped to the window on both axes rather than flipped horizontally: a tip on
- * the last button of a toolbar should stay put and shift left, not jump to the
- * other side of the control it is describing.
- */
-function place(element: HTMLElement, tip: Tip) {
-  const box = element.getBoundingClientRect();
-  const below = tip.at.bottom + GAP;
-  const above = tip.at.top - GAP - box.height;
-  const top = below + box.height <= window.innerHeight - 4 || above < 4 ? below : above;
-
-  const wanted = tip.at.left + tip.at.width / 2 - box.width / 2;
-  const left = Math.min(Math.max(wanted, 6), window.innerWidth - box.width - 6);
-
-  element.style.top = `${Math.round(top)}px`;
-  element.style.left = `${Math.round(left)}px`;
 }
 
 /** Watch the document for tipped elements. Returns its own teardown. */
@@ -141,24 +106,24 @@ function delegate() {
     pressed = undefined;
     hide();
     current = target;
-    timer = window.setTimeout(
-      () => {
-        if (current !== target || !target.isConnected) return;
-        const box = target.getBoundingClientRect();
-        shown.value = {
-          title: target.dataset.tipTitle,
-          code: target.dataset.tipCode,
-          key: target.dataset.tipKey,
-          text: target.dataset.tip,
-          at: { top: box.top, left: box.left, bottom: box.bottom, width: box.width },
-        };
-        last = performance.now();
-      },
-      performance.now() - last < CHAIN_MS ? 0 : DELAY_MS,
-    );
+    timer = window.setTimeout(() => show(target), performance.now() - last < CHAIN_MS ? 0 : DELAY_MS);
+  };
+
+  const show = (target: HTMLElement) => {
+    if (current !== target || !target.isConnected) return;
+    shown.value = {
+      title: target.dataset.tipTitle,
+      code: target.dataset.tipCode,
+      key: target.dataset.tipKey,
+      text: target.dataset.tip,
+      from: target,
+    };
+    last = performance.now();
   };
 
   const out = (event: PointerEvent) => {
+    // A finger leaves as it lifts: what it asked stays up until the next touch.
+    if (event.pointerType === "touch" && current?.ariaDisabled === "true") return;
     // Only when the pointer has left the tipped element entirely; moving
     // between an icon and the label beside it stays inside it.
     const to = (event.relatedTarget as Element | null)?.closest?.(SELECTOR);
@@ -168,6 +133,11 @@ function delegate() {
   const down = (event: PointerEvent) => {
     pressed = { x: event.clientX, y: event.clientY };
     hide();
+    // Pressing what cannot be pressed asks why.
+    const off = (event.target as Element | null)?.closest?.<HTMLElement>("[data-tip][aria-disabled=true]");
+    if (!off) return;
+    current = off;
+    show(off);
   };
 
   const escape = (event: KeyboardEvent) => {

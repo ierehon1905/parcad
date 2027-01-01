@@ -11,12 +11,14 @@
 //! step and what stopped it last. The stats folder holds one [`Tally`] of
 //! counts by week, with no account in it. The first is what lets the second
 //! count a person once, across restarts; `edge/src/pages.ts` tells people so.
+//!
+//! docs/HOSTING.md, "How people get on".
 
 use crate::limits::{date_of, unix_now};
 use crate::stats::{Asked, Outcome};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// A UTC day, counted from 1970-01-01.
 type Day = u64;
@@ -142,8 +144,18 @@ impl People {
         Ok(())
     }
 
-    fn change(&self, change: impl FnOnce(&mut Tally)) {
+    /// The counts as the folder has them now, and the folder, held while they change.
+    fn held(&self) -> (MutexGuard<'_, Tally>, Option<std::fs::File>) {
         let mut tally = self.tally.lock().unwrap_or_else(|e| e.into_inner());
+        let folder = crate::folder_lock::hold(&self.dir);
+        if let Ok(Some(kept)) = read(&self.dir) {
+            *tally = kept;
+        }
+        (tally, folder)
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Tally)) {
+        let (mut tally, _folder) = self.held();
         change(&mut tally);
         if let Err(e) = write(&self.dir.join(TALLY), &*tally) {
             eprintln!("parcad: keeping the people counted in {}: {e}", self.dir.display());
@@ -156,7 +168,7 @@ impl People {
 pub struct Person {
     people: Arc<People>,
     root: PathBuf,
-    /// Read from the account's folder on first use.
+    /// As the account's folder last had it.
     progress: Mutex<Option<Progress>>,
 }
 
@@ -172,13 +184,19 @@ impl Person {
     /// Count this person among those who joined at `joined` (unix seconds),
     /// or when their folder says they did, unless they are counted already.
     pub fn enrol(&self, joined: Option<u64>) {
+        let _folder = self.enrolled(joined);
+    }
+
+    /// Hold this person's progress as their folder has it now, enrolling them first if they are in no count.
+    fn enrolled(&self, joined: Option<u64>) -> (MutexGuard<'_, Option<Progress>>, Option<std::fs::File>) {
         let mut held = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        let folder = crate::folder_lock::hold(&self.root);
         let counted_since = self.people.tally.lock().unwrap_or_else(|e| e.into_inner()).since;
-        if held.is_none() {
-            *held = read_json(&self.root.join(PROGRESS)).filter(|progress: &Progress| progress.counted_since == counted_since);
+        if let Some(kept) = read_json(&self.root.join(PROGRESS)).filter(|progress: &Progress| progress.counted_since == counted_since) {
+            *held = Some(kept);
         }
         if held.is_some() {
-            return;
+            return (held, folder);
         }
         let day = joined.map(|at| at / DAY_S).or_else(|| joined_on(&self.root)).unwrap_or(unix_now() / DAY_S);
         let progress = Progress {
@@ -196,6 +214,7 @@ impl Person {
             *cohort.stopped_at.entry(progress.stopped_at.clone()).or_default() += 1;
         });
         *held = Some(progress);
+        (held, folder)
     }
 
     /// A call ended: the day it was used, the step it reached, and what it
@@ -248,11 +267,10 @@ impl Person {
 
     /// Change this person and the counts together, and keep what changed.
     fn advance(&self, change: impl FnOnce(&mut Progress, &mut Tally)) {
-        self.enrol(None);
-        let mut held = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut held, _folder) = self.enrolled(None);
         let Some(progress) = held.as_mut() else { return };
         let before = progress.clone();
-        let mut tally = self.people.tally.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut tally, _totals) = self.people.held();
         change(progress, &mut tally);
         if *progress == before {
             return;
@@ -575,6 +593,27 @@ mod tests {
             assert_eq!(name(monday(MON / DAY_S + day)), "2026-12-21");
         }
         assert_eq!(name(monday(MON / DAY_S - 1)), "2026-12-14");
+    }
+
+    /// Two servers beside each other count each person once between them, and every person.
+    #[cfg(unix)]
+    #[test]
+    fn two_servers_count_the_same_people_once() {
+        let one = Server::new("beside");
+        let other = Arc::new(People::open(&one.dir).unwrap());
+        std::thread::scope(|scope| {
+            for people in [&one.people, &other] {
+                scope.spawn(|| {
+                    for n in 0..50 {
+                        let root = one.dir.join("tenants").join(format!("u-{n}"));
+                        std::fs::create_dir_all(&root).unwrap();
+                        Person::new(people.clone(), root).called(Asked::Tool("evaluate_part"), Outcome::Answered, "claude", MON);
+                    }
+                });
+            }
+        });
+        let tally = read(&one.dir).unwrap().unwrap();
+        assert_eq!((tally.joined_in.values().map(|cohort| cohort.people).sum::<u32>(), tally.days[&(MON / DAY_S)]), (50, 50));
     }
 
     /// A person is counted once at each step and once a day, however often

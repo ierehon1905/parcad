@@ -1,0 +1,16 @@
+{
+  "name": "refuse-loaf-lofted-lying",
+  "script": "eval/scripts/refuse-loaf-lofted-lying.js",
+  "why": "A body with one slice along its length, built as slices up Z. Small models met this refusal, dropped `smooth` as it told them to, and handed over a round top made of flat strips. All four sections are rectangles over the same x, so the refusal may say outright that the part is one slice, and must give the extrude built from their own sizes, laid along the same axis.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "bulges",
+        "outside its sections",
+        "Every section is a rectangle over the same x -45 to 45, so this part is one slice, 90 mm long",
+        "extrude([[20, 0], [21, 28], { through: [0, 42] }, [-21, 28], [-20, 0]], 90, { on: \"YZ\" })`"
+      ]
+    }
+  }
+}

@@ -12,6 +12,11 @@ path = "src/main.rs"
 [features]
 default = ["gpu-photo"]
 gpu-photo = ["parcad-host/gpu-photo"]
+# `parcad shared check`, for a hosted server alone: nothing on somebody's own
+# computer asks a model anything.
+# Accounts in object storage and `parcad bucket`, for a hosted server alone.
+bucket = ["parcad-host/bucket"]
+check-shares = ["dep:anthropic", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
 parcad-core = { path = "../parcad-core" }
@@ -25,3 +30,8 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 base64 = "0.22"
 anyhow.workspace = true
 serde_json.workspace = true
+# The question about a shared part, and the message about its answer. ring is
+# the TLS provider of everything else here; the SDK's own default is another.
+anthropic = { version = "0.5.0", default-features = false, features = ["rustls-no-provider"], optional = true }
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider", "json"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

@@ -8,8 +8,11 @@
  * they can all import without importing each other.
  */
 
-import { StateEffect, StateField } from "@codemirror/state";
+import { Annotation, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
+
+/** A change a person made by a control rather than by typing; without a user event, which would change how undo groups it. */
+export const byHand = Annotation.define<true>();
 
 /** Mark a source range without moving the cursor or the scroll position. */
 export const setTreatmentHover = StateEffect.define<{ from: number; to: number } | undefined>();

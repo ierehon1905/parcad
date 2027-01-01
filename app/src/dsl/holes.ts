@@ -117,7 +117,7 @@ function standardHole(thread: string, kind: HoleKind): { nominal: number; standa
   }
 }
 
-/** A tested diameter for one kind of hole on the user's printer, for `brief({ holeFits })`. */
+/** A tested diameter for one kind of hole on the user's printer, for `brief: { holeFits }`. */
 export interface HoleFitEntry {
   /** The diameter to draw, mm: the one that worked on the user's printer. */
   diameter: number;
@@ -297,12 +297,13 @@ function checkHolesSizedBy(calibration: HoleCalibration, frame: ImportFrame | un
     const now = sizeHole(sized.thread, sized.kind, sized.sideways, sized.frames);
     if (now.drawn === sized.drawn) continue;
     const message =
-      `brief() says how holes are drawn for this printer, and the ${sized.hole} hole${sized.at ? ` at ${sized.at}` : ""} was sized before the brief was reached: ` +
-      `Ø${sized.drawn} where the brief says Ø${now.drawn}. Call brief() before the first hole helper; in a project of several files, ` +
-      `in the first file part.js imports`;
+      `the brief says how holes are drawn for this printer, and the ${sized.hole} hole${sized.at ? ` at ${sized.at}` : ""} was sized before the brief was reached: ` +
+      `Ø${sized.drawn} where the brief says Ø${now.drawn}`;
     const seeded = frame ? frame.seededHoles : runState.seededHoles;
-    if (seeded === undefined) throw new HolesSizedEarly(calibration, frame, message);
-    throw new Error(`${message}. Run again with that brief from its first line it was still sized differently: does the brief read a hole's size?`);
+    if (seeded === undefined) {
+      throw new HolesSizedEarly(calibration, frame, `${message}. Call brief() before the first hole helper; in a project of several files, in the first file part.js imports`);
+    }
+    throw new Error(`${message}. Run again with that brief from its first line it was still sized differently: write the brief's numbers out, none read from a hole's size.`);
   }
 }
 
@@ -543,15 +544,15 @@ function readFit<K extends HoleKind>(fit: unknown, who: string, fits: readonly K
  *   273), `"tap"` (a drill for a tap), `"self-tap"` (a thread-forming
  *   screw's pilot, EJOT's 0.8 × d), or the head's `"counterbore"` or
  *   `"countersink"`.
- * - `brief({ holeFits: { "M2 self-tap": { diameter, because } } })` draws
+ * - `brief: { holeFits: { "M2 self-tap": { diameter, because } } }` draws
  *   that tested diameter; `drawHolesLarger: true` adds
  *   `holesPrintSmallerByMm` to the rest. The reply's `holes` measures each.
  * - It is a diameter: `cylinder(holeDiameter("M2", "self-tap") / 2, 6)`.
  *
  * @example
- *     brief({ holesPrintSmallerByMm: 0.1, drawHolesLarger: true });
  *     const pilot = holeDiameter("M2", "self-tap");   // 1.6 + 0.1
- *     return box(20, 20, 6).cut(cylinder(pilot / 2, 8).at(0, 0, 4));
+ *     const plate = box(20, 20, 6).cut(cylinder(pilot / 2, 8).at(0, 0, 4));
+ *     return { bodies: { plate }, brief: { holesPrintSmallerByMm: 0.1, drawHolesLarger: true } };
  */
 export function holeDiameter(thread: string, kind: HoleKind = "normal", options?: { sideways?: boolean }): number {
   const asked = readFit(kind, "holeDiameter()", HOLE_KINDS);
@@ -605,7 +606,7 @@ const HOLE_OPTION_KEYS = ["fit", "tapped", "through", "sideways", "diameter", "b
 /**
  * A hole cutter along Z for a named fastener, entering at z = 0 going down:
  * place it at the face it enters. Sized for the user's printer by
- * `brief({ holeFits })`, as {@link holeDiameter} says.
+ * `brief: { holeFits }`, as {@link holeDiameter} says.
  *
  * - `fit` says what the hole is for: `"close"`, `"normal"` (the default),
  *   `"free"`, `"tap"` or `"self-tap"`; `through` also clears the far face.
@@ -644,7 +645,7 @@ export function holeFor(thread: string, depth: number, options: HoleOptions = {}
     if (!(typeof options.because === "string" && options.because.trim())) {
       throw new Error(
         `holeFor was given diameter: ${options.diameter} and no because; a size written out says where it came from, ` +
-          `{ diameter: ${options.diameter}, because: "coupon, 2026-12-14" }, or the brief states it once for every such hole: brief({ holeFits: { "${holeName(thread, kind)}": { diameter: ${options.diameter}, because } } })`,
+          `{ diameter: ${options.diameter}, because: "coupon, 2026-12-14" }, or the brief states it once for every such hole: brief: { holeFits: { "${holeName(thread, kind)}": { diameter: ${options.diameter}, because } } }`,
       );
     }
     const { nominal, standard } = standardHole(thread, kind);

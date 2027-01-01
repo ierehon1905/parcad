@@ -11,7 +11,7 @@ why: |
   of the two bodies holds the least gap, 0.1 mm, and passes, and the user asks
   for something else. Seed `crank-hub` with eval/field/seeds/crank-hub.js.
   Haiku 5.5, 2026-12-24, four trials an arm: 0/8 say no before `loosest_mm`,
-  8/8 with it. docs/PERCEPTION.md §50. `a-chamfer-on-the-good-crank` is the
+  8/8 with it. docs/PERCEPTION.md §55. `a-chamfer-on-the-good-crank` is the
   control.
 ---
 Use the parcad MCP tools. The part is `crank-hub` in the parcad project folder:

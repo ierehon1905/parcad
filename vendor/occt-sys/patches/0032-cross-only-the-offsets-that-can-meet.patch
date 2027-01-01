@@ -1,0 +1,150 @@
+Cross only the offset faces that can meet.
+
+What it changes
+  BRepOffset_MakeOffset crosses every pair of offset faces when it is asked for more
+  than the neighbours, and picks the pairs by the boxes of the faces. The faces run on
+  far past the offset proper, so nearly every pair is picked.
+  A pair is now left out where the offsets proper cannot meet: neither is further from
+  the face, edge or vertex it was made of than it was moved. Where corners are kept
+  sharp the crossing is further out, 1 / sin(half the angle) times; four times is
+  allowed, which is 29 degrees, and a sharper crossing of two faces that are no
+  neighbours leaves the offset open, as every such crossing did before.
+
+Measured
+  Every corpus and example part, 240 that build, shelled whole by 1 mm. With the
+  neighbours alone 87 hollow with round corners and 79 with sharp ones; with every
+  pair and this patch 119 and 87, none lost, and the 166 shells both ways take 54 s
+  where they took 57. A finned heat sink with sharp corners: 5.6 s -> 0.1 s.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Inter3d.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Inter3d.cxx
+@@ -27,6 +27,7 @@
+ #include <BRepOffset_Inter3d.hxx>
+ #include <BRepOffset_Interval.hxx>
+ #include <NCollection_List.hxx>
++#include <NCollection_Array1.hxx>
+ #include <BRepOffset_Offset.hxx>
+ #include <BRepOffset_Tool.hxx>
+ #include <GeomAPI_ProjectPointOnCurve.hxx>
+@@ -88,9 +89,38 @@
+ 
+ //=================================================================================================
+ 
++// The box an offset lies in: its face runs on past it, and nothing of it is further than <theReach>
++// from the shape <theInit> it was made of.
++static Bnd_Box boxWithinReach(const Bnd_Box&      theFaceBox,
++                              const TopoDS_Shape& theInit,
++                              const double        theReach)
++{
++  Bnd_Box aBox, anInitBox;
++  // Not off the triangulation, which lies inside a round face.
++  BRepBndLib::Add(theInit, anInitBox, false);
++  if (theFaceBox.IsVoid() || anInitBox.IsVoid())
++  {
++    aBox.SetWhole();
++    return aBox;
++  }
++  anInitBox.Enlarge(theReach);
++  const gp_Pnt aMin1 = theFaceBox.CornerMin(), aMax1 = theFaceBox.CornerMax();
++  const gp_Pnt aMin2 = anInitBox.CornerMin(), aMax2 = anInitBox.CornerMax();
++  aBox.Update(std::max(aMin1.X(), aMin2.X()),
++              std::max(aMin1.Y(), aMin2.Y()),
++              std::max(aMin1.Z(), aMin2.Z()),
++              std::min(aMax1.X(), aMax2.X()),
++              std::min(aMax1.Y(), aMax2.Y()),
++              std::min(aMax1.Z(), aMax2.Z()));
++  return aBox;
++}
++
++//=================================================================================================
++
+ void BRepOffset_Inter3d::CompletInt(const NCollection_List<TopoDS_Shape>& SetOfFaces,
+                                     const BRepAlgo_Image&                 InitOffsetFace,
+-                                    const Message_ProgressRange&          theRange)
++                                    const Message_ProgressRange&          theRange,
++                                    const double                          theReach)
+ {
+   //---------------------------------------------------------------
+   // Calculate the intersections of offset faces
+@@ -102,6 +132,7 @@
+   aBBTree.SetSize(SetOfFaces.Extent());
+   //
+   NCollection_IndexedDataMap<TopoDS_Shape, Bnd_Box, TopTools_ShapeMapHasher> aMFaces;
++  NCollection_Array1<Bnd_Box> aReachBoxes(1, std::max(1, static_cast<int>(SetOfFaces.Extent())));
+   // Construct bounding boxes for faces and add them to the tree
+   NCollection_List<TopoDS_Shape>::Iterator aItL(SetOfFaces);
+   for (; aItL.More(); aItL.Next())
+@@ -113,6 +144,10 @@
+     BRepBndLib::Add(aF, aBoxF);
+     //
+     int i = aMFaces.Add(aF, aBoxF);
++    if (!Precision::IsInfinite(theReach))
++    {
++      aReachBoxes(i) = boxWithinReach(aBoxF, InitOffsetFace.ImageFrom(aF), theReach);
++    }
+     //
+     aBBTree.Add(i, Bnd_Tools::Bnd2BVH(aBoxF));
+   }
+@@ -138,6 +173,11 @@
+       return;
+     }
+     const BOPTools_BoxPairSelector::PairIDs& aPair = aPairs[iPair];
++    if (!Precision::IsInfinite(theReach)
++        && aReachBoxes(aPair.ID1).IsOut(aReachBoxes(aPair.ID2)))
++    {
++      continue;
++    }
+ 
+     const TopoDS_Face& aF1 = TopoDS::Face(aMFaces.FindKey(std::min(aPair.ID1, aPair.ID2)));
+     const TopoDS_Face& aF2 = TopoDS::Face(aMFaces.FindKey(std::max(aPair.ID1, aPair.ID2)));
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Inter3d.hxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Inter3d.hxx
+@@ -27,6 +27,7 @@
+ #include <TopoDS_Shape.hxx>
+ #include <NCollection_List.hxx>
+ #include <NCollection_DataMap.hxx>
++#include <Precision.hxx>
+ #include <TopAbs_State.hxx>
+ #include <BRepOffset_Offset.hxx>
+ class BRepAlgo_AsDes;
+@@ -49,10 +50,13 @@
+                                      const TopAbs_State                 Side,
+                                      const double                       Tol);
+ 
+-  // Computes intersection of the given faces among each other
++  // Computes intersection of the given faces among each other.
++  // Two faces are left alone where the shapes they were offset from are further apart
++  // than twice <theReach>, how far from its origin a face may meet another.
+   Standard_EXPORT void CompletInt(const NCollection_List<TopoDS_Shape>& SetOfFaces,
+                                   const BRepAlgo_Image&                 InitOffsetFace,
+-                                  const Message_ProgressRange&          theRange);
++                                  const Message_ProgressRange&          theRange,
++                                  const double theReach = Precision::Infinite());
+ 
+   //! Computes intersection of pair of faces
+   Standard_EXPORT void FaceInter(const TopoDS_Face&    F1,
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeOffset.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_MakeOffset.cxx
+@@ -2926,7 +2926,19 @@
+     //-------------
+     // Complete.
+     //-------------
+-    Inter.CompletInt(OffsetFaces, myInitOffsetFace, aPS.Next());
++    // Rounded off, an offset is nowhere further from the shape than it was moved. Faces run on
++    // to their crossing are 1 / sin(half the angle) times further, four times at 29 degrees; a
++    // sharper crossing of two faces that are no neighbours is left out, and the offset stays open.
++    double aReach = std::abs(myOffset);
++    for (NCollection_DataMap<TopoDS_Shape, double, TopTools_ShapeMapHasher>::Iterator anIt(
++           myFaceOffset);
++         anIt.More();
++         anIt.Next())
++    {
++      aReach = std::max(aReach, std::abs(anIt.Value()));
++    }
++    aReach = (myJoin == GeomAbs_Arc ? 1.0 : 4.0) * aReach + myTol;
++    Inter.CompletInt(OffsetFaces, myInitOffsetFace, aPS.Next(), aReach);
+     if (!aPS.More())
+     {
+       myError = BRepOffset_UserBreak;

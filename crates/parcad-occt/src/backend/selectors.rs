@@ -3,22 +3,25 @@ use super::*;
 pub(in crate::backend) const EXTREME_TOLERANCE_MM: f64 = 1e-5;
 pub(in crate::backend) const PARALLEL_TOLERANCE: f64 = 1.0 - 1e-6;
 
-/// An inner circular boundary has a neighbouring wall face whose outward
-/// normal points back toward the circle centre. An outside cylindrical boss has
-/// the opposite relation.
-pub(in crate::backend) fn is_hole_rim(edge: &SelectableEdge) -> bool {
-    let Some(circle) = edge.circle else {
-        return false;
-    };
-    if !circle.closed {
-        return false;
-    }
-    edge.adjacent_faces.iter().any(|face| {
-        let radial = face.at - circle.centre;
-        let in_plane = radial - circle.normal * radial.dot(circle.normal);
-        in_plane.length_squared() > 1e-16
-            && face.normal.dot(in_plane.normalize()) <= -PARALLEL_TOLERANCE
+/// The faces that wall an inner circular boundary: those whose outward normal
+/// at it points back toward the circle centre. An outside cylindrical boss has
+/// the opposite relation, and none.
+fn hole_walls(edge: &SelectableEdge) -> impl Iterator<Item = usize> + '_ {
+    edge.circle.filter(|circle| circle.closed).into_iter().flat_map(|circle| {
+        edge.adjacent_faces
+            .iter()
+            .filter(move |face| {
+                let radial = face.at - circle.centre;
+                let in_plane = radial - circle.normal * radial.dot(circle.normal);
+                in_plane.length_squared() > 1e-16
+                    && face.normal.dot(in_plane.normalize()) <= -PARALLEL_TOLERANCE
+            })
+            .map(|face| face.face)
     })
+}
+
+pub(in crate::backend) fn is_hole_rim(edge: &SelectableEdge) -> bool {
+    hole_walls(edge).next().is_some()
 }
 
 /// A closed circular edge whose wall faces its centre: one end of a round
@@ -27,18 +30,18 @@ pub(crate) struct HoleRim {
     pub(crate) centre: DVec3,
     pub(crate) axis: DVec3,
     pub(crate) radius: f64,
+    /// The faces that wall it, by their number in the shape.
+    pub(crate) walls: Vec<usize>,
 }
 
 /// Every hole rim of `shape`: the edges `role: "hole"` selects.
 pub(crate) fn hole_rims(shape: &Shape) -> Result<Vec<HoleRim>> {
     Ok(selectable_edges(shape)?
         .iter()
-        .filter(|edge| is_hole_rim(edge))
-        .filter_map(|edge| edge.circle.as_ref())
-        .map(|circle| HoleRim {
-            centre: circle.centre,
-            axis: circle.normal,
-            radius: circle.radius,
+        .filter_map(|edge| {
+            let walls: Vec<usize> = hole_walls(edge).collect();
+            let circle = edge.circle.as_ref().filter(|_| !walls.is_empty())?;
+            Some(HoleRim { centre: circle.centre, axis: circle.normal, radius: circle.radius, walls })
         })
         .collect())
 }

@@ -9,7 +9,14 @@ use parcad_core::measure::MassProperties;
 use parcad_core::mechanism::Linkage;
 use serde::{Deserialize, Serialize};
 
+mod breadcrumbs;
+mod exactly;
+mod mesh_for;
 mod thickness;
+
+pub use breadcrumbs::{about, breadcrumb, note, on_thread, thread_waits, BREADCRUMB, DRAWN, NOTE, REPLY, RESIDENT, THREAD_BREADCRUMB};
+pub use exactly::{Exactly, SETTLED_BY_MM};
+pub use mesh_for::MeshFor;
 pub use thickness::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -67,11 +74,30 @@ pub struct Request {
     /// them again. The reply says so in [`Success::drawing`].
     #[serde(default, skip_serializing_if = "is_false")]
     pub drawing: bool,
+    /// Leave `positions`, `normals`, `indices`, `face_runs` and `edges` empty
+    /// in the reply: the host already holds the mesh from an earlier drawing
+    /// build and only wants the finished measurements.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub omit_mesh: bool,
     /// If present, build the part and measure its body pairs instead of
     /// replying with its mesh, for as long as this allows: the second half of
     /// an evaluate that held its pairs back ([`Pairs::Held`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_pairs: Option<FitPairs>,
+    /// Build every body on one thread, in the script's order: what the host
+    /// asks after a build side by side died, so the crash names its operation.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_at_a_time: bool,
+    /// How long the host waits for this reply before it stops the worker, in
+    /// ms from the request; set as it is sent. What only adds to an answer
+    /// already in hand is left out in time for the answer to arrive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_ms: Option<u64>,
+    /// Where to write each body as soon as it is drawn, for a window to show
+    /// before the part is whole: this path and the body's number, said on
+    /// stderr behind [`DRAWN`]. Only bodies built side by side are written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_to: Option<PathBuf>,
 }
 
 /// The finest deflection asked of the mesher, in mm: a shown mesh's.
@@ -80,40 +106,6 @@ pub const SHOWN_DEFLECTION_MM: f64 = 0.01;
 /// The coarsest an overview mesh gets, in mm. Past it the volume backstop's
 /// allowance, `2 · area · deflection`, is a fifth of a thin wall's volume.
 pub const MEASURING_DEFLECTION_MAX_MM: f64 = 0.05;
-
-/// What a reply's mesh is for, which sets how fine it is made.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MeshFor {
-    /// Drawn in a window, where it is zoomed into, or written to STL or 3MF:
-    /// at the request's `deflection`.
-    #[default]
-    Showing,
-    /// Seen whole at a known size, or only measured: a reply's numbers and
-    /// views, the chat viewer, a STEP export's figures. [`MeshFor::deflection`]
-    /// for a body with a free-form face, the shown deflection for one of
-    /// planes, cylinders, cones, spheres and tori. docs/GOTCHAS.md, "A part
-    /// seen whole is meshed to its size".
-    Overview,
-}
-
-impl MeshFor {
-    pub fn is_showing(&self) -> bool {
-        *self == MeshFor::Showing
-    }
-
-    /// The deflection a free-form body of this diagonal is meshed at, in
-    /// mm, no finer than `shown`. An overview mesh is a five-thousandth of
-    /// the diagonal, to the micron below, up to [`MEASURING_DEFLECTION_MAX_MM`].
-    pub fn deflection(self, shown: f64, diagonal_mm: Option<f64>) -> f64 {
-        match (self, diagonal_mm) {
-            (MeshFor::Overview, Some(diagonal)) if diagonal.is_finite() => {
-                ((diagonal / 5.0).floor() / 1000.0).clamp(shown, MEASURING_DEFLECTION_MAX_MM.max(shown))
-            }
-            _ => shown,
-        }
-    }
-}
 
 /// Why `deflection` is not one a worker meshes at, if it is not.
 pub fn deflection_refused(deflection: f64) -> Option<String> {
@@ -181,85 +173,6 @@ pub struct PairsFitted {
     pub left: usize,
 }
 
-/// Which body pairs an evaluate measures exactly. Every other pair is
-/// bounded instead, [`BodyFit::clearance_at_least_mm`]: clear by at least
-/// the gap between boxes that hold each face, with neither body holding the
-/// other. A pair that could touch or interfere is always measured.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Exactly {
-    /// How many of the nearest clear pairs are measured, in each group a
-    /// reader ranks: the pairs with a body of the part in them, the pairs of
-    /// two references, and the pairs of each body in `bodies`.
-    pub nearest: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bodies: Vec<String>,
-    /// Pairs measured however far apart: the ones a check reads. A pair of
-    /// two bodies in `bodies` is measured too.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pairs: Vec<[String; 2]>,
-}
-
-/// How far past the figure a bound must lie to settle that its pair ranks
-/// after it. A reader ranks clearances rounded to the micrometre, so two
-/// under one apart can rank either way; and a bound this close to zero
-/// could still be a touch.
-pub const SETTLED_BY_MM: f64 = 2e-3;
-
-impl Exactly {
-    /// Every pair, measured: what [`Request::exactly`] absent asks for.
-    pub fn every() -> Self {
-        Self { nearest: usize::MAX, ..Self::default() }
-    }
-
-    /// For each of `fits`, whether it is a bound this wants measured: one
-    /// near enough to touch, a pair it names, or one that could still be
-    /// among the `nearest` clear pairs of a group it is in. A bound is never
-    /// wanted for being far, so measuring more pairs only settles others.
-    pub fn wanted(&self, fits: &[BodyFit], reference: &dyn Fn(&str) -> bool) -> Vec<bool> {
-        let groups = |fit: &BodyFit| -> Vec<usize> {
-            let references = reference(&fit.a) && reference(&fit.b);
-            let bodies = self.bodies.iter().enumerate().filter(|(_, body)| **body == fit.a || **body == fit.b);
-            std::iter::once(references as usize).chain(bodies.map(|(i, _)| i + 2)).collect()
-        };
-        let mut measured: Vec<Vec<f64>> = vec![Vec::new(); self.bodies.len() + 2];
-        for fit in fits.iter().filter(|fit| fit.clearance_at_least_mm.is_none() && fit.verdict == "clear") {
-            for group in groups(fit) {
-                measured[group].push(fit.clearance_mm.unwrap_or(0.0));
-            }
-        }
-        // The `nearest`-th clearance measured in each group, once there are that many.
-        let last: Vec<Option<f64>> = measured
-            .into_iter()
-            .map(|mut clearances| match self.nearest {
-                0 => Some(f64::NEG_INFINITY),
-                n if clearances.len() < n => None,
-                n => Some(*clearances.select_nth_unstable_by(n - 1, f64::total_cmp).1),
-            })
-            .collect();
-        fits.iter()
-            .map(|fit| {
-                let Some(bound) = fit.clearance_at_least_mm else { return false };
-                bound <= SETTLED_BY_MM
-                    || self.names(fit)
-                    || groups(fit).into_iter().any(|group| !last[group].is_some_and(|last| last < bound - SETTLED_BY_MM))
-            })
-            .collect()
-    }
-
-    /// The pair of `fits` to measure next: of those [`Exactly::wanted`], the
-    /// nearest bound, and the first listed of equal ones.
-    pub fn next(&self, fits: &[BodyFit], reference: &dyn Fn(&str) -> bool) -> Option<usize> {
-        let bound = |i: usize| fits[i].clearance_at_least_mm.unwrap_or(0.0);
-        let wanted = self.wanted(fits, reference);
-        (0..fits.len()).filter(|&i| wanted[i]).min_by(|&i, &j| bound(i).total_cmp(&bound(j)).then(i.cmp(&j)))
-    }
-
-    fn names(&self, fit: &BodyFit) -> bool {
-        self.pairs.iter().any(|[x, y]| (*x == fit.a && *y == fit.b) || (*x == fit.b && *y == fit.a))
-            || (self.bodies.contains(&fit.a) && self.bodies.contains(&fit.b))
-    }
-}
-
 /// What to ask of the built solid. Every answer is measured on the exact
 /// B-rep — a point against its classifier, a line against its surfaces — so
 /// there is no field to fall short at a corner and no treatment left out.
@@ -284,9 +197,10 @@ pub struct Perceive {
     pub motions: Vec<MotionSpec>,
     /// Move every body of a mechanism along its drive at once and measure
     /// what its `moves` and `pushes` checks read, pair by pair over the
-    /// whole drive.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mechanism: Option<MechanismSpec>,
+    /// whole drive: one entry per named movement, the rest of the part as
+    /// drawn in each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mechanism: Vec<MechanismSpec>,
     /// How long the motions' pairs may take; absent, until every one is in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motions_within: Option<MotionsWithin>,
@@ -296,16 +210,17 @@ pub struct Perceive {
 /// worker: a pair not in by `soft_ms` is left for the next request, except
 /// the first one not yet in, which goes on to `hard_ms`, so every request
 /// that can finish a pair finishes one. Both stop the sweep at its next
-/// measurement, which is how a worker answers before its host stops it.
+/// measurement, which is how a worker answers before its host stops it. A pair
+/// that fails its check brings the end closer than either (`motion::Failing`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MotionsWithin {
     pub soft_ms: u64,
     pub hard_ms: u64,
 }
 
-/// The motion pairs a request's time left unswept: no motion or mechanism
-/// answer comes back until every pair they read is in, and the next request
-/// sweeps the rest, keeping what this one swept.
+/// The motion pairs a request left unswept, its time being out or a pair
+/// having failed its check: what is known by then is in `motions_so_far`, and
+/// the next request sweeps the rest, keeping what this one swept.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MotionsLeft {
     /// The pairs the checks read that are in, of `of`.
@@ -564,12 +479,20 @@ pub struct Perceived {
     /// `motions` and `mechanism` are empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motions_left: Option<MotionsLeft>,
+    /// Beside `motions_left`, a slot per motion asked: its measure where its
+    /// own pairs were all in, or where the pairs that were in fail it already.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motions_so_far: Vec<Option<MotionMeasure>>,
+    /// `motions_so_far` for the mechanism checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mechanism_so_far: Vec<Option<MechanismMeasure>>,
 }
 
 /// One round hole of the finished part, found by its circular rims: the
 /// closed circles where its wall, facing its axis, meets the faces around
 /// it — what `role: "hole"` selects. Rims of one diameter on one axis line
-/// are one hole, however many features cross it.
+/// are one hole, however many features cross it, until material stands
+/// between two of them: blind holes from opposite ends are two.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HoleMeasure {
     pub diameter_mm: f64,
@@ -579,8 +502,8 @@ pub struct HoleMeasure {
     pub center: [f64; 3],
     /// Between the outermost rims, mm: 0 for a hole with one circular rim.
     pub length_mm: f64,
-    /// Open past both outermost rims; `None` for a hole with one circular
-    /// rim, whose other end leaves through a slanted or curved face.
+    /// Open past both outermost rims; `None` for a hole whose one circular
+    /// rim is open, its other end leaving through a slanted or curved face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -700,7 +623,7 @@ pub struct TagBounds {
 }
 
 /// What one cut took from a named feature it was not for: the grille that
-/// nicked a screw boss (docs/NEXT.md, item 1). Measured as the cut is made,
+/// nicked a screw boss (docs/PERCEPTION.md, "The print-check round"). Measured as the cut is made,
 /// on the exact solids: the material the tool removed, intersected with the
 /// solid each tagged node of the base built. The feature that lost the most
 /// is the cut's `target`; every other feature that lost anything is one of
@@ -1489,6 +1412,96 @@ pub struct Success {
     pub stl_path: Option<PathBuf>,
 }
 
+impl Success {
+    /// Clone all metadata fields of this reply while leaving the dense mesh
+    /// arrays (`positions`, `normals`, `indices`) empty, so callers that pack
+    /// those arrays out-of-band avoid copying megabytes of floats.
+    pub fn without_mesh_arrays(&self) -> Self {
+        let Self {
+            positions: _,
+            normals: _,
+            indices: _,
+            face_runs,
+            faces,
+            deflection_mm,
+            deviation_mm,
+            loft_wall_mm,
+            facet_sag_mm,
+            thickened_mm,
+            offset_mm,
+            patch_gap_mm,
+            curvature_jump_per_mm,
+            kind,
+            surfaces,
+            edges,
+            topology,
+            bodies,
+            between,
+            pairs_left,
+            drawing,
+            tag_extents,
+            unlocated_tags,
+            collisions,
+            overhang,
+            treatment_edges,
+            uneven_finish,
+            unmirrored,
+            joints,
+            dropped_in,
+            anchors,
+            anchors_unmeasured,
+            openings,
+            loosest,
+            edge_finish,
+            mass,
+            timings,
+            step_path,
+            stl_path,
+        } = self;
+        Self {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            indices: Vec::new(),
+            face_runs: face_runs.clone(),
+            faces: faces.clone(),
+            deflection_mm: *deflection_mm,
+            deviation_mm: *deviation_mm,
+            loft_wall_mm: *loft_wall_mm,
+            facet_sag_mm: *facet_sag_mm,
+            thickened_mm: *thickened_mm,
+            offset_mm: *offset_mm,
+            patch_gap_mm: *patch_gap_mm,
+            curvature_jump_per_mm: *curvature_jump_per_mm,
+            kind: *kind,
+            surfaces: surfaces.clone(),
+            edges: edges.clone(),
+            topology: topology.clone(),
+            bodies: bodies.clone(),
+            between: between.clone(),
+            pairs_left: *pairs_left,
+            drawing: *drawing,
+            tag_extents: tag_extents.clone(),
+            unlocated_tags: unlocated_tags.clone(),
+            collisions: collisions.clone(),
+            overhang: overhang.clone(),
+            treatment_edges: treatment_edges.clone(),
+            uneven_finish: uneven_finish.clone(),
+            unmirrored: unmirrored.clone(),
+            joints: joints.clone(),
+            dropped_in: dropped_in.clone(),
+            anchors: anchors.clone(),
+            anchors_unmeasured: *anchors_unmeasured,
+            openings: openings.clone(),
+            loosest: loosest.clone(),
+            edge_finish: edge_finish.clone(),
+            mass: *mass,
+            timings: timings.clone(),
+            step_path: step_path.clone(),
+            stl_path: stl_path.clone(),
+        }
+    }
+}
+
 /// One named body's share of a [`Success`]: its own face and edge counts,
 /// and where its triangles sit in the shared buffers. The mesh is built body
 /// by body and concatenated, so a body's triangles are one contiguous run and
@@ -1788,7 +1801,7 @@ impl BodyFit {
 }
 
 /// One face's triangles, as a span of the index buffer. `start`/`count` are in
-/// triangles. See docs/GOTCHAS.md for why `face` is not the run's own position.
+/// triangles. `face` is not the run's own position.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct FaceRun {
     /// Position in the shape's face traversal. Ephemeral, like `edge@N`.
@@ -2149,28 +2162,6 @@ impl BuildId {
         }
         None
     }
-}
-
-/// What a serving worker prints to stderr, followed by the reply path, once
-/// the reply is on disk. The host reads stderr anyway, for breadcrumbs, and
-/// stdout is OCCT's.
-pub const REPLY: &str = "@reply ";
-
-/// What a serving worker prints to stderr before each `@reply`, followed by
-/// the kilobytes it still holds now the request is answered (`resident`), so
-/// the host can decide whether to keep it without a syscall of its own.
-pub const RESIDENT: &str = "@resident ";
-
-/// Marker the worker prints to stderr before each risky step.
-///
-/// When OCCT takes the process down there is no error value to return, so the
-/// last breadcrumb is the only evidence of what it was doing. Turning "the
-/// kernel died" into "the kernel died filleting node 3 at radius 6" is the
-/// difference between an agent that can recover and one that is stuck.
-pub const BREADCRUMB: &str = "@stage ";
-
-pub fn breadcrumb(stage: &str) {
-    eprintln!("{BREADCRUMB}{stage}");
 }
 
 #[cfg(test)]

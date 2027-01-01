@@ -21,7 +21,8 @@ const NEAREST_AT_MM: f64 = 1e-5;
 pub(super) struct Bulging {
     face: Face,
     shape: Shape,
-    /// The kernel takes a tenth of a second to say how near a line such a face comes, and microseconds for a point.
+    /// It or its rim is a free curve: the kernel takes a tenth of a second to say how near a line it comes, and
+    /// microseconds for a point.
     free_form: bool,
     held: OnceCell<RefCell<NearestBoundary>>,
 }

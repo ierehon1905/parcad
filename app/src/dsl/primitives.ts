@@ -1,4 +1,7 @@
-import { boxFaces, capFaces, capHull, extrudeFaces, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
+import { isObject, spelled, unknownKeys } from "../selectors";
+import { type Frame, boxFaces, capFaces, capHull, extrudeFaces, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
+import { drawnOn, noteStrayKeys, refuseNamedPoints } from "./drawing-plane";
+import { Group, refuseGroupAsSolid } from "./group";
 import { askHole, drawnAsHole, roundPrimitive, sizeHole } from "./holes";
 import { checkSection, revolve, type SectionEntry, type SectionPoint } from "./section";
 import { EdgeSelection, VertexSelection, describeArgument } from "./selections";
@@ -14,7 +17,9 @@ function split(args: (Shape | BoolOptions)[]): {
   let opts: BoolOptions = {};
   for (const a of args as unknown[]) {
     if (a instanceof Shape) shapes.push(a);
-    else if (a instanceof EdgeSelection || a instanceof VertexSelection) {
+    else if (a instanceof Group) {
+      throw refuseGroupAsSolid(a, "union, cut and intersect");
+    } else if (a instanceof EdgeSelection || a instanceof VertexSelection) {
       const what = a instanceof EdgeSelection ? "an edge selection" : "a corner selection";
       const treat = a instanceof EdgeSelection ? ".edges(…).fillet(r) or .chamfer(d)" : ".vertices(…).fillet(r) or .chamfer(d)";
       throw new Error(
@@ -189,46 +194,130 @@ export function countersink(head: number | string, includedAngle = 90): Shape {
 /** A point in an extruded outline: `[x, y]`, in the plane the shape is drawn on. */
 export type OutlinePoint = [number, number];
 
+/** A 2D region for {@link extrude}: one closed `outer` boundary and optional `holes` strictly inside it. */
+export interface ExtrudeRegion {
+  /** Closed outer boundary in XY (`SectionEntry[]`). */
+  outer: SectionEntry[];
+  /** Closed cutout loops strictly inside `outer` and disjoint from each other. */
+  holes?: SectionEntry[][];
+}
+
 /**
- * A closed outline in XY (a list of `SectionEntry`), given a thickness along Z.
- * Like every primitive it is centred on the origin in Z, from `-height / 2`
- * to `+height / 2`; the outline places it in X and Y.
+ * A closed outline in XY, or `{ outer, holes }`, with a thickness along Z. It is
+ * centred on the origin in Z; the outline places it in X and Y.
  *
- * - `draft` leans the walls in by that many degrees going up, and needs a
- *   convex outline of straight edges: fillet the vertical edges afterwards.
+ * - `on` is the plane the outline is drawn on, so nothing is turned afterwards:
+ *   `"XZ"` is seen from the front, x to the right and z up, its thickness along y;
+ *   `"YZ"` is seen from the right, y to the right and z up, its thickness along x;
+ *   a frame is any other, a slope or a part's face: `{ on: lid.face("top") }`.
+ *   The solid is centred on that plane, half each side.
+ * - `holes` lie strictly inside `outer`, apart.
+ * - `draft` leans the walls in by that many degrees going up, for a convex
+ *   polygon with no `holes`; fillet after.
  *
- * @example extrude([[-5, -5], [5, -5], { through: [10, 0] }, [5, 5], [-5, 5], { through: [-10, 0] }], 3)  // 20 × 10 slot
+ * @example
+ *     // 60 × 40 plate with a central Ø10 circular hole cut in 2D before extruding
+ *     const outer = [[-30, -20], [30, -20], [30, 20], [-30, 20]];
+ *     const bore = [[5, 0], { through: [0, 5] }, [-5, 0], { through: [0, -5] }];
+ *     return extrude({ outer, holes: [bore] }, 4);
+ * @example extrude([[0, 0], [20, 0], [20, 4], [4, 4], [4, 30], [0, 30]], 15, { on: "XZ" })  // an L bracket, 15 mm wide along y
  *
  * @remarks
+ * On an upright plane `draft` leans the walls in towards the viewer.
+ *
  * The drawn counterpart of `revolve`: a plate outline, a cam blank, an
- * L-bracket.
+ * L-bracket. Cutting holes in 2D avoids coplanar boolean imprints and keeps
+ * cylindrical hole walls selectable via `faces({ surface: "cylinder" })`.
  */
 export function extrude(
-  profile: SectionEntry[],
+  profile: SectionEntry[] | ExtrudeRegion,
   height: number,
-  options: { draft?: number } = {},
+  options: { on?: "XY" | "XZ" | "YZ" | Frame; draft?: number } = {},
 ): Shape {
-  const drawn = checkSection(profile, "an extrude outline", "extrude([[-5, -5], [5, -5], [5, 5], [-5, 5]], 2)");
+  noteStrayKeys(options, ["on", "draft"], "extrude");
+  let outer: SectionEntry[];
+  let holes: SectionEntry[][] = [];
+  if (isObject(profile) && !(profile instanceof Shape)) {
+    const unknown = unknownKeys(profile as Record<string, unknown>, ["outer", "holes"], (key, value) =>
+      ["profile", "outline", "boundary"].includes(key)
+        ? spelled("outer", value)
+        : ["hole", "cutouts", "cutout", "inner"].includes(key)
+          ? spelled("holes", value)
+          : undefined,
+    );
+    if (unknown) {
+      throw new Error(`extrude({ outer, holes }, height) region ${unknown}; its keys are \`outer\` and \`holes\`.`);
+    }
+    const region = profile as { outer?: unknown; holes?: unknown };
+    if (!Array.isArray(region.outer)) {
+      throw new Error(
+        `extrude({ outer, holes }, height) requires \`outer\` to be a section entry list; got ${describeArgument(region.outer)}.`,
+      );
+    }
+    outer = region.outer as SectionEntry[];
+    if (region.holes !== undefined) {
+      if (!Array.isArray(region.holes)) {
+        throw new Error(
+          `extrude({ outer, holes }, height) requires \`holes\` to be a list of section profiles (e.g. [hole1, hole2]); got ${describeArgument(region.holes)}.`,
+        );
+      }
+      holes = region.holes as SectionEntry[][];
+    }
+  } else {
+    outer = profile as SectionEntry[];
+  }
+  for (const outline of [outer, ...holes]) refuseNamedPoints(outline, options.on, "an extrude outline");
+  const drawn = checkSection(outer, "an extrude outline", "extrude([[-5, -5], [5, -5], [5, 5], [-5, 5]], 2)");
+  const drawnHoles = holes.map((hole, i) => {
+    if (Array.isArray(hole) && hole.length === 2 && hole.every((n) => typeof n === "number")) {
+      throw new Error(
+        `extrude({ outer, holes }, height): \`holes\` must be a list of section profiles (e.g. holes: [hole]); entry ${i} looks like a single point [${hole.join(", ")}].`,
+      );
+    }
+    return checkSection(hole, `extrude hole ${i + 1}`, "extrude({ outer, holes: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]] }, 2)");
+  });
   if (!(height > 0)) throw new Error("extrude height must be positive");
   const draft = options.draft ?? 0;
   if (Math.abs(draft) >= 90) throw new Error("draft must be between -90 and 90 degrees");
-  const faces = extrudeFaces(profile, height, draft);
+  if (drawnHoles.length > 0 && draft !== 0) {
+    throw new Error(
+      `extrude with holes does not support draft (got draft ${draft}°); extrude without draft and cut tapered pockets separately, or omit draft.`,
+    );
+  }
+  const faces = extrudeFaces(outer, height, draft);
   const ends = draft === 0 ? faces.slice(0, 2).map((f) => f.outline) : [];
   const hull = ends.length === 2 && ends.every((o) => o) ? ends.flatMap((o) => [{ points: o!.points }, ...o!.arcs.map((arc) => ({ arc }))]) : undefined;
-  return Shape.withFaces(new Shape(() => ({ op: "extrude", profile: drawn, height, draft }), []), "extrude", faces, hull);
+  const solid = Shape.withFaces(
+    new Shape(
+      () => ({
+        op: "extrude",
+        profile: drawn,
+        ...(drawnHoles.length > 0 ? { holes: drawnHoles } : {}),
+        height,
+        draft,
+      }),
+      [],
+    ),
+    "extrude",
+    faces,
+    hull,
+  );
+  return drawnOn(solid, options.on, "extrude");
 }
 
 /**
  * A regular polygon prism along Z, first corner on +X: hex stock, a square
  * drive. `size` is across the corners unless `{ across: "flats" }`, which is
- * how hex bar and spanners are sized.
+ * how hex bar and spanners are sized. `on` is the plane it is drawn on, as in
+ * `extrude`: a hex along y is `ngon(6, 10, 30, { on: "XZ" })`.
  */
 export function ngon(
   sides: number,
   size: number,
   height: number,
-  options: { across?: "corners" | "flats"; draft?: number } = {},
+  options: { across?: "corners" | "flats"; on?: "XY" | "XZ" | "YZ" | Frame; draft?: number } = {},
 ): Shape {
+  noteStrayKeys(options, ["across", "on", "draft"], "ngon");
   if (!Number.isInteger(sides) || sides < 3) {
     throw new Error(`ngon needs at least 3 whole sides; got ${sides}`);
   }
@@ -244,7 +333,7 @@ export function ngon(
     const a = (i / sides) * Math.PI * 2;
     return [Math.cos(a) * radius, Math.sin(a) * radius];
   });
-  return extrude(profile, height, { draft: options.draft });
+  return extrude(profile, height, { on: options.on, draft: options.draft });
 }
 
 /**

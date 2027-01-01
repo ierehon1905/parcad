@@ -126,7 +126,7 @@ inline double parcad_helix_deviation(const TopoDS_Wire& spine, double start_radi
 // Geom2d_Line segment on the cylinder with its own fitted 3D curve. Swept by
 // an ISO thread profile, one edge fitted across every turn reads up to 3e-5
 // from the volume's closed form and one per turn within 1e-5 on every coarse
-// size (docs/GOTCHAS.md, "Threads"). FreeCAD's makeLongHelix construction.
+// size (docs/DEV_GOTCHAS.md, "Threads"). FreeCAD's makeLongHelix construction.
 inline std::unique_ptr<TopoDS_Wire> parcad_helix_spine_by_turn(double radius, double pitch,
                                                                int turns, bool left_handed,
                                                                double z0) {

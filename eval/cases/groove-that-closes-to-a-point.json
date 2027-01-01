@@ -1,0 +1,37 @@
+{
+  "name": "groove-that-closes-to-a-point",
+  "script": "eval/scripts/groove-that-closes-to-a-point.js",
+  "why": "The wall of the block is tangent to the inside of the ring, so the groove's mouth is a figure of eight, and a foot covers part of one half. The merge left both holes of the wall in one outline when it began to follow the edges in the corner they share. The kernel's checker passed that face and the mesher left it empty, 234 of 1719 mesh edges open.",
+  "brep": {
+    "size": [
+      12.0,
+      12.0,
+      8.0
+    ],
+    "volume_mm3": 1150.343,
+    "area_mm2": 677.607,
+    "triangles": 1552,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 144.0,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 9,
+    "edges": 40,
+    "curves": 20,
+    "tangent_curves": 0,
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 1.954,
+        "bed_mm2": 144.0,
+        "faces": 1,
+        "bridges": 0
+      }
+    }
+  }
+}

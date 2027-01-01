@@ -22,7 +22,8 @@ shape.
 | orientation: loft, sweep, curved extrude, thread, offset (volume sign); nothing after the last node | an inside-out solid | a walled smooth loft (integration, 2026-09-16) passed every gate; a point outside it probed as material | a skinned loft states its outside and checks the face it presents there (`Skinner::set_outward`, docs/ARCHITECTURE.md), and is not classified again; `facing_outward` at every other operation that builds a solid from surfaces — `thicken` and a `stitchSurfaces` that closes included; after the last node, each closed mesh shell's winding checked against its nesting (`Tessellation::inward_shells`), which also covers a whole mesh of negative volume; probes and fit checks, which make no mesh, ask the B-rep (`check_finished`) | per-operation classification replaces the volume integral it used; the mesh check is free |
 | mesh backstops in `serve::measure` | a surface that does not close; a closed mesh of the wrong solid | unchanged | unchanged, plus the orientation backstop above; where the mesh and the volume integral disagree, each face's mesh is asked whether it covers the face (`Shape::uncovered_faces`), because the integral misreads B-spline walls (docs/GOTCHAS.md) | — |
 | `validity_probe`, `heal_probe` | nothing: diagnostics under an environment variable | — | unchanged | — |
-| booleans | nothing | — | unchanged; they alter their arguments' tolerances in place too, by at most 4.7e-7 mm over the corpus, below every check's resolution | — |
+| cut, intersection (`cut_check.rs`; a union has `require_inputs_kept`) | that the result is what the tools leave: OpenCASCADE raises nothing for one made wrong | a cut that lost most of a part, 79 mm³ of 1216, accepted; one that sealed half a wall in | points on the faces of the result, the part and the tools, classified: refused by name, with the point. 1525 parts and 1000 random ones, no sound cut refused | under a tenth of a cut |
+| booleans (`BRepCheck`) | nothing | — | unchanged; they alter their arguments' tolerances in place too, by at most 4.7e-7 mm over the corpus, below every check's resolution | — |
 | `probe_step`: a foreign STEP file | nothing: it measures, it does not accept | — | unchanged | — |
 
 ## The check on what changed
@@ -48,7 +49,7 @@ both preimages or outside the face in one. `ParcadFaceSelfIntersection`
 point has both preimages inside the face and not both on a seam. Stock
 `BOPAlgo_CheckerSI` reported the sixteen beads' rounds as crossing themselves
 at 0.1 and 0.15 mm on arm64 and at 0.2 mm on x86_64 Windows, the other radii
-clear (docs/GOTCHAS.md, "A closed fillet ring was reported as crossing itself
+clear (docs/DEV_GOTCHAS.md, "A closed fillet ring was reported as crossing itself
 at its seam"). The whole-shape check, `self_interference` without `since`,
 goes through the same subclass.
 
@@ -141,10 +142,10 @@ to be intersected with itself.
   classify the part's orientation. The tray chamfered through its walls, the
   self-intersection gate's founding chamfer case, is held on the kernel
   directly now: through the graph it is built before the pocket
-  (docs/GOTCHAS.md, "A fillet that runs over a hole is built before the cut"). One `BRepCheck` fault the fillet builder
+  (docs/DEV_GOTCHAS.md, "A fillet that runs over a hole is built before the cut"). One `BRepCheck` fault the fillet builder
   used to produce, two wires of a face touching with no vertex there when a
   trim line ends exactly on a hole's rim, is now built right by the vendored
-  kernel (docs/GOTCHAS.md, "A fillet that ends exactly on a hole's rim"). Of 400 fuzzed treatments, one fails
+  kernel (docs/DEV_GOTCHAS.md, "A fillet that ends exactly on a hole's rim"). Of 400 fuzzed treatments, one fails
   `BRepCheck` and one leaves a second shell enclosing material; both are
   refused by the mesh backstop, with its generic message. Fed into a cut or a
   union, both still failed the mesh backstop (4 of 4 tried), or were cut away

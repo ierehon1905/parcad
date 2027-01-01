@@ -50,6 +50,7 @@
 //! The folder is plain files on purpose. Nothing here owns a database, a lock,
 //! or a binary format — `ls`, `grep`, an editor and git all work.
 
+use crate::shared::Went;
 use crate::tenant::{self, Mode};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -60,8 +61,11 @@ pub const SOURCE: &str = "part.js";
 const MANIFEST: &str = "parcad.json";
 const README: &str = "README.md";
 const PREVIEW: &str = "preview.png";
+/// Where the shipped parts' pictures are, inside the folder that ships them (`parcad draw-examples`).
+/// Dotted, so no listing takes it for a folder of parts.
+const SHIPPED_PREVIEWS: &str = ".previews";
 /// The suffix that makes a folder a project.
-const BUNDLE: &str = "parcad";
+pub(crate) const BUNDLE: &str = "parcad";
 /// Removed parts are moved here rather than unlinked. A project folder is the
 /// user's own files; losing one to a mis-click in a list is not recoverable,
 /// and a hidden folder they can rummage through is.
@@ -132,6 +136,9 @@ pub struct Part {
     /// reads, builds or saves it first (`storage.rs`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires: Option<String>,
+    /// The public link the part is shared by, while it is (`shared.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
 }
 
 /// What a thumbnail says it was drawn from. Both are `None` for a picture from
@@ -143,10 +150,14 @@ pub struct Drawn {
     /// Which look drew it: the window bumps its own number when the camera or
     /// the scene changes, and every card redraws.
     pub look: Option<u32>,
+    /// The box it was framed on, mm: the least x, y and z, then the most. The
+    /// window stands the part's bodies on their picture by it, before the part is built.
+    pub framed: Option<[f64; 6]>,
 }
 
 const SOURCE_KEY: &str = "parcad:source";
 const LOOK_KEY: &str = "parcad:look";
+const FRAMED_KEY: &str = "parcad:framed";
 
 /// What a project's `parcad.json` carries.
 ///
@@ -169,7 +180,11 @@ pub struct Manifest {
 /// own, and on a hosted server each shipped part it has no part of the same
 /// name for.
 pub fn tree() -> Result<Vec<Entry>, String> {
-    let mut entries = walk(&dir(), "", 0)?;
+    let mut entries = if crate::guests::has_no_folder() { Vec::new() } else { walk(&dir(), "", 0)? };
+    let links = crate::shared::open_links();
+    if !links.is_empty() {
+        mark_shared(&mut entries, &links);
+    }
     if let Some(shipped) = shipped() {
         let mut own = Vec::new();
         flatten(&entries, &mut own);
@@ -182,6 +197,21 @@ pub fn tree() -> Result<Vec<Entry>, String> {
         }
     }
     Ok(entries)
+}
+
+/// Give each shared part its link. It is kept for as long as it is shared, so nothing expires it.
+fn mark_shared(entries: &mut [Entry], links: &std::collections::HashMap<String, String>) {
+    for entry in entries {
+        match entry {
+            Entry::Folder { children, .. } => mark_shared(children, links),
+            Entry::Part(part) => {
+                if let Some(link) = links.get(&part.path) {
+                    part.shared = Some(link.clone());
+                    part.expires = None;
+                }
+            }
+        }
+    }
 }
 
 /// Put `part` at `path` in the tree, making the folders on the way, in the
@@ -300,13 +330,30 @@ fn describe(stem: &str, path: &str) -> Result<Part, String> {
         title: manifest.title.unwrap_or_else(|| readable(stem)),
         bundle: located.bundle.is_some(),
         source: digest(path).unwrap_or_else(|_| crate::service::script_sha256("")),
-        thumbnail: located.in_bundle(PREVIEW).and_then(|p| drawn(&p)),
+        thumbnail: located.picture(path).and_then(|p| drawn(&p)),
         tags: manifest.tags,
         hidden: manifest.hidden,
         modified,
         shipped: located.shipped,
         expires: (!located.shipped).then(|| crate::storage::expires_on(located.root())).flatten(),
+        shared: None,
     })
+}
+
+/// One part of the listing, by its path.
+pub(crate) fn part(path: &str) -> Result<Part, String> {
+    describe(path.rsplit('/').next().unwrap_or(path), path)
+}
+
+/// `stem`, or with the first number after it that nothing is named by yet.
+pub(crate) fn free_name(stem: &str) -> Result<String, String> {
+    let mut name = stem.to_string();
+    let mut nth = 2;
+    while taken(&name)? {
+        name = format!("{stem}-{nth}");
+        nth += 1;
+    }
+    Ok(name)
 }
 
 /// A file stem as a person would write it. `pipe-tee` is a filename; "pipe tee"
@@ -389,6 +436,15 @@ impl Located {
         self.bundle.as_ref().map(|dir| dir.join(file))
     }
 
+    /// The part's picture, where it has a place to keep one: its own folder's,
+    /// or for a part the server ships the one shipped with it.
+    fn picture(&self, path: &str) -> Option<PathBuf> {
+        if self.shipped {
+            return Some(shipped_preview(&shipped()?, path));
+        }
+        self.in_bundle(PREVIEW)
+    }
+
     /// The manifest, or the default. A malformed one reads as absent on
     /// purpose: it holds a title and some tags, and refusing to list a part
     /// because its label is unparseable would lose the part over the label.
@@ -443,6 +499,11 @@ fn locate(path: &str) -> Result<Located, String> {
     ))
 }
 
+/// Whether `path` is a part the server ships and this account has none of that name.
+pub(crate) fn ships(path: &str) -> bool {
+    locate(path).is_ok_and(|located| located.shipped)
+}
+
 /// Refuse to move, remove or restructure a shipped part, naming what does
 /// change it.
 fn own(path: &str, located: &Located) -> Result<(), String> {
@@ -465,7 +526,7 @@ fn own_copy(base: &Path) -> Result<PathBuf, String> {
 
 /// Whether anything already occupies that path — either form, a folder, or
 /// a part the server ships under that name.
-fn taken(path: &str) -> Result<bool, String> {
+pub(crate) fn taken(path: &str) -> Result<bool, String> {
     Ok(occupied(path)? || locate(path).is_ok())
 }
 
@@ -856,7 +917,7 @@ pub fn write_readme(path: &str, text: &str) -> Result<(), String> {
 ///
 /// Refused when `part.js` has changed since `source`: a slow draw must not
 /// land over a newer edit and then read as current.
-pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32) -> Result<(), String> {
+pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
     let located = locate(path)?;
     let Some(file) = located.in_bundle(PREVIEW) else {
         return Ok(());
@@ -868,11 +929,36 @@ pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32) -> Result<
             "{path:?} has changed since this thumbnail was drawn (script {source}, now {now}); draw it again from the script as it is"
         ));
     }
-    let keyed = crate::png_text::with_text(png, &[(SOURCE_KEY, source), (LOOK_KEY, &look.to_string())])?;
+    crate::storage::writing_in(located.root(), || write_picture(&file, png, source, look, framed))
+}
+
+/// Keep the picture of a part the server ships beside the parts themselves, in the folder being shipped.
+pub fn write_shipped_preview(shipped: &Path, path: &str, png: &[u8], source: &str, look: u32) -> Result<PathBuf, String> {
+    let file = shipped_preview(shipped, path);
+    create_dir(file.parent().unwrap_or(shipped))?;
+    write_picture(&file, png, source, look, None)?;
+    Ok(file)
+}
+
+/// What a shipped part's picture was drawn from, or `None` when the folder holds none.
+pub fn shipped_pictured(shipped: &Path, path: &str) -> Option<Drawn> {
+    drawn(&shipped_preview(shipped, path))
+}
+
+fn shipped_preview(shipped: &Path, path: &str) -> PathBuf {
+    path.split('/').fold(shipped.join(SHIPPED_PREVIEWS), |at, segment| at.join(segment)).with_extension("png")
+}
+
+fn write_picture(file: &Path, png: &[u8], source: &str, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
+    let look = look.to_string();
+    let framed = framed.map(|framed| framed.map(|mm| mm.to_string()).join(" "));
+    let mut entries = vec![(SOURCE_KEY, source), (LOOK_KEY, &look)];
+    entries.extend(framed.as_deref().map(|framed| (FRAMED_KEY, framed)));
+    let keyed = crate::png_text::with_text(png, &entries)?;
     // Renamed into place, so the picker never reads half an image.
     let partial = file.with_extension("png.partial");
     std::fs::write(&partial, keyed).map_err(|e| format!("writing {}: {e}", tenant::shown(&partial)))?;
-    std::fs::rename(&partial, &file).map_err(|e| format!("writing {}: {e}", tenant::shown(&file)))
+    std::fs::rename(&partial, file).map_err(|e| format!("writing {}: {e}", tenant::shown(file)))
 }
 
 /// The same, from what a canvas hands the frontend.
@@ -880,7 +966,7 @@ pub fn write_preview(path: &str, png: &[u8], source: &str, look: u32) -> Result<
 /// The decode lives here rather than in each of the three adapters: a `data:`
 /// URL is the transport the preview arrives in, and one reader of that format
 /// is enough.
-pub fn write_preview_data_url(path: &str, data_url: &str, source: &str, look: u32) -> Result<(), String> {
+pub fn write_preview_data_url(path: &str, data_url: &str, source: &str, look: u32, framed: Option<[f64; 6]>) -> Result<(), String> {
     use base64::Engine;
     let payload = data_url
         .strip_prefix("data:image/png;base64,")
@@ -888,36 +974,48 @@ pub fn write_preview_data_url(path: &str, data_url: &str, source: &str, look: u3
     let png = base64::engine::general_purpose::STANDARD
         .decode(payload)
         .map_err(|e| format!("decoding the preview image: {e}"))?;
-    write_preview(path, &png, source, look)
+    write_preview(path, &png, source, look, framed)
 }
 
-/// What `file` was drawn from, or `None` when there is no image there.
+/// What `file` was drawn from, or `None` when there is no image there, or an empty one.
 fn drawn(file: &Path) -> Option<Drawn> {
+    if crate::png_text::is_empty_picture(file) {
+        return None;
+    }
     let opened = std::io::BufReader::new(std::fs::File::open(file).ok()?);
     let mut found = Drawn::default();
     for (keyword, value) in crate::png_text::text(opened) {
         match keyword.as_str() {
             SOURCE_KEY => found.source = Some(value),
             LOOK_KEY => found.look = value.parse().ok(),
+            FRAMED_KEY => found.framed = value.split(' ').filter_map(|mm| mm.parse().ok()).collect::<Vec<f64>>().try_into().ok(),
             _ => {}
         }
     }
     Some(found)
 }
 
+/// What the project's picture was drawn from, or `None` when it has none.
+/// An error for a project that keeps none: a loose `.js`, or a shipped part.
+pub fn pictured(path: &str) -> Result<Option<Drawn>, String> {
+    let located = locate(path)?;
+    let file = located.in_bundle(PREVIEW).ok_or_else(|| format!("{path:?} has no folder to keep a picture in"))?;
+    Ok(drawn(&file))
+}
+
 /// Where the preview is, when the project has one.
 pub fn preview_path(path: &str) -> Option<String> {
     locate(path)
         .ok()?
-        .in_bundle(PREVIEW)
+        .picture(path)
         .filter(|file| file.is_file())
         .map(|file| file.to_string_lossy().to_string())
 }
 
 pub fn preview(path: &str) -> Result<Vec<u8>, String> {
     let file = locate(path)?
-        .in_bundle(PREVIEW)
-        .filter(|file| file.is_file())
+        .picture(path)
+        .filter(|file| file.is_file() && !crate::png_text::is_empty_picture(file))
         .ok_or_else(|| format!("{path:?} has no preview image"))?;
     std::fs::read(&file).map_err(|e| format!("reading {}: {e}", tenant::shown(&file)))
 }
@@ -978,10 +1076,10 @@ pub fn create_folder(path: &str) -> Result<String, String> {
 /// One operation for both because on disk it is one operation, and because a
 /// picker that can rename but not drag into a folder is half a picker.
 pub fn rename(from: &str, to: &str) -> Result<String, String> {
-    let source = match locate(from) {
+    let (source, went) = match locate(from) {
         Ok(located) => {
             own(from, &located)?;
-            located.root().to_path_buf()
+            (located.root().to_path_buf(), Went::Part(from))
         }
         // Not a part — a folder, then. `safe` has already refused anything that
         // is not a name, so this cannot reach outside the project directory.
@@ -990,7 +1088,7 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
             if !folder.is_dir() {
                 return Err(format!("nothing at {from:?} to rename."));
             }
-            folder
+            (folder, Went::Folder(from))
         }
     };
     if taken(to)? {
@@ -1014,7 +1112,21 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
             tenant::shown(&target)
         )
     })?;
+    crate::shared::moved(went, to);
     Ok(tenant::shown(&target))
+}
+
+/// Move the part another folder on this disk keeps as `named` into this account as `to`, its versions with it.
+pub(crate) fn bring_in(from: &Path, named: &str, to: &str) -> Result<(), String> {
+    safe(named)?;
+    let source = from.join(format!("{named}.{BUNDLE}"));
+    let target = suffixed(&safe(to)?, BUNDLE);
+    create_dir(target.parent().unwrap_or(&target))?;
+    std::fs::rename(&source, &target).map_err(|e| format!("moving a part to {}: {e}", tenant::shown(&target)))?;
+    crate::versions::brought_in(from, named, to);
+    // Its title was made of the name it had; one that cannot be written costs the title, never the part.
+    let _ = set_title(to, &readable(to.rsplit('/').next().unwrap_or(to)));
+    Ok(())
 }
 
 /// Move a part or folder to `.trash`, where a person can get it back.
@@ -1023,17 +1135,17 @@ pub fn rename(from: &str, to: &str) -> Result<String, String> {
 /// between one and a mis-click is a confirmation dialog they have already
 /// learned to dismiss.
 pub fn remove(path: &str) -> Result<String, String> {
-    let source = match locate(path) {
+    let (source, went) = match locate(path) {
         Ok(located) => {
             own(path, &located)?;
-            located.root().to_path_buf()
+            (located.root().to_path_buf(), Went::Part(path))
         }
         Err(_) => {
             let folder = safe(path)?;
             if !folder.is_dir() {
                 return Err(format!("nothing at {path:?} to remove."));
             }
-            folder
+            (folder, Went::Folder(path))
         }
     };
 
@@ -1062,6 +1174,7 @@ pub fn remove(path: &str) -> Result<String, String> {
     // A hosted trash entry expires counting from now, not from the part's last use.
     crate::storage::touch(&target);
     crate::versions::to_trash(path, &target);
+    crate::shared::removed(went);
     Ok(tenant::shown(&target))
 }
 
@@ -1133,6 +1246,11 @@ pub(crate) fn write_file_at(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| format!("writing {}: {e}", tenant::shown(path)))
 }
 
+/// Whether `path` is made of plain names, and so leads nowhere else.
+pub(crate) fn names(path: &str) -> bool {
+    path.split('/').all(|part| not_a_name(part).is_none())
+}
+
 /// Resolve a project path to a location on disk, refusing anything that is not
 /// a name.
 ///
@@ -1193,7 +1311,8 @@ pub(crate) fn not_a_name(segment: &str) -> Option<&'static str> {
 /// found under it, since the name alone never carries the suffix.
 fn confined(path: PathBuf) -> Result<PathBuf, String> {
     let tenant = tenant::current();
-    if tenant.mode == Mode::Hosted {
+    // A guest's folder that is not there holds no link to follow, and `confine` cannot read it.
+    if tenant.mode == Mode::Hosted && !crate::guests::has_no_folder() {
         tenant.confine(&path)?;
     }
     Ok(path)
@@ -1810,7 +1929,7 @@ pub(crate) mod tests {
         scoped(|_| {
             write("knob", "return box(1,1,1);").unwrap();
             let source = crate::service::script_sha256("return box(1,1,1);");
-            write_preview("knob", &crate::png_text::pixel(), &source, 3).unwrap();
+            write_preview("knob", &crate::png_text::pixel(), &source, 3, Some([-10.0, -20.5, 0.0, 10.0, 20.5, 1.25])).unwrap();
             assert!(preview("knob").unwrap().starts_with(b"\x89PNG"));
             let Entry::Part(part) = &tree().unwrap()[0] else {
                 panic!()
@@ -1820,7 +1939,8 @@ pub(crate) mod tests {
                 part.thumbnail,
                 Some(Drawn {
                     source: Some(source.clone()),
-                    look: Some(3)
+                    look: Some(3),
+                    framed: Some([-10.0, -20.5, 0.0, 10.0, 20.5, 1.25])
                 })
             );
 
@@ -1837,9 +1957,32 @@ pub(crate) mod tests {
         scoped(|_| {
             write("knob", "return box(2,2,2);").unwrap();
             let drawn_from = crate::service::script_sha256("return box(1,1,1);");
-            let refused = write_preview("knob", &crate::png_text::pixel(), &drawn_from, 1).unwrap_err();
+            let refused = write_preview("knob", &crate::png_text::pixel(), &drawn_from, 1, None).unwrap_err();
             assert!(refused.contains("changed since"), "{refused}");
             assert!(preview("knob").is_err(), "nothing was written");
+        })
+    }
+
+    #[test]
+    fn an_empty_preview_is_refused_and_one_kept_before_that_reads_as_none() {
+        scoped(|root| {
+            let script = "return box(1,1,1);";
+            write("knob", script).unwrap();
+            let source = crate::service::script_sha256(script);
+            let refused = write_preview("knob", &crate::png_text::empty(&[]), &source, 2, None).unwrap_err();
+            assert!(refused.contains("transparent"), "{refused}");
+            assert!(preview("knob").is_err(), "nothing was written");
+
+            let kept = crate::png_text::empty(&[(SOURCE_KEY, &source), (LOOK_KEY, "2")]);
+            std::fs::write(root.join("knob.parcad").join(PREVIEW), kept).unwrap();
+            let Entry::Part(part) = &tree().unwrap()[0] else {
+                panic!()
+            };
+            assert_eq!(part.thumbnail, None, "the window and My parts both draw it again");
+            assert!(pictured("knob").unwrap().is_none());
+            assert!(preview("knob").is_err(), "a chat's old listing names it still, and is not sent the empty one");
+            write_preview("knob", &crate::png_text::pixel(), &source, 2, None).expect("a real one takes its place");
+            assert!(pictured("knob").unwrap().is_some());
         })
     }
 
@@ -1860,7 +2003,7 @@ pub(crate) mod tests {
         scoped(|root| {
             std::fs::write(root.join("flange.js"), "return box(1,1,1);").unwrap();
             let source = crate::service::script_sha256("return box(1,1,1);");
-            write_preview("flange", &crate::png_text::pixel(), &source, 1).expect("a loose part has nowhere to put it");
+            write_preview("flange", &crate::png_text::pixel(), &source, 1, None).expect("a loose part has nowhere to put it");
             write_readme("flange", "# flange").expect("nor a readme");
             assert!(preview("flange").is_err());
         })

@@ -1,8 +1,11 @@
-// The edge's daily totals (src/counts.ts): new accounts by the way they signed in, and their answers to
-// "Where did you hear about ParCAD?", summed over the days asked for.
+// The edge's daily totals (src/counts.ts): new accounts by the way they signed in, the first request they
+// took, and until 2026-12-25 where they had heard of ParCAD, summed over the days asked for.
 //
 //   bun tools/counts.ts [--days N]        reads the production edge's table through wrangler
-import { HEARD } from "../src/counts";
+import { FIRST } from "../src/counts";
+
+/** The answers of the question asked until 2026-12-25; `chatgpt_apps` was the directory answer until 2026-12-22. */
+const HEARD = ["app_directory", "chatgpt_apps", "website", "search", "social", "mcp_list", "friend", "other", "skipped"];
 
 const at = process.argv.indexOf("--days");
 const days = at > 0 ? Number(process.argv[at + 1]) : 30;
@@ -28,5 +31,5 @@ const line = (kind: string, names: string[]) =>
   names.map((name) => `${name} ${totals.get(`${kind}:${name}`) ?? 0}`).join(", ");
 console.log(`since ${since}`);
 console.log(`signed up: ${line("signup", ["google", "github", "chatgpt", "email", "test"])}`);
-// `chatgpt_apps` was the directory answer until 2026-12-22.
-console.log(`heard:     ${line("heard", [...Object.keys(HEARD), "chatgpt_apps", "skipped"])}`);
+console.log(`first:     ${line("first", FIRST)}`);
+console.log(`heard:     ${line("heard", HEARD)}`);

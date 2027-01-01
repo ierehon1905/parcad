@@ -50,8 +50,9 @@ follow. The sources marked *checked* were opened and their numbers confirmed on
   cap (`MAX_MCP_OUTPUT_TOKENS`), and a result over it saved to a file. A tool may
   raise its own cap with `_meta["anthropic/maxResultSizeChars"]`, up to 500,000
   characters. A tool description is cut at 4,096 characters, 16,384 for a tool
-  loaded by tool search. What parcad measured in practice is in docs/GOTCHAS.md,
-  "A tool reply over 50,000 characters…". Read in the clients' source on
+  loaded by tool search. What parcad measured in practice is in docs/DEV_GOTCHAS.md,
+  "A tool reply over 50,000 characters reaches the model as a 2 KB preview".
+  Read in the clients' source on
   2026-11-12: Codex sends a model a tool's name, description and input schema,
   keeps 10,000 bytes of a result by default, and reads `structuredContent` in
   place of the text when there is one (`codex-rs/tools/src/mcp_tool.rs`,
@@ -88,6 +89,14 @@ evidence for parcad.
   too old" from a type error took refusals per trial from 1,5,1 / 3,3,3 to 1
   in every trial; `edges` on every treatment took an authoring case for
   `.expect()` from 5/6 to 6/6 with the count read off the first reply.
+- **Advice in the reference is not heard; a refusal is obeyed, wrong advice included.**
+  2026-12-31, docs/PERCEPTION.md §52: the same sentence about
+  choosing a call moved 0 to 2 of 6 haiku trials from the reference, the tool
+  descriptions or the opening instructions, and 8 of 8 from the request. The refusal
+  that said "or drop `smooth`" was followed in 25 of 25. Reworded in words it moved half;
+  with the finished call worked out from the script's own numbers, 15 of 15, and 11 of
+  those had the round top asked for. Offered where it did not apply, it spoiled a boat,
+  so measure whether it applies.
 - **A case at its ceiling measures nothing, and says so.** Three of the
   batch's cases were 6/6 before the change — haiku already read "invalid
   redefinition of parameter name" beside a line pointer as a name collision,
@@ -240,6 +249,15 @@ evidence for parcad.
   last sentence of `hand_over` (0 of 8, two wordings), once in 6 as the
   field `after_printing`, and 4 of 4 by sonnet from that field.
 
+- **Put the thing in the reply, rather than the call that would make it.** In a
+  chat that draws no 3D view, `open_project` said to call `photograph_part` and
+  paste its `markdown`: haiku did in 7 of 16 trials, over two wordings, and
+  otherwise told the user a picture could be made. With the picture's
+  `markdown` in the reply itself, 8 of 8 replies held a picture, though 7 of
+  them pasted another view the model drew after reading it. On four Chinese
+  models the same reply took pictures from 10 of 16 to 14 of 16, and stopped
+  them telling the user to drag a 3D view that was not there, 8 of 16 to none
+  (`eval/field/show-it-where-nothing-draws.md`, 2026-12-29).
 - **Instructions are not shown to every model.** A subagent of a Claude Code
   session gets the tool names and no server instructions (0 of 4 against the
   session's 4 of 4). A rule that lived only there, the request's numbers
@@ -251,7 +269,7 @@ evidence for parcad.
   before repeating it. docs/PERCEPTION.md §32.
 
 - **An outline beats a file, and a file beats a script.** A 56-body
-  assembly in one 143K script (2026-12-14, docs/NEXT.md, "A large assembly")
+  assembly in one 143K script (2026-12-14, docs/notes/large-assembly.md)
   was hidden by the client in every trial, and Haiku 5.5 got 0 of 3 right,
   reading it by making edits throw. Split into 13 files with `read_project`
   serving an outline of each module's signatures and then one file or a range
@@ -272,7 +290,7 @@ evidence for parcad.
   trials told the user it was ready. Nothing in the reply was false; it did not
   say what no check had read. One more verdict that names each hole nobody
   checks, with its measured size and what to compare it with, took that to eight
-  of eight saying no, and cost a sound part nothing (docs/PERCEPTION.md §49).
+  of eight saying no, and cost a sound part nothing (docs/PERCEPTION.md §54).
   A verdict says what it did not look at.
 - **A number in an example is taken for the part's.** The same verdict first
   showed the check to write with a D-bore's own numbers, and one trial read the
@@ -343,7 +361,7 @@ evidence for parcad.
 
 11. Hold the tool list to what a model reads of it: each description under
     4,000 characters, the most Claude Code shows of one, and each input schema
-    under 4,000; the whole list less its output schemas under 57,000, about 14k
+    under 4,000; the whole list less its output schemas under 58,000, about 14k
     tokens, which a client without tool search puts in front of every turn
     (raised from 56,000 for a project's files: `file` on four tools and
     read_project's outline, which spare a model a 143K-character read; `variant`
@@ -366,7 +384,7 @@ In `crates/parcad-host/src/reply_budget.rs` and `mcp.rs`:
 
 - `any_part_fits_the_budget`: rule 1 for evaluate_part and edit_part on a
   synthetic worst case of 200 bodies; with the kernel,
-  `every_reply_fits_its_budget_whatever_the_part` on every seed, every corpus
+  `mcp::tests::every_reply` on every seed, every corpus
   part in named bodies and 60 generated bodies. probe_part, list_entities and
   measure_wall_thickness trim to the same budget through `reply_budget::fits`.
 - `the_tool_list_fits_what_a_model_reads`: rule 11, on the list a client is
@@ -386,7 +404,7 @@ In `field/`: the `hid` column and two recorded fixtures of hidden replies.
   measured into their wording, and export_part's and save_project's output
   schemas carry the whole verdict tree (11,558 and 8,096 characters of types).
 - No open model has been measured: opencode 2.0.29 stalls before it starts
-  any MCP server (docs/GOTCHAS.md), and its free models refuse any other
+  any MCP server (docs/DEV_GOTCHAS.md), and its free models refuse any other
   client.
 - No `query` parameter yet: the Context7 result suggests `read_docs(query)`
   ranked on the server would beat names and sections.

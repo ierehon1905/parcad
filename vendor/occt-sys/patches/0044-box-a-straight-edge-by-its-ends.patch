@@ -1,0 +1,95 @@
+Box a straight edge by its two ends.
+
+What it fixes
+  BRepBndLib::Add made an adaptor of every edge, an evaluator of the adaptor and a curve
+  of its own for that, on the heap, to find that the box of a straight edge is the box of
+  its two ends. Most edges are straight, and a boolean, a merge and a point-in-solid test
+  each ask for the box of every face they are given.
+  A straight edge goes to BndLib::Add for lines, which is what that chain came to.
+
+How it was measured
+  Every face and edge of 200 random solids of boxes, cylinders, cones, spheres and tori,
+  half of the solids turned and moved: 39748 boxes, the same to the bit, in a quarter less
+  time.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKTopAlgo/BRepBndLib/BRepBndLib.cxx
++++ b/src/ModelingAlgorithms/TKTopAlgo/BRepBndLib/BRepBndLib.cxx
+@@ -14,11 +14,13 @@
+ 
+ #include <Bnd_Box.hxx>
+ #include <BndLib_Add3dCurve.hxx>
++#include <BndLib.hxx>
+ #include <BndLib_AddSurface.hxx>
+ #include <BRep_Tool.hxx>
+ #include <BRepAdaptor_Curve.hxx>
+ #include <BRepAdaptor_Surface.hxx>
+ #include <BRepBndLib.hxx>
++#include <Geom_Line.hxx>
+ #include <Geom_Surface.hxx>
+ #include <Poly_Polygon3D.hxx>
+ #include <Poly_PolygonOnTriangulation.hxx>
+@@ -78,6 +80,32 @@
+ //
+ //=================================================================================================
+ 
++//! Adds the box of an edge with a curve. Most are straight, and the box of one is that of its two
++//! ends: it takes no adaptor to ask for them.
++static void addEdge(const TopoDS_Edge& theEdge, BRepAdaptor_Curve& theCurve, Bnd_Box& theBox)
++{
++  TopLoc_Location                aLoc;
++  double                         aFirst, aLast;
++  const occ::handle<Geom_Curve>& aCurve = BRep_Tool::Curve(theEdge, aLoc, aFirst, aLast);
++  if (!aCurve.IsNull() && aCurve->DynamicType() == STANDARD_TYPE(Geom_Line)
++      && (aLoc.IsIdentity() || std::abs(aLoc.Transformation().ScaleFactor()) == 1.0))
++  {
++    const gp_Lin aLine = static_cast<const Geom_Line*>(aCurve.get())->Lin();
++    Bnd_Box      aBox;
++    BndLib::Add(aLoc.IsIdentity() ? aLine : aLine.Transformed(aLoc.Transformation()),
++                aFirst,
++                aLast,
++                BRep_Tool::Tolerance(theEdge),
++                aBox);
++    theBox.Add(aBox);
++    return;
++  }
++  theCurve.Initialize(theEdge);
++  BndLib_Add3dCurve::Add(theCurve, BRep_Tool::Tolerance(theEdge), theBox);
++}
++
++//=================================================================================================
++
+ void BRepBndLib::Add(const TopoDS_Shape& S, Bnd_Box& B, bool useTriangulation)
+ {
+   TopExp_Explorer ex;
+@@ -124,8 +152,7 @@
+               const TopoDS_Edge& anEdge = TopoDS::Edge(ex2.Current());
+               if (BRep_Tool::IsGeometric(anEdge))
+               {
+-                BC.Initialize(anEdge);
+-                BndLib_Add3dCurve::Add(BC, BRep_Tool::Tolerance(anEdge), B);
++                addEdge(anEdge, BC, B);
+               }
+             }
+             B.Enlarge(BRep_Tool::Tolerance(F));
+@@ -145,8 +172,7 @@
+ 
+     if (!useTriangulation && BRep_Tool::IsGeometric(E))
+     {
+-      BC.Initialize(E);
+-      BndLib_Add3dCurve::Add(BC, BRep_Tool::Tolerance(E), B);
++      addEdge(E, BC, B);
+       continue;
+     }
+ 
+@@ -197,8 +223,7 @@
+       {
+         if (BRep_Tool::IsGeometric(E))
+         {
+-          BC.Initialize(E);
+-          BndLib_Add3dCurve::Add(BC, BRep_Tool::Tolerance(E), B);
++          addEdge(E, BC, B);
+         }
+       }
+     }

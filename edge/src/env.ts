@@ -5,6 +5,10 @@ export interface Env {
   PUBLIC_HOST: string;
   /** Where the edge reaches the host: `https://origin.parcad.dev`. */
   ORIGIN: string;
+  /** The Worker that stands in for the host while it cannot be reached (`spare/`); unset, a host that is gone is an error. */
+  SPARE?: Fetcher;
+  /** Where the test's spare runs in place of SPARE; read on a loopback PUBLIC_HOST only. */
+  TEST_SPARE?: string;
   MAIL_FROM: string;
   /** The Ed25519 private key the passes are signed with, PKCS#8 base64. A secret. */
   EDGE_KEY: string;
@@ -19,6 +23,8 @@ export interface Env {
   TEST_COUNTRY?: string;
   /** "1" forwards a tokenless `/mcp` request to the host as a visitor; unset, the edge answers 401 itself. */
   LIST_WITHOUT_SIGN_IN?: string;
+  /** "1" lets a person in Claude make a first part before signing in: only calls from Anthropic's own addresses. */
+  GUESTS?: string;
   /**
    * Comma-separated client ids whose tokens each browser keeps for itself: ParCAD web's
    * metadata document. A sign-in through one leaves the same account's other sign-ins standing.
@@ -37,7 +43,9 @@ export interface Env {
   CHATGPT_CLIENT_SECRET?: string;
   /** Where the test's mock of OpenAI's sign-in runs; read on a loopback PUBLIC_HOST only. */
   TEST_CHATGPT_ISSUER?: string;
-  /** Sends the email codes; without it a local run prints them. */
+  /** Sends the email codes: Cloudflare Email Sending. */
+  EMAIL?: SendEmail;
+  /** Sends a code when EMAIL would not. With neither, a local run prints them. */
   RESEND_API_KEY?: string;
   /** A bot and the developer's chat with it, where a `send_feedback` message is delivered. Secrets. */
   TELEGRAM_BOT_TOKEN?: string;
@@ -46,12 +54,16 @@ export interface Env {
   TEST_TELEGRAM_API?: string;
   /** The access code a directory's reviewer signs in with, each sign-in as an account of its own; unset, the way in does not exist. A secret. */
   REVIEW_CODE?: string;
+  /** The key `parcad shared check` sends its messages to `/p/checked` with; unset, that path is a 404. A secret. */
+  SHARED_CHECK_KEY?: string;
   /** The token OpenAI's plugin portal asks to find at `/.well-known/openai-apps-challenge`; unset, that path is a 404. A secret. */
   OPENAI_APPS_CHALLENGE?: string;
   /** "1" offers a sign-in that takes any address, on a loopback PUBLIC_HOST only. */
   TEST_SIGN_IN?: string;
   OAUTH_KV: KVNamespace;
   ACCOUNTS: KVNamespace;
+  /** The daily totals of parcad.dev's pages (`page-counts.ts`); unset, a page's report is answered and kept nowhere. */
+  COUNTS?: D1Database;
   OAUTH_PROVIDER: OAuthHelpers;
 }
 

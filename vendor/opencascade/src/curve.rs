@@ -64,6 +64,18 @@ impl Face {
     pub fn hole_wires(&self) -> Vec<Wire> {
         (0..).map(|index| ffi::parcad_hole_wire(&self.inner, index)).take_while(|wire| !wire.is_null()).map(|inner| Wire { inner }).collect()
     }
+
+    /// Build a planar face at `z` from `outer` and one or more inner `holes`,
+    /// enforcing strict containment, pairwise hole disjointness, opposite wire
+    /// orientation, and exact area conservation.
+    pub fn from_wire_with_holes(outer: &Wire, holes: &[&Wire], z: f64) -> Result<Face, String> {
+        let mut builder = ffi::parcad_face_with_holes(z, &outer.inner);
+        for hole in holes {
+            builder.pin_mut().add_hole(&hole.inner);
+        }
+        let inner = builder.build().map_err(|e| e.what().to_string())?;
+        Ok(Face { inner })
+    }
 }
 
 impl Edge {
@@ -204,6 +216,7 @@ pub(crate) mod ffi {
         type TopoDS_Edge = opencascade_sys::ffi::TopoDS_Edge;
         type TopoDS_Face = opencascade_sys::ffi::TopoDS_Face;
         type ParcadLoft;
+        type ParcadFaceWithHoles;
         type ParcadFit;
         type ParcadInset;
         type ParcadInsetMeasure;
@@ -225,6 +238,10 @@ pub(crate) mod ffi {
         fn add_wire(self: Pin<&mut ParcadLoft>, wire: &TopoDS_Wire);
         fn add_point(self: Pin<&mut ParcadLoft>, x: f64, y: f64, z: f64);
         fn build(self: Pin<&mut ParcadLoft>) -> Result<UniquePtr<TopoDS_Shape>>;
+
+        fn parcad_face_with_holes(z: f64, outer: &TopoDS_Wire) -> UniquePtr<ParcadFaceWithHoles>;
+        fn add_hole(self: Pin<&mut ParcadFaceWithHoles>, hole: &TopoDS_Wire);
+        fn build(self: &ParcadFaceWithHoles) -> Result<UniquePtr<TopoDS_Face>>;
 
         fn parcad_fit(points: &[f64], tolerance: f64, closed: bool) -> Result<UniquePtr<ParcadFit>>;
         fn edge(self: &ParcadFit) -> UniquePtr<TopoDS_Edge>;

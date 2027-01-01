@@ -1,0 +1,93 @@
+Keep the line of a section on the surface it lies on.
+
+What it fixes
+  IntTools_FaceFace walks along the line in which two surfaces meet and approximates it, in
+  space and on each surface. The curve on a surface is good to a tolerance, so near an end of
+  the surface it could go past it, by 4e-7 of the parameter in the case found. On most
+  surfaces that is 4e-7 of the size. Past a pole the normal is turned over, and a point of a
+  Geom_OffsetSurface lies on the other side, twice the offset away. The line on the inner
+  wall of a bell 1 mm thick, cut through its axis, was said to be 2 mm off, and the cut
+  with that line kept both halves of the wall.
+  The poles of the curve are put back within the bounds of the surface, in each direction
+  that is not periodic. A B-spline lies within the hull of its poles, so the curve does too.
+
+How it was measured
+  The bell above, a shell of a revolved spline 1 mm thick, cut by a plane through its axis:
+  a tolerance of 2.0 for the line and is 1e-4, and half of the volume.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKBO/IntTools/IntTools_FaceFace.cxx
++++ b/src/ModelingAlgorithms/TKBO/IntTools/IntTools_FaceFace.cxx
+@@ -13,6 +13,7 @@
+ // Alternatively, this file may be used under the terms of Open CASCADE
+ // commercial license or contractual agreement.
+ 
++#include <algorithm>
+ #include <IntTools_FaceFace.hxx>
+ 
+ #include <BRepTools.hxx>
+@@ -686,6 +687,31 @@
+     if (aIC.TangentialTolerance() < aTolFMax)
+     {
+       aIC.SetTangentialTolerance(aTolFMax);
++    }
++  }
++}
++
++//=================================================================================================
++
++//! Puts the poles of a curve approximated on a surface back within the bounds of the surface. An
++//! approximation can go past an end by less than its tolerance. Past a pole the normal is turned
++//! over, so a point of an offset surface went to the other side, twice the offset away.
++static void keepWithinBounds(const occ::handle<Geom_Surface>& theSurface,
++                             NCollection_Array1<gp_Pnt2d>&     thePoles)
++{
++  double aU1, aU2, aV1, aV2;
++  theSurface->Bounds(aU1, aU2, aV1, aV2);
++  const bool isUFree = theSurface->IsUPeriodic();
++  const bool isVFree = theSurface->IsVPeriodic();
++  for (gp_Pnt2d& aPole : thePoles)
++  {
++    if (!isUFree)
++    {
++      aPole.SetX(std::clamp(aPole.X(), aU1, aU2));
++    }
++    if (!isVFree)
++    {
++      aPole.SetY(std::clamp(aPole.Y(), aV1, aV2));
+     }
+   }
+ }
+@@ -1480,6 +1506,7 @@
+                 if (myApprox2)
+                 {
+                   mbspc.Curve(2, tpoles2d);
++                  keepWithinBounds(myHS2->Surface(), tpoles2d);
+ 
+                   occ::handle<Geom2d_BSplineCurve> BS2 =
+                     new Geom2d_BSplineCurve(tpoles2d,
+@@ -1567,6 +1594,7 @@
+                 if (myApprox1)
+                 {
+                   mbspc.Curve(1, tpoles2d);
++                  keepWithinBounds(myHS1->Surface(), tpoles2d);
+                   occ::handle<Geom2d_BSplineCurve> BS2 =
+                     new Geom2d_BSplineCurve(tpoles2d,
+                                             mbspc.Knots(),
+@@ -1660,6 +1688,7 @@
+                     occ::handle<Geom2d_BSplineCurve> BS1;
+                     NCollection_Array1<gp_Pnt2d>     tpoles2d(1, nbpoles);
+                     mbspc.Curve(2, tpoles2d);
++                    keepWithinBounds(myHS1->Surface(), tpoles2d);
+                     //
+                     BS1 = new Geom2d_BSplineCurve(tpoles2d,
+                                                   mbspc.Knots(),
+@@ -1696,6 +1725,7 @@
+                     occ::handle<Geom2d_BSplineCurve> BS2;
+                     NCollection_Array1<gp_Pnt2d>     tpoles2d(1, nbpoles);
+                     mbspc.Curve((myApprox1) ? 3 : 2, tpoles2d);
++                    keepWithinBounds(myHS2->Surface(), tpoles2d);
+                     BS2 = new Geom2d_BSplineCurve(tpoles2d,
+                                                   mbspc.Knots(),
+                                                   mbspc.Multiplicities(),

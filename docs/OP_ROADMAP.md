@@ -213,11 +213,11 @@ A **thread** was held back for a measurement: a helical groove cut through its
 coaxial cylinder opened past two turns. Diagnosed, it was never the boolean —
 parcad's seam-pcurve pass dropped a pcurve the groove's other strips of the
 same cylinder still used, and a guard for a different part had fixed it on main
-before the helix merged (docs/GOTCHAS.md). What shipped is `Op::Thread`, as
+before the helix merged (docs/DEV_GOTCHAS.md). What shipped is `Op::Thread`, as
 `threadedRod` and `threadedHole`: the ISO 68-1 basic profile, swept in the
 axial plane along a helix of one edge per turn (FreeCAD's construction, chosen
 over cq_warehouse's ruled faces, bd_warehouse's lofted loops and the MakeBottle
-tutorial's `ThruSections` by measurement — GOTCHAS "Threads"), measured against
+tutorial's `ThruSections` by measurement — docs/DEV_GOTCHAS.md, "Threads"), measured against
 its closed form on every build. The **thread annotation on the node** — a
 `PartReport` that says "M6 × 1, 12 deep" for a hole whose geometry is honestly
 a 5 mm drill — is still worth having for machined parts, where the tap drill

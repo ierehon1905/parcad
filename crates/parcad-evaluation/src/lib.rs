@@ -7,6 +7,7 @@
 //! a tab (`crates/parcad-wasm-host`). Nothing may assemble a summary of its own
 //! — see docs/ARCHITECTURE.md, "One application, two windows, and one with none".
 
+pub use pairs::pairs_exactly;
 use parcad_core::{
     graph::{Doc, Op},
     mesh::Tessellation,
@@ -15,6 +16,7 @@ use parcad_occt::protocol::LoosestGap;
 use serde::Serialize;
 
 /// Read an intent graph, naming the fix if it will not parse.
+mod anchors;
 pub mod brief;
 pub mod checks;
 mod close_up;
@@ -22,13 +24,16 @@ pub mod form;
 pub mod holes;
 mod joints;
 pub mod loosest;
+mod measured;
 pub mod openings;
 mod symmetry;
 pub mod press_fit;
+mod pairs;
 pub mod print;
 pub mod print_layout;
 pub mod variants;
 
+pub use anchors::AnchorReport;
 pub use brief::BriefReport;
 pub use checks::{ChecksReport, FailedCheck};
 pub use close_up::{CloseUp, SectionCut, REFERENCE_IN_CLOSE_UP};
@@ -36,6 +41,7 @@ pub use form::FormReport;
 pub use holes::{HoleReport, SizedHole};
 pub use joints::{JointFinding, JointsReport};
 pub use loosest::loosest_fit;
+pub use measured::{evaluated, evaluated_with, measure_brep, measure_mesh, snapshot, snapshot_with, MeshMeasures};
 pub use openings::OpeningsReport;
 pub use symmetry::{SymmetryReport, UnmirroredPair};
 pub use press_fit::{PressFitReport, PressRing};
@@ -88,73 +94,6 @@ pub fn parse_graph(graph: serde_json::Value) -> Result<Doc, String> {
     parcad_core::envelope::parse_doc(graph)
 }
 
-/// The evaluation of a built part: measured, described and ready to draw.
-///
-/// `wall_ms` is what the build took as the caller saw it, and `reused` whether
-/// it came from a build already made for the same graph.
-pub fn evaluated(
-    doc: &Doc,
-    s: &parcad_occt::Success,
-    wall_ms: u64,
-    reused: bool,
-) -> Result<Evaluated, String> {
-    let (snapshot, bounds) = described(doc, s, wall_ms, reused)?;
-    Ok(Evaluated {
-        bounds,
-        reference_bodies: s.reference_bodies().iter().map(|b| b.to_string()).collect(),
-        snapshot,
-        positions: s.positions.clone(),
-        normals: s.normals.clone(),
-        indices: s.indices.clone(),
-        face_runs: s.face_runs.clone(),
-        faces: s.faces.clone(),
-        edges: s.edges.clone(),
-        triangle_bodies: parcad_occt::drawing::TriangleOwners::of(s).bodies,
-        body_names: s.bodies.iter().map(|body| body.name.clone()).collect(),
-        measuring: Vec::new(),
-    })
-}
-
-/// [`evaluated`]'s snapshot alone, for a caller that has drawn the mesh already.
-pub fn snapshot(doc: &Doc, s: &parcad_occt::Success, wall_ms: u64, reused: bool) -> Result<EvaluationSnapshot, String> {
-    Ok(described(doc, s, wall_ms, reused)?.0)
-}
-
-fn described(
-    doc: &Doc,
-    s: &parcad_occt::Success,
-    wall_ms: u64,
-    reused: bool,
-) -> Result<(EvaluationSnapshot, parcad_core::measure::Aabb), String> {
-    let (report, tess) = measure_brep(doc, s)?;
-    let mut snapshot = describe(doc, &report, s, body_reports(s), tag_extents(doc, s), wall_ms);
-    if snapshot.kind != "solid" && s.bodies.is_empty() {
-        let c = match &s.mass {
-            Some(exact) => exact.centroid,
-            None => {
-                let c = parcad_core::measure::area_centroid(&tess.vertices, &tess.triangles);
-                [c.x, c.y, c.z]
-            }
-        };
-        snapshot.centroid = round_point(c);
-    }
-    snapshot.reused_build = reused;
-    snapshot.deviation_mm = s.deviation_mm.map(round_mm);
-    if let Some(bound) = doc.stated_curve_bound() {
-        // A bound rounds up, never down: 0.00004 mm must not read as 0.
-        snapshot.curve_bound_mm = Some((bound.mm * 1e6).ceil() / 1e6);
-        snapshot.curve_bound = Some(if bound.certified { "certified" } else { "estimated" });
-    }
-    snapshot.loft_wall_mm = s.loft_wall_mm.map(|w| WallRange { min: round_mm(w.min), max: round_mm(w.max) });
-    snapshot.facet_sag_mm = s.facet_sag_mm.map(round_mm);
-    snapshot.thickened_mm = s.thickened_mm.map(|w| WallRange { min: round_mm(w.min), max: round_mm(w.max) });
-    snapshot.offset_mm = s.offset_mm.map(|w| WallRange { min: round_mm(w.min), max: round_mm(w.max) });
-    snapshot.patch_gap_mm = s.patch_gap_mm.map(|d| (d * 1e6).ceil() / 1e6);
-    // An error bound rounds up: a step of 1e-15 must not read as none.
-    snapshot.curvature_jump_per_mm = s.curvature_jump_per_mm.map(|d| (d * 1e6).ceil() / 1e6);
-    Ok((snapshot, report.bounds))
-}
-
 /// A part as binary STL — the welded triangles the viewport shows — and the
 /// part it describes, measured as `evaluate_part` measures it; `deflection_mm`
 /// is how far the file's triangles may stray from that.
@@ -200,9 +139,8 @@ pub fn three_mf(
     let (report, tess) = measure_brep(doc, s)?;
     let bodies = parcad_occt::body_meshes(s);
     let (reports, fits) = body_reports(s);
-    let whole = ([report.bounds.min.x, report.bounds.min.y, report.bounds.min.z], [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z]);
     let bed = doc.brief.as_ref().and_then(|brief| brief.bed());
-    let layout = print_layout::lay(print_layout::pieces(doc, s, whole, &reports, &fits), bed);
+    let layout = print_layout::lay(print_layout::pieces(doc, s, &report, &reports, &fits), bed);
     let mut objects = file_objects(doc, name, &tess, &bodies);
     for object in &mut objects {
         object.pose = layout.as_ref().and_then(|layout| layout.pose_of(object.parts[0].name));
@@ -641,6 +579,10 @@ pub struct EvaluationSnapshot {
     /// until a `moves` or `pushes` check under `checks.mechanism` says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanism: Option<checks::MechanismPath>,
+    /// The same for a part whose mechanism names several movements: one
+    /// each, by name and on a drive of its own. Then `mechanism` is absent.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub movements: Vec<checks::MechanismPath>,
     /// What the part stands on: the surface in its lowest plane and the number
     /// of separate patches it is in. A printed part rests on that face, and
     /// eighteen small patches where one slab was meant is the underside defect
@@ -768,42 +710,6 @@ fn one_body() -> usize {
     1
 }
 
-/// A frame the script named on a shape, where the built part has it.
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-pub struct AnchorReport {
-    pub name: String,
-    /// The named body it is on and was measured against; absent for a part in one shape.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub body: Option<String>,
-    pub origin: [f64; 3],
-    pub z: [f64; 3],
-    /// How far the origin is from the body's surface, never negative: 0 on it.
-    pub off_surface_mm: f64,
-    /// Which side of the surface the origin is on when it is off it: `air`,
-    /// or `material` for one buried inside the body.
-    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
-    pub side: Option<&'static str>,
-    /// For an origin on the surface, which way z goes: `out of the body`,
-    /// as an anchor's z should, or `into the body`, a frame turned over.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub z_points: Option<&'static str>,
-}
-
-impl AnchorReport {
-    pub fn of(a: &parcad_occt::AnchorMeasured) -> Self {
-        let off = round_mm(a.signed_mm.abs());
-        Self {
-            name: a.name.clone(),
-            body: a.body.clone(),
-            origin: round_point(a.origin),
-            z: round_point(a.z),
-            off_surface_mm: off,
-            side: (off > 0.0).then_some(if a.signed_mm < 0.0 { "material" } else { "air" }),
-            z_points: a.z_out.map(|out| if out { "out of the body" } else { "into the body" }),
-        }
-    }
-}
-
 /// One named body of a part that returns several, measured alone.
 ///
 /// The same measurements the part-level snapshot carries, off this body's
@@ -830,6 +736,10 @@ pub struct BodyReport {
     /// interference checks like any body, never judged as a print.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bought: Option<String>,
+    /// The groups the script returned it in, outermost first, the object a
+    /// `printedTogether` prints as the last of them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub group: Vec<String>,
     pub size: [f64; 3],
     pub bounds_min: [f64; 3],
     pub bounds_max: [f64; 3],
@@ -869,6 +779,7 @@ impl BodyReport {
             reference: b.reference,
             made: None,
             bought: None,
+            group: Vec::new(),
             size: round_point([size.x, size.y, size.z]),
             bounds_min: round_point([b.bounds.min.x, b.bounds.min.y, b.bounds.min.z]),
             bounds_max: round_point([b.bounds.max.x, b.bounds.max.y, b.bounds.max.z]),
@@ -966,18 +877,6 @@ pub struct BodyFit {
 /// lists and the first it leaves out, whose clearance is the least of the
 /// rest. Every pair that could touch or interfere is measured too.
 pub const NEAREST_PAIRS: usize = 17;
-
-/// Which body pairs a build of `doc` measures exactly: the nearest
-/// [`NEAREST_PAIRS`], the ones its checks read, and the nearest of each of
-/// `bodies`, which a reply that names them lists. Every other pair is
-/// bounded, and certainly clear.
-pub fn pairs_exactly(doc: &Doc, bodies: &[String]) -> parcad_occt::Exactly {
-    parcad_occt::Exactly {
-        nearest: NEAREST_PAIRS,
-        bodies: bodies.to_vec(),
-        pairs: doc.checks.iter().filter_map(|check| check.pair().cloned()).collect(),
-    }
-}
 
 impl From<&parcad_occt::BodyFit> for BodyFit {
     fn from(f: &parcad_occt::BodyFit) -> Self {
@@ -1172,9 +1071,12 @@ pub struct Treatment {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub continuity: Option<String>,
     /// Cuts made again after this treatment, inner first: its stripe ran over
-    /// a hole they cut, so it was built before them and the hole stays through.
+    /// a hole they cut, so the kernel reordered this treatment before them and
+    /// replayed the cuts so the hole stays through. Named with the verb
+    /// (`reordered_before_cuts`, not `before_cuts`) because small models read
+    /// `before_cuts: [7]` backwards as "cuts that came before the treatment".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub before_cuts: Vec<usize>,
+    pub reordered_before_cuts: Vec<usize>,
     /// How many edges the selector actually resolved to on the shape this
     /// treatment ran against — measured, not the `.expect()` the script
     /// wrote. For an `.edges(...)` selection it is counted the way `.expect`
@@ -1314,14 +1216,15 @@ pub struct Region {
     pub visible: bool,
 }
 
-/// Copy each body's `.made()` and `.bought()` from the graph onto its report,
-/// where the print check and a reader find them.
+/// Copy onto each body's report what the graph says of it that no measurement
+/// can: how it is made or bought, what it prints with, the groups it is in.
 pub fn declare_processes(doc: &Doc, named_bodies: &mut [BodyReport]) {
     let Some(declared) = doc.bodies() else { return };
     for report in named_bodies {
         if let Some(body) = declared.iter().find(|b| b.name == report.name) {
             report.made = body.made.as_ref().map(parcad_core::graph::Process::describe);
             report.bought = body.bought.clone();
+            report.group = body.group.iter().chain(&body.printed_together).cloned().collect();
         }
     }
 }
@@ -1344,12 +1247,8 @@ pub fn describe(
     let kind = part_kind(s);
     let mut named_bodies = named_bodies;
     declare_processes(doc, &mut named_bodies);
-    let whole = (
-        [report.bounds.min.x, report.bounds.min.y, report.bounds.min.z],
-        [report.bounds.max.x, report.bounds.max.y, report.bounds.max.z],
-    );
     let bed = doc.brief.as_ref().and_then(|brief| brief.bed());
-    let pieces = if kind == "solid" { print_layout::pieces(doc, s, whole, &named_bodies, &between_bodies) } else { Vec::new() };
+    let pieces = if kind == "solid" { print_layout::pieces(doc, s, report, &named_bodies, &between_bodies) } else { Vec::new() };
     let solids: Vec<&BodyReport> = named_bodies.iter().filter(|b| b.kind == "solid" && !b.reference).collect();
     let (volume, watertight, non_manifold, centroid) = match kind {
         "solid" => (
@@ -1448,7 +1347,8 @@ pub fn describe(
         voids: report.mesh.voids,
         named_bodies,
         between_bodies,
-        mechanism: doc.mechanism.as_ref().and_then(|m| m.resolve().ok()).map(|linkage| checks::MechanismPath::from(&linkage)),
+        mechanism: doc.mechanism.as_ref().and_then(checks::MechanismPath::declared),
+        movements: doc.movements.iter().filter_map(checks::MechanismPath::declared).collect(),
         stands_on: if kind == "solid" { report.stands_on.as_ref().map(StandsOn::from) } else { None },
         prints_on: match (pieces.is_empty(), &bed) {
             (true, _) => Vec::new(),
@@ -1571,7 +1471,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                         }
                         .to_string(),
                     ),
-                    before_cuts: before_cuts_of(node),
+                    reordered_before_cuts: before_cuts_of(node),
                     edges: edges_of(node),
                     mixed_corners: mixed_at(node),
                 },
@@ -1583,7 +1483,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                     other_mm: unequal.as_ref().and_then(|legs| legs.other),
                     angle_deg: unequal.as_ref().and_then(|legs| legs.angle),
                     continuity: None,
-                    before_cuts: before_cuts_of(node),
+                    reordered_before_cuts: before_cuts_of(node),
                     edges: edges_of(node),
                     mixed_corners: mixed_at(node),
                 },
@@ -1596,7 +1496,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::Loft { .. }
                 | Op::Sweep { .. }
                 | Op::Thread { .. }
-                | Op::Bodies { .. }
+                | Op::Bodies { .. } | Op::Group { .. } | Op::GroupMember { .. }
                 | Op::Union { .. }
                 | Op::Difference { .. }
                 | Op::Intersection { .. }
@@ -1611,7 +1511,7 @@ pub fn treatments(doc: &Doc, resolved: &[parcad_occt::protocol::TreatmentEdges])
                 | Op::SplitAt { .. }
                 | Op::Pin { .. } | Op::Mark { .. }
                 | Op::StepIn { .. } | Op::PocketFor { .. }
-                | Op::Piece { .. }
+                | Op::Piece { .. } | Op::SelectBody { .. }
                 | Op::SurfaceExtrude { .. }
                 | Op::SurfaceRevolve { .. }
                 | Op::SurfaceLoft { .. }
@@ -1843,56 +1743,6 @@ pub fn printed_apart(doc: &Doc, fits: &[BodyFit]) -> Option<String> {
          the bed apart. If they print as one object in several colours, {how}; a lid printed beside its box \
          stays apart."
     ))
-}
-
-/// Measure a B-rep result off its welded mesh, and hand back that surface.
-///
-/// Worth doing even though OCCT can report its own mass properties: running the
-/// kernel's mesh through our own watertightness check is an independent test of
-/// the thing we actually hand to a printer. A B-rep can be valid and still
-/// tessellate into a mesh with holes.
-pub fn measure_brep(
-    doc: &Doc,
-    s: &parcad_occt::Success,
-) -> Result<(parcad_core::PartReport, Tessellation), String> {
-    // The part's mesh only: a reference body is drawn beside the part and is
-    // in no measurement of it and no file.
-    let (vertices, triangles) = s.part_mesh();
-
-    // Weld before measuring. OCCT triangulates face by face, so every shared
-    // edge arrives as two coincident copies of its vertices; the surface has no
-    // gap but the index graph does, and an unwelded check calls a perfectly
-    // closed solid non-manifold.
-    let tess = Tessellation {
-        vertices,
-        triangles,
-        // Not a grid spacing here but a deflection bound: the furthest a
-        // triangle may sit from the true surface. Same role, better guarantee.
-        resolution_mm: s.deflection_mm,
-    }
-    .welded();
-
-    let tight = parcad_core::measure::Aabb::from_points(&tess.vertices)
-        .ok_or_else(|| "the kernel returned a mesh with no vertices".to_string())?;
-
-    let (mass, mass_from_mesh) = parcad_occt::protocol::mass_or(
-        s.mass.as_ref(),
-        parcad_core::measure::mass_properties(&tess.vertices, &tess.triangles),
-    );
-    let report = parcad_core::PartReport {
-        units: doc.units.clone(),
-        bounds: tight,
-        size: tight.size(),
-        framing_bounds: parcad_core::measure::bounds(doc).map_err(|e| format!("{e:#}"))?,
-        mass,
-        mass_from_mesh,
-        mesh: tess.stats(),
-        stands_on: tess.bed_contact(),
-        tags: selector_names(doc),
-        live_nodes: doc.topo_order().map_err(|e| format!("{e:#}"))?.len(),
-        total_nodes: doc.nodes.len(),
-    };
-    Ok((report, tess))
 }
 
 #[cfg(test)]
@@ -2189,5 +2039,82 @@ mod tests {
         let mixed = reported[0].mixed_corners.as_deref().expect("a mixed selection says so");
         assert!(mixed.starts_with("2 concave, 1 convex"), "{mixed}");
         assert!(mixed.contains(r#"dihedral: "concave""#) && mixed.contains(r#"dihedral: "convex""#), "{mixed}");
+    }
+
+    #[test]
+    fn cached_mesh_measures_match_fresh_snapshot_after_exact_mass_and_pairs_arrive() {
+        let positions: Vec<f32> = (0..8u32)
+            .flat_map(|i| [(i & 1) as f32, ((i >> 1) & 1) as f32, ((i >> 2) & 1) as f32])
+            .collect();
+        let indices = vec![
+            0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5,
+        ];
+        let mut s = Success {
+            positions,
+            normals: Vec::new(),
+            indices,
+            face_runs: Vec::new(),
+            faces: Vec::new(),
+            deflection_mm: 0.01,
+            deviation_mm: None,
+            loft_wall_mm: None,
+            facet_sag_mm: None,
+            thickened_mm: None,
+            offset_mm: None,
+            patch_gap_mm: None,
+            curvature_jump_per_mm: None,
+            kind: BodyKind::default(),
+            surfaces: Vec::new(),
+            edges: Vec::new(),
+            topology: Topology { faces: 6, edges: 12 },
+            bodies: vec![parcad_occt::protocol::BodySpan {
+                name: "box".into(),
+                kind: BodyKind::default(),
+                reference: false,
+                faces: 6,
+                edges: 12,
+                triangle_start: 0,
+                triangle_count: 12,
+                mass: None,
+            }],
+            between: Vec::new(),
+            pairs_left: 0,
+            drawing: true,
+            tag_extents: Vec::new(),
+            unlocated_tags: Vec::new(),
+            collisions: Vec::new(),
+            overhang: Vec::new(),
+            treatment_edges: Vec::new(),
+            uneven_finish: Vec::new(),
+            unmirrored: Vec::new(),
+            joints: Vec::new(),
+            dropped_in: Vec::new(),
+            anchors: Vec::new(),
+            anchors_unmeasured: 0,
+            openings: Vec::new(),
+            loosest: Vec::new(),
+            edge_finish: Default::default(),
+            mass: None,
+            timings: Timings::default(),
+            step_path: None,
+            stl_path: None,
+        };
+        let doc = doc(serde_json::json!({ "units": "mm", "root": 1, "nodes": [
+            { "op": "cuboid", "size": { "x": 1, "y": 1, "z": 1 } },
+            { "op": "bodies", "bodies": [{ "name": "box", "child": 0 }] }
+        ] }));
+        let cached = measure_mesh(&s).unwrap();
+        let draw_fresh = serde_json::to_string(&snapshot(&doc, &s, 10, false).unwrap()).unwrap();
+        let draw_cached = serde_json::to_string(&snapshot_with(&doc, &s, &cached, 10, false).unwrap()).unwrap();
+        assert_eq!(draw_cached, draw_fresh);
+
+        // Simulate finished() updating exact mass and drawing=false without re-welding.
+        let exact = parcad_occt::ExactMass { volume_mm3: Some(1.25), area_mm2: 6.5, centroid: [0.5, 0.5, 0.25] };
+        s.drawing = false;
+        s.mass = Some(exact);
+        s.bodies[0].mass = Some(exact);
+        let fin_fresh = serde_json::to_string(&snapshot(&doc, &s, 10, true).unwrap()).unwrap();
+        let fin_cached = serde_json::to_string(&snapshot_with(&doc, &s, &cached, 10, true).unwrap()).unwrap();
+        assert_eq!(fin_cached, fin_fresh);
     }
 }

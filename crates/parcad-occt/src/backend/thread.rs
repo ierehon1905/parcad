@@ -1,3 +1,6 @@
+//! Threads, held to the closed form of each end: docs/GOTCHAS.md, "Threads: how an end
+//! is finished".
+
 use super::*;
 
 /// How far a built thread's volume may read from its closed form, relative.
@@ -7,7 +10,7 @@ pub(in crate::backend) const THREAD_VOLUME_TOLERANCE: f64 = 2e-5;
 
 /// An ISO basic-profile thread from `from` to `to`, centred on the Z axis.
 ///
-/// The construction and why it is this one are in docs/GOTCHAS.md, "Threads":
+/// The construction and why it is this one are in docs/DEV_GOTCHAS.md, "Threads":
 /// the tooth is swept along a helix of one edge per turn, the core cylinder
 /// spans exactly the swept height, and the ends are squared by cutting two
 /// boxes. A core shorter than the sweep, or a common with a cylinder in place
@@ -28,7 +31,7 @@ pub(in crate::backend) fn build_thread(form: &ThreadForm, from: f64, to: f64, bo
     };
     let spine = helix.spine().map_err(|e| anyhow::anyhow!(e))?;
     let deviation = helix.deviation(&spine, 200);
-    breadcrumb(&format!(
+    note(&format!(
         "thread spine of {turns} turns strays at most {deviation:.2e} mm from the exact helix"
     ));
     if !(deviation <= HELIX_TOLERANCE_MM) {
@@ -92,7 +95,7 @@ pub(in crate::backend) fn build_thread(form: &ThreadForm, from: f64, to: f64, bo
     let expected = form.volume(to - from) + form.ends_volume(from, to, bottom, top);
     let volume = rod.signed_volume();
     let slip = (volume - expected).abs() / expected;
-    breadcrumb(&format!(
+    note(&format!(
         "thread volume {volume:.6} mm³ against {expected:.6} in closed form ({slip:.1e})"
     ));
     if !(slip <= THREAD_VOLUME_TOLERANCE) {

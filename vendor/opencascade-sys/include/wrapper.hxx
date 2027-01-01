@@ -1,8 +1,8 @@
 #include "rust/cxx.h"
 #include <BRepAdaptor_Surface.hxx>
 #include <Geom_Line.hxx>
+#include <NCollection_IncAllocator.hxx>
 #include <NCollection_DataMap.hxx>
-#include <ShapeBuild_Edge.hxx>
 #include <set>
 #include <sstream>
 #include <BOPAlgo_GlueEnum.hxx>
@@ -288,12 +288,14 @@ inline void MakeThickSolidByJoin(BRepOffsetAPI_MakeThickSolid &make_thick_solid,
 // MakeThickSolidByJoin with the join chosen. Where offset faces part, `sharp`
 // extends them until they meet (GeomAbs_Intersection) instead of filling the
 // gap with a pipe or a sphere of the offset's radius (GeomAbs_Arc, the default).
+// Every pair of offset faces is intersected: moved, two faces that were not
+// neighbours can meet, and looking at neighbours alone left them untrimmed.
 // Catches Standard_Failure so callers can check IsDone() rather than aborting.
 inline void MakeThickSolidByJoinSharp(BRepOffsetAPI_MakeThickSolid &make_thick_solid, const TopoDS_Shape &shape,
                                       const ListOfShape &closing_faces, const double offset,
                                       const double tolerance, const bool sharp) {
   try {
-    make_thick_solid.MakeThickSolidByJoin(shape, closing_faces, offset, tolerance, BRepOffset_Skin, false, false,
+    make_thick_solid.MakeThickSolidByJoin(shape, closing_faces, offset, tolerance, BRepOffset_Skin, true, false,
                                           sharp ? GeomAbs_Intersection : GeomAbs_Arc);
   } catch (const Standard_Failure &) {
   }
@@ -852,69 +854,131 @@ inline rust::Vec<double> Shape_face_grid(const TopoDS_Shape &shape, int per_side
   return out;
 }
 
-// The points of `Shape_face_grid` that nothing short of a point-in-solid test
-// shows to be on `result` — added for parcad, see PARCAD-CHANGES.md. A face
-// that is a face of `result` gives none, and neither does a point inside a
-// face of `result` on the same surface, which is where a boolean leaves what
-// it kept of a face it split. `sampled` counts every point of the grid.
-inline rust::Vec<double> Shape_face_grid_off(const TopoDS_Shape &shape, const TopoDS_Shape &result, int per_side,
-                                             int &sampled) {
-  rust::Vec<double> out;
-  sampled = 0;
-  NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> carried;
-  std::map<const Geom_Surface *, std::vector<TopoDS_Face>> by_surface;
-  for (TopExp_Explorer faces(result, TopAbs_FACE); faces.More(); faces.Next()) {
-    const TopoDS_Face face = TopoDS::Face(faces.Current());
-    if (carried.Add(face)) {
-      TopLoc_Location at;
-      by_surface[BRep_Tool::Surface(face, at).get()].push_back(face);
-    }
+// Points on the faces of a shape that lie in given boxes, six numbers a box:
+// four numbers a point, the box's number first. They are off the middle and off
+// the edges of a face, where a cut along a plane of symmetry tells nothing —
+// added for parcad, see PARCAD-CHANGES.md.
+inline rust::Vec<double> Shape_face_points_in(const TopoDS_Shape &shape, rust::Slice<const double> boxes,
+                                              int per_side) {
+  std::vector<Bnd_Box> within(boxes.size() / 6);
+  for (size_t i = 0; i < within.size(); ++i) {
+    const double *b = boxes.data() + 6 * i;
+    within[i].Update(b[0], b[1], b[2], b[3], b[4], b[5]);
   }
-  for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
-    const TopoDS_Face face = TopoDS::Face(faces.Current());
-    const bool is_carried = carried.Contains(face);
-    TopLoc_Location at;
-    const auto same_surface = by_surface.find(BRep_Tool::Surface(face, at).get());
+  rust::Vec<double> out;
+  for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+    const TopoDS_Face &face = TopoDS::Face(f.Current());
+    Bnd_Box around;
+    BRepBndLib::Add(face, around, false);
+    if (std::all_of(within.begin(), within.end(), [&](const Bnd_Box &box) { return box.IsOut(around); })) {
+      continue;
+    }
     double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
     BRepTools::UVBounds(face, u0, u1, v0, v1);
     BRepAdaptor_Surface surface(face);
-    for (int i = 0; i <= per_side; ++i) {
-      for (int j = 0; j <= per_side; ++j) {
-        const gp_Pnt2d uv(u0 + (u1 - u0) * i / per_side, v0 + (v1 - v0) * j / per_side);
+    for (int i = 0; i < per_side; ++i) {
+      for (int j = 0; j < per_side; ++j) {
+        const gp_Pnt2d uv(u0 + (u1 - u0) * (i + 0.37) / per_side, v0 + (v1 - v0) * (j + 0.37) / per_side);
+        const gp_Pnt p = surface.Value(uv.X(), uv.Y());
+        if (std::all_of(within.begin(), within.end(), [&](const Bnd_Box &box) { return box.IsOut(p); })) {
+          continue;
+        }
         BRepClass_FaceClassifier inside(face, uv, Precision::PConfusion());
-        if (inside.State() == TopAbs_OUT) {
+        if (inside.State() != TopAbs_IN) {
           continue;
         }
-        ++sampled;
-        if (is_carried) {
-          continue;
-        }
-        bool on_result = false;
-        if (same_surface != by_surface.end()) {
-          for (const TopoDS_Face &kept : same_surface->second) {
-            TopLoc_Location kept_at;
-            BRep_Tool::Surface(kept, kept_at);
-            if (!kept_at.IsEqual(at)) {
-              continue;
-            }
-            BRepClass_FaceClassifier within(kept, uv, Precision::PConfusion());
-            if (within.State() == TopAbs_IN || within.State() == TopAbs_ON) {
-              on_result = true;
-              break;
+        for (size_t box = 0; box < within.size(); ++box) {
+          if (!within[box].IsOut(p)) {
+            for (const double value : {double(box), p.X(), p.Y(), p.Z()}) {
+              out.push_back(value);
             }
           }
         }
-        if (on_result) {
-          continue;
-        }
-        const gp_Pnt p = surface.Value(uv.X(), uv.Y());
-        out.push_back(p.X());
-        out.push_back(p.Y());
-        out.push_back(p.Z());
       }
     }
   }
   return out;
+}
+
+// The faces of a shape, held to ask what of others lies on them — added for
+// parcad, see PARCAD-CHANGES.md.
+class HeldFaces {
+  occ::handle<NCollection_IncAllocator> arena = new NCollection_IncAllocator;
+  NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> faces{1, arena};
+
+public:
+  explicit HeldFaces(const TopoDS_Shape &shape) {
+    for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+      faces.Add(f.Current());
+    }
+  }
+
+  // The points of `Shape_face_grid` of `shape` that nothing short of a
+  // point-in-solid test shows to be on these faces. A face that is one of them
+  // gives none, and neither does a point inside one on the same surface, which
+  // is where a boolean leaves what it kept of a face it split.
+  rust::Vec<double> grid_off(const TopoDS_Shape &shape, int per_side) const {
+    std::vector<TopoDS_Face> off;
+    std::map<const Geom_Surface *, std::vector<TopoDS_Face>> by_surface;
+    TopLoc_Location at;
+    for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
+      if (!faces.Contains(f.Current())) {
+        off.push_back(TopoDS::Face(f.Current()));
+        by_surface[BRep_Tool::Surface(off.back(), at).get()];
+      }
+    }
+    rust::Vec<double> out;
+    if (off.empty()) {
+      return out;
+    }
+    for (NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher>::Iterator f(faces); f.More(); f.Next()) {
+      const TopoDS_Face face = TopoDS::Face(f.Value());
+      const auto same_surface = by_surface.find(BRep_Tool::Surface(face, at).get());
+      if (same_surface != by_surface.end()) {
+        same_surface->second.push_back(face);
+      }
+    }
+    for (const TopoDS_Face &face : off) {
+      const std::vector<TopoDS_Face> &same_surface = by_surface[BRep_Tool::Surface(face, at).get()];
+      double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+      BRepTools::UVBounds(face, u0, u1, v0, v1);
+      BRepAdaptor_Surface surface(face);
+      for (int i = 0; i <= per_side; ++i) {
+        for (int j = 0; j <= per_side; ++j) {
+          const gp_Pnt2d uv(u0 + (u1 - u0) * i / per_side, v0 + (v1 - v0) * j / per_side);
+          BRepClass_FaceClassifier inside(face, uv, Precision::PConfusion());
+          if (inside.State() == TopAbs_OUT) {
+            continue;
+          }
+          const bool is_on = std::any_of(same_surface.begin(), same_surface.end(), [&](const TopoDS_Face &kept) {
+            TopLoc_Location kept_at;
+            BRep_Tool::Surface(kept, kept_at);
+            if (!kept_at.IsEqual(at)) {
+              return false;
+            }
+            BRepClass_FaceClassifier within(kept, uv, Precision::PConfusion());
+            return within.State() == TopAbs_IN || within.State() == TopAbs_ON;
+          });
+          if (is_on) {
+            continue;
+          }
+          const gp_Pnt p = surface.Value(uv.X(), uv.Y());
+          out.push_back(p.X());
+          out.push_back(p.Y());
+          out.push_back(p.Z());
+        }
+      }
+    }
+    return out;
+  }
+};
+
+inline std::unique_ptr<HeldFaces> HeldFaces_new(const TopoDS_Shape &shape) {
+  return std::unique_ptr<HeldFaces>(new HeldFaces(shape));
+}
+
+inline rust::Vec<double> HeldFaces_grid_off(const HeldFaces &held, const TopoDS_Shape &shape, int per_side) {
+  return held.grid_off(shape, per_side);
 }
 
 // Closest points on a face's own triangulation, and local projection onto its
@@ -1808,7 +1872,10 @@ public:
     for (int i = 1; i <= edge_map.Extent(); ++i) {
       auto entry = std::make_unique<EdgeEntry>();
       const TopoDS_Edge &edge = TopoDS::Edge(edge_map(i));
-      entry->box = Box::of(edge);
+      // Enclosing box from curve geometry/poles: `edge.box` only prunes in
+      // `nearest()`, so `AddOptimal` here paid numerical extrema per edge for
+      // no difference in the answer.
+      entry->box = Box::loose(edge);
       if (BRep_Tool::IsGeometric(edge) && !BRep_Tool::Degenerated(edge)) {
         entry->curve.Initialize(edge);
         double first, last;
@@ -1845,7 +1912,19 @@ public:
                           type == GeomAbs_Sphere || type == GeomAbs_Torus;
         load_mesh(*entry);
       }
-      entry->box = entry->mesh.empty() ? Box::of(entry->face) : Box::loose(entry->face);
+      if (!entry->mesh.empty()) {
+        // Every point of a meshed face lies within `slack` of its triangles, so
+        // the triangle BVH's root box enlarged by `slack` encloses the face
+        // without re-running `BRepBndLib::Add` / `UVBounds` per face.
+        const auto &root = entry->mesh.tree[0].box;
+        const double pad = entry->mesh.slack + 1e-6;
+        for (int k = 0; k < 3; ++k) {
+          entry->box.lo[k] = root.lo[k] - pad;
+          entry->box.hi[k] = root.hi[k] + pad;
+        }
+      } else {
+        entry->box = Box::of(entry->face);
+      }
       for (TopExp_Explorer it(entry->face, TopAbs_EDGE); it.More(); it.Next()) {
         const int index = edge_map.FindIndex(it.Current());
         if (index > 0) {
@@ -2309,7 +2388,11 @@ inline bool write_stl(StlAPI_Writer &writer, const TopoDS_Shape &theShape, rust:
 
 inline std::unique_ptr<gp_Dir> Poly_Triangulation_Normal(const Poly_Triangulation &triangulation,
                                                          const int index) {
-  return std::unique_ptr<gp_Dir>(new gp_Dir(triangulation.Normal(index)));
+  try {
+    return std::unique_ptr<gp_Dir>(new gp_Dir(triangulation.Normal(index)));
+  } catch (const Standard_Failure &) {
+    return std::unique_ptr<gp_Dir>(new gp_Dir(0.0, 0.0, 1.0));
+  }
 }
 
 inline std::unique_ptr<gp_Pnt> Poly_Triangulation_Node(const Poly_Triangulation &triangulation,
@@ -2323,7 +2406,19 @@ inline std::unique_ptr<gp_Pnt2d> Poly_Triangulation_UV(const Poly_Triangulation 
 }
 
 inline void compute_normals(const TopoDS_Face &face, const Handle(Poly_Triangulation) & triangulation) {
-  BRepLib_ToolTriangulatedShape::ComputeNormals(face, triangulation);
+  try {
+    BRepLib_ToolTriangulatedShape::ComputeNormals(face, triangulation);
+  } catch (const Standard_Failure &) {
+    // BRepLib_ToolTriangulatedShape::ComputeNormals allocates myNormals before
+    // its node loop and can throw `gp_Dir() - input vector has zero norm`
+    // partway through, leaving the remaining entries uninitialised/zero. Clear
+    // and fall back to triangle-averaged normals, which substitute (0, 0, 1)
+    // for zero vectors without constructing gp_Dir.
+    if (!triangulation.IsNull()) {
+      triangulation->RemoveNormals();
+      triangulation->ComputeNormals();
+    }
+  }
 }
 
 // Shape Properties
@@ -3054,7 +3149,7 @@ inline bool Shape_is_analytic(const TopoDS_Shape &shape) {
 // the traversal the mesher numbers faces by: every solid of a compound, and a
 // shell's or a loose face's too, so position in the list is the face number a
 // triangle carries. Why this exists rather than a flag on the full writer, with
-// the measurements: docs/GOTCHAS.md, "Two writers for measured geometry".
+// the measurements: PARCAD-CHANGES.md of this crate.
 inline rust::String Shape_faces_json(const TopoDS_Shape &shape) {
   using namespace parcad_geometry_json;
   IndexedMapOfShape faces;
@@ -3121,97 +3216,6 @@ inline rust::String Shape_geometry_json(const TopoDS_Shape &shape) {
   }
   out << "],\"free_faces\":" << (all_faces - solid_faces) << "}";
   return rust::String(out.str());
-}
-
-// Drop the unused half of a stale seam representation. A boolean can leave an
-// edge that was a cylinder's seam bordering the face only on one side — the
-// wire references it once — while the edge still carries both pcurves. That
-// dead second pcurve is what stops UnifySameDomain from merging the edge with
-// a collinear neighbour: the concatenation cannot join a curve to both
-// representations and raises. Genuine seams appear twice in their face's wires
-// and are left untouched. Added for parcad; see PARCAD-CHANGES.md.
-//
-// Mutates the shape in place (only representation data, never geometry) and
-// returns how many pcurves were dropped.
-inline int Shape_drop_unused_seam_pcurves(const TopoDS_Shape &shape) {
-  int dropped = 0;
-  BRep_Builder builder;
-  ShapeBuild_Edge sbe;
-  IndexedDataMapOfShapeListOfShape edge_faces;
-  TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edge_faces);
-  for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
-    const TopoDS_Face &face = TopoDS::Face(f.Current());
-    TopLoc_Location face_loc;
-    const Handle(Geom_Surface) &face_surface = BRep_Tool::Surface(face, face_loc);
-    // Only cylindrical faces, and below only line generators: that is the
-    // configuration this heals — a plane-tangent cut leaving half a seam.
-    // On doubly periodic surfaces a boolean legitimately leaves a full
-    // boundary circle carrying both representations even though the wire
-    // uses it once, and the mesher needs them: stripping one opened the
-    // torus-gland groove by 168 mesh edges.
-    {
-      BRepAdaptor_Surface bas(face, false);
-      if (bas.GetType() != GeomAbs_Cylinder) {
-        continue;
-      }
-    }
-    // Count how often each closed-flagged edge appears in the face's wires,
-    // and with which orientation.
-    NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> count;
-    NCollection_DataMap<TopoDS_Shape, TopAbs_Orientation, TopTools_ShapeMapHasher> orient;
-    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
-      const TopoDS_Edge &edge = TopoDS::Edge(e.Current());
-      if (!BRep_Tool::IsClosed(edge, face)) {
-        continue;
-      }
-      double cf = 0.0, cl = 0.0;
-      Handle(Geom_Curve) c3 = BRep_Tool::Curve(edge, cf, cl);
-      while (!c3.IsNull() && c3->DynamicType() == STANDARD_TYPE(Geom_TrimmedCurve)) {
-        c3 = Handle(Geom_TrimmedCurve)::DownCast(c3)->BasisCurve();
-      }
-      if (c3.IsNull() || c3->DynamicType() != STANDARD_TYPE(Geom_Line)) {
-        continue;
-      }
-      int n = 0;
-      count.Find(edge, n);
-      count.Bind(edge, n + 1);
-      orient.Bind(edge, edge.Orientation());
-    }
-    for (NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>::Iterator it(count);
-         it.More(); it.Next()) {
-      if (it.Value() != 1) {
-        continue; // a genuine seam, or something stranger — leave it alone
-      }
-      // Two pieces of one split cylinder share its surface, so a pcurve is
-      // stored per surface, not per face: a seam each piece uses once is still
-      // using both representations, and dropping one broke the other piece.
-      bool shared_surface = false;
-      for (const TopoDS_Shape &other : edge_faces.FindFromKey(it.Key())) {
-        TopLoc_Location other_loc;
-        if (!other.IsSame(face) &&
-            BRep_Tool::Surface(TopoDS::Face(other), other_loc) == face_surface &&
-            other_loc == face_loc) {
-          shared_surface = true;
-        }
-      }
-      if (shared_surface) {
-        continue;
-      }
-      TopoDS_Edge edge = TopoDS::Edge(it.Key());
-      edge.Orientation(orient.Find(it.Key()));
-      double pf = 0.0, pl = 0.0;
-      Handle(Geom2d_Curve) used = BRep_Tool::CurveOnSurface(edge, face, pf, pl);
-      if (used.IsNull()) {
-        continue;
-      }
-      double tol = BRep_Tool::Tolerance(edge);
-      sbe.RemovePCurve(edge, face);
-      builder.UpdateEdge(edge, used, face, tol);
-      builder.Range(edge, face, pf, pl);
-      ++dropped;
-    }
-  }
-  return dropped;
 }
 
 // BRepCheck: OpenCASCADE's own answer to "is this shape actually valid?".

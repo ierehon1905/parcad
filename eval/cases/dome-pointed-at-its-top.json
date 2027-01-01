@@ -1,7 +1,7 @@
 {
   "name": "dome-pointed-at-its-top",
   "script": "eval/scripts/dome-pointed-at-its-top.js",
-  "why": "A sound solid refused until 2026-12-21: \"56 of its 176628 mesh edges border one face\". The mesh was closed; welding it at a micron merged corners of small triangles round the inner wall's top that stand closer than that, and opened it. The volume is Pappus' over the arc through the three points and its offset 2 mm in: centre [0.83021, 0.83021], radius 29.18160, so 10743.017 mm3; an offset wall reports its mesh's volume, a chord's sag under that. docs/GOTCHAS.md, \"A mesh refused on a sound solid\".",
+  "why": "A sound solid refused until 2026-12-21: \"56 of its 176628 mesh edges border one face\". The mesh was closed; welding it at a micron merged corners of small triangles round the inner wall's top that stand closer than that, and opened it. The volume is Pappus' over the arc through the three points and its offset 2 mm in: centre [0.83021, 0.83021], radius 29.18160, so 10743.017 mm3; an offset wall reports its mesh's volume, a chord's sag under that. docs/DEV_GOTCHAS.md, \"A mesh refused on a sound solid\".",
   "brep": {
     "volume_mm3": 10738.98,
     "watertight": true,

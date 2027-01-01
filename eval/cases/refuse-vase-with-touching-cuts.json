@@ -1,0 +1,15 @@
+{
+  "name": "refuse-vase-with-touching-cuts",
+  "script": "eval/scripts/refuse-vase-with-touching-cuts.js",
+  "why": "A slow part whose refusal is right. Looking for the cut to blame built and meshed the vase again at each step, 48 s in all alone on a machine and past any budget beside other cases, so a worker stopped at its limit lost a refusal it had in hand. It takes 3.8 s, and the refusal names its cut only if the search ends in three quarters of the budget. docs/DEV_GOTCHAS.md, \"A refusal was lost while its operation was looked for\".",
+  "brep": {
+    "timeout_s": 60.0,
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "meets itself along a line at node",
+        "four faces share one edge"
+      ]
+    }
+  }
+}

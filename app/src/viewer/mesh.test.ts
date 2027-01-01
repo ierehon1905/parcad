@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import shared from "../../../eval/viewer-mesh.json";
-import { readMesh } from "./mesh";
+import { readLines, readMesh } from "./mesh";
 
 /** Each triangle as its face and corners on a coarse grid, turned to start at its least corner. */
 function triangles(positions: ArrayLike<number>, indices: ArrayLike<number>, runs: { face: number; start: number; count: number }[]) {
@@ -30,5 +30,18 @@ test("the mesh mesh_walk.rs wrote reads back into the same triangles, faces and 
     if (near === undefined) throw new Error(`vertex ${v} is no vertex of the part`);
     const along = [0, 1, 2].reduce((sum, axis) => sum + mesh.normals[near * 3 + axis] * read.normals[v * 3 + axis], 0);
     expect(along).toBeGreaterThan(0.99999);
+  }
+});
+
+test("the edges mesh_walk.rs wrote read back onto the mesh's own grid", () => {
+  const { packed, edges, lines } = shared;
+  const bytes = (base64: string) => Uint8Array.from(Buffer.from(base64, "base64"));
+  const { grid } = readMesh(bytes(packed), (face) => face);
+  const read = readLines(bytes(lines), grid);
+  expect(read.map((points) => points.length)).toEqual(edges.map((points) => points.length));
+  for (const [i, points] of read.entries()) {
+    for (const [j, point] of points.entries()) {
+      for (const axis of [0, 1, 2]) expect(Math.abs(point[axis] - edges[i][j][axis])).toBeLessThan(grid.step);
+    }
   }
 });

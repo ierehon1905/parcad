@@ -53,7 +53,7 @@ async function settledPhoto() {
 describe("the photo in the desktop window", () => {
   before(async function () {
     const status = await browser.$("#status");
-    await browser.waitUntil(async () => (await status.getText()).includes("built in"), { timeout: 20_000 });
+    await browser.waitUntil(async () => (await status.getAttribute("data-state")) === "built", { timeout: 20_000 });
     // Offered only where a renderer sits beside the app: tools/build-photo.sh.
     if (!(await pressIfThere("Photo"))) this.skip();
   });

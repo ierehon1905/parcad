@@ -537,29 +537,7 @@ impl Shape {
     }
 
     pub fn clean(&mut self) {
-        // A boolean can leave an edge that was a primitive's seam carrying
-        // both seam pcurves while bordering its face only on one side. The
-        // dead half blocks the unifier from merging that edge with a
-        // collinear neighbour, so drop it first. Representation data only;
-        // geometry is untouched.
-        ffi::Shape_drop_unused_seam_pcurves(&self.inner);
-        let mut upgrader = ffi::ShapeUpgrade_UnifySameDomain_ctor(&self.inner, true, true, true);
-        upgrader.pin_mut().AllowInternalEdges(false);
-        // The default merge tolerances (1e-7 mm, 1e-12 rad) only ever weld
-        // exactly coincident geometry — fine for boolean imprints, whose split
-        // pieces share exact curves, but blind to fragments downstream of an
-        // approximated rebuild. A fillet corner rebuilt through approximation
-        // places its vertices only to the vertex tolerance (1e-4 mm), so two
-        // collinear pieces of one tangent line come back ~1e-7 mm and ~1e-7 rad
-        // apart and the pass refuses them. These bounds cover that vertex
-        // tolerance with margin while staying orders of magnitude below any
-        // designed angle or offset.
-        upgrader.pin_mut().SetLinearTolerance(1.0e-4);
-        upgrader.pin_mut().SetAngularTolerance(1.0e-4);
-        upgrader.pin_mut().Build();
-
-        // Faces the mesher cannot read, rewritten; see `parcad_tidy_faces`.
-        self.inner = history::parcad_tidy_faces_of(upgrader.Shape());
+        *self = self.clone().into_unified(&[]).shape;
     }
 
     /// The least distance to `other`, and the two points it is measured
@@ -587,11 +565,15 @@ impl Shape {
     }
 
     /// `clean()` with its history kept: the unified shape, and what every
-    /// face and edge of this one became. Added for parcad; see
-    /// PARCAD-CHANGES.md.
-    pub fn into_unified(self) -> Unification {
-        ffi::Shape_drop_unused_seam_pcurves(&self.inner);
-        let history = history::parcad_unify_with_history(&self.inner);
+    /// face and edge of this one became. `made_from` is what the boolean that
+    /// made this shape was given, or nothing: faces it handed on as they were
+    /// are not looked at again. Added for parcad; see PARCAD-CHANGES.md.
+    pub fn into_unified(self, made_from: &[Shape]) -> Unification {
+        let mut history = history::parcad_unify_with_history(&self.inner);
+        for input in made_from {
+            history.pin_mut().settled(&input.inner);
+        }
+        history.pin_mut().build();
         let shape = Shape {
             inner: ffi::TopoDS_Shape_to_owned(history.result()),
         };
@@ -989,7 +971,10 @@ impl Shape {
     /// parcad; see PARCAD-CHANGES.md.
     pub fn classify_points(&self, points: &[DVec3], tolerance: f64) -> Vec<PointState> {
         /// Points a run is worth loading the solid again for.
-        const RUN: usize = 8;
+        const RUN: usize = 64;
+        if points.is_empty() {
+            return Vec::new();
+        }
         // A finished shape is only read here, and OCCT reads one from many threads.
         struct Read<'a>(&'a Shape);
         unsafe impl Sync for Read<'_> {}
@@ -1030,9 +1015,9 @@ impl Shape {
             .collect()
     }
 
-    /// The least distance from a point to this shape's boundary, and the
-    /// point on the boundary it is measured to. Unsigned: pair it with
-    /// [`Shape::classify_point`] for a sign. Added for parcad.
+    /// The least distance from a point to this shape, and the point of it that
+    /// is measured to: 0 for a point inside a solid. Ask a compound of its
+    /// faces for the distance to its boundary. Added for parcad.
     pub fn distance_to_point(&self, point: DVec3) -> Option<(f64, DVec3)> {
         let probe: Shape = Vertex::new(point).into();
         probe
@@ -1059,17 +1044,22 @@ impl Shape {
             .collect()
     }
 
-    /// The points of [`Self::face_grid`] that are not shown to be on
-    /// `result`, and how many points the grid has in all. A face that is a
-    /// face of `result` contributes none, nor does a point inside a face of
-    /// `result` on the same surface. Added for parcad; see PARCAD-CHANGES.md.
-    pub fn face_grid_off(&self, result: &Shape, per_side: usize) -> (Vec<DVec3>, usize) {
-        let mut sampled = 0;
-        let points = ffi::Shape_face_grid_off(&self.inner, &result.inner, per_side as i32, &mut sampled)
-            .chunks_exact(3)
-            .map(|c| dvec3(c[0], c[1], c[2]))
-            .collect();
-        (points, sampled as usize)
+    /// Points on this shape's faces that lie in each of `boxes`, `per_side`
+    /// squared a face, off its middle and its edges. Added for parcad; see
+    /// PARCAD-CHANGES.md.
+    pub fn face_points_in(&self, boxes: &[(DVec3, DVec3)], per_side: usize) -> Vec<Vec<DVec3>> {
+        let flat: Vec<f64> = boxes.iter().flat_map(|(lo, hi)| [lo.to_array(), hi.to_array()].concat()).collect();
+        let mut out = vec![Vec::new(); boxes.len()];
+        for p in ffi::Shape_face_points_in(&self.inner, &flat, per_side as i32).chunks_exact(4) {
+            out[p[0] as usize].push(dvec3(p[1], p[2], p[3]));
+        }
+        out
+    }
+
+    /// This shape's faces, held to ask what of other shapes lies on them.
+    /// Added for parcad; see PARCAD-CHANGES.md.
+    pub fn hold_faces(&self) -> HeldFaces {
+        HeldFaces { inner: ffi::HeldFaces_new(&self.inner) }
     }
 
     /// Load this solid for point-in-solid questions asked a call at a time.
@@ -1305,6 +1295,24 @@ impl RayCaster {
         }
         hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
         hits
+    }
+}
+
+/// The faces of a shape, for what of another lies on them. Added for parcad;
+/// see PARCAD-CHANGES.md.
+pub struct HeldFaces {
+    inner: UniquePtr<ffi::HeldFaces>,
+}
+
+impl HeldFaces {
+    /// The points of `shape`'s [`Shape::face_grid`] that are not shown to be on
+    /// these faces. A face that is one of them contributes none, nor does a
+    /// point inside one on the same surface.
+    pub fn grid_off(&self, shape: &Shape, per_side: usize) -> Vec<DVec3> {
+        ffi::HeldFaces_grid_off(&self.inner, &shape.inner, per_side as i32)
+            .chunks_exact(3)
+            .map(|c| dvec3(c[0], c[1], c[2]))
+            .collect()
     }
 }
 

@@ -1,0 +1,345 @@
+Take the line where two offset faces cross on to the corner they share.
+
+What it fixes
+  Two faces that turn tangent at a corner cross there at no angle. An error across
+  them, inside every tolerance, moves the end of the line along them by that error
+  over the angle: 0.0013 mm for faces meeting at 0.15 degrees. The end then stops
+  outside a face and the pave filler throws the whole line away, or it stops inside
+  and the line is kept a hair short. Either way the loop on the face never closes and
+  the offset is an open shell. Shorter still, the vertex's tolerance grows over the
+  gap and the offset closes, but the line runs beside the next edge for the last few
+  microns and the face between them folds over there.
+  BRepOffset_Tool::Inter3D now takes an end that is off the vertex both faces have by
+  more than the crossing's tolerance on to it. The line is bent over its last thirty
+  gaps, continuous in curvature. What was added is kept only if it lies on both
+  surfaces within that tolerance, or as far off as the vertex itself where that is
+  more, and no further past a face's border than the gap that was closed. The end of
+  a line that has no such vertex near is left where it was.
+
+Measured
+  A box 40 x 50 x 50 with a 6 mm tube through its side, 1 mm wall. r = 2 mm at x = 6:
+  the end moves 0.00134 mm, the added piece is 4.9e-6 mm off the faces at most against
+  a tolerance of 2.7e-5. r = 3 mm at x = 11: 0.0018 mm and 1.7e-5. Both were refused.
+  At a 3 mm wall x = 6 kept its line, short, and was refused too. Of the 243 positions
+  in 0026, 218 -> 220 build, and still none is wrong. On twelve that built before, a
+  line 0.002 to 0.005 mm short left such a fold, and ParCAD refused the mesh for four
+  faces on one edge; it takes them all now.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.cxx
++++ b/src/ModelingAlgorithms/TKOffset/BRepOffset/BRepOffset_Tool.cxx
+@@ -60,6 +60,7 @@
+ #include <Geom2dConvert_CompCurveToBSplineCurve.hxx>
+ #include <Geom2dInt_GInter.hxx>
+ #include <Geom_BezierSurface.hxx>
++#include <Geom_BoundedCurve.hxx>
+ #include <Geom_BSplineCurve.hxx>
+ #include <Geom_BSplineSurface.hxx>
+ #include <Geom_Conic.hxx>
+@@ -73,10 +74,12 @@
+ #include <Geom_SurfaceOfLinearExtrusion.hxx>
+ #include <Geom_SurfaceOfRevolution.hxx>
+ #include <Geom_TrimmedCurve.hxx>
++#include <GeomAdaptor_Curve.hxx>
+ #include <GeomAdaptor_Surface.hxx>
+ #include <GeomAPI.hxx>
+ #include <GeomAPI_ExtremaCurveCurve.hxx>
+ #include <GeomAPI_ProjectPointOnCurve.hxx>
++#include <GeomAPI_ProjectPointOnSurf.hxx>
+ #include <GeomConvert_ApproxCurve.hxx>
+ #include <GeomConvert_CompCurveToBSplineCurve.hxx>
+ #include <GeomInt_IntSS.hxx>
+@@ -87,6 +90,7 @@
+ #include <gp_Vec.hxx>
+ #include <IntRes2d_IntersectionPoint.hxx>
+ #include <IntRes2d_IntersectionSegment.hxx>
++#include <IntTools_Context.hxx>
+ #include <IntTools_FaceFace.hxx>
+ #include <Precision.hxx>
+ #include <ProjLib_ProjectedCurve.hxx>
+@@ -1437,6 +1441,202 @@
+   return CurEdge;
+ }
+ 
++//=======================================================================
++// function : isOnFace
++// purpose  : Whether a point lies on the surface of a face, within <theTol>,
++//           and in the face or past its border by no more than <theAlong>.
++//=======================================================================
++static bool isOnFace(const gp_Pnt&                        thePnt,
++                     const TopoDS_Face&                   theFace,
++                     const double                         theTol,
++                     const double                         theAlong,
++                     const occ::handle<IntTools_Context>& theContext)
++{
++  if (theContext->IsValidPointForFace(thePnt, theFace, theTol))
++  {
++    return true;
++  }
++  GeomAPI_ProjectPointOnSurf& aProj = theContext->ProjPS(theFace);
++  aProj.Perform(thePnt);
++  if (!aProj.IsDone() || aProj.NbPoints() == 0 || aProj.LowerDistance() > theTol)
++  {
++    return false;
++  }
++  const BRepExtrema_DistShapeShape aDist(BRepLib_MakeVertex(thePnt).Vertex(), theFace);
++  return aDist.IsDone() && aDist.Value() <= theAlong;
++}
++
++//=======================================================================
++// function : carryToSharedVertices
++// purpose  : Takes a section curve on to the vertices both faces have, where
++//           an end of it stops a hair short of one. Two faces that turn
++//           tangent at a vertex cross at no angle there, so the end of the
++//           curve they give is loose along both of them, by more than any
++//           tolerance across them; the vertex is where it belongs. An end
++//           that has no vertex <theV1>, <theV2> stops outside a face, and is
++//           first brought back to where the curve comes into both.
++//           What is added is kept only if it lies in both faces. Returns false
++//           and leaves <theEdge> alone when nothing is to be carried, or an
++//           end without a vertex cannot be.
++//=======================================================================
++static bool carryToSharedVertices(const occ::handle<Geom_Curve>&       theCurve,
++                                  const double                         theT1,
++                                  const double                         theT2,
++                                  const TopoDS_Vertex&                 theV1,
++                                  const TopoDS_Vertex&                 theV2,
++                                  const double                         theTol,
++                                  const TopoDS_Face&                   theF1,
++                                  const TopoDS_Face&                   theF2,
++                                  const occ::handle<IntTools_Context>& theContext,
++                                  TopoDS_Edge&                         theEdge)
++{
++  constexpr int    THE_NB_CHECKS = 16;
++  constexpr double THE_BACK      = 30.0; // how far back the curve is bent, in lengths of the gap
++  constexpr double THE_SHARE     = 0.25; // of the curve, at most, is bent at one end
++
++  if (theCurve.IsNull() || Precision::IsInfinite(theT1) || Precision::IsInfinite(theT2))
++  {
++    return false;
++  }
++  const GeomAdaptor_Curve anAdaptor(theCurve);
++  const double            aTMid  = 0.5 * (theT1 + theT2);
++  double                  aT[2]  = {theT1, theT2};
++  TopoDS_Vertex           aV[2]  = {theV1, theV2};
++  gp_Pnt                  aP[2]  = {theCurve->Value(theT1), theCurve->Value(theT2)};
++  const double            aChord = aP[0].Distance(aP[1]);
++  if (aChord < Precision::Confusion())
++  {
++    return false;
++  }
++
++  NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> aVerts1, aVerts2;
++  TopExp::MapShapes(theF1, TopAbs_VERTEX, aVerts1);
++  TopExp::MapShapes(theF2, TopAbs_VERTEX, aVerts2);
++
++  BRep_Builder aBB;
++  double       aTol     = theTol;
++  double       aTrim[2] = {theT1, theT2};
++  double       aGaps[2] = {0.0, 0.0};
++  bool         isCarried[2];
++  for (int anEnd = 0; anEnd < 2; ++anEnd)
++  {
++    isCarried[anEnd] = false;
++    if (aV[anEnd].IsNull()
++        && theContext->IsValidPointForFaces(aP[anEnd], theF1, theF2, theTol))
++    {
++      aBB.MakeVertex(aV[anEnd], aP[anEnd], theTol);
++    }
++    const bool isLost = aV[anEnd].IsNull();
++    if (isLost)
++    {
++      if (!theContext->IsValidPointForFaces(theCurve->Value(aTMid), theF1, theF2, theTol))
++      {
++        return false;
++      }
++      double aTOut = aT[anEnd];
++      double aTIn  = aTMid;
++      while (std::abs(aTIn - aTOut) > Precision::PConfusion())
++      {
++        const double aTTry = 0.5 * (aTIn + aTOut);
++        if (theContext->IsValidPointForFaces(theCurve->Value(aTTry), theF1, theF2, theTol))
++        {
++          aTIn = aTTry;
++        }
++        else
++        {
++          aTOut = aTTry;
++        }
++      }
++      aT[anEnd] = aTrim[anEnd] = aTIn;
++      aP[anEnd]                = theCurve->Value(aTIn);
++    }
++
++    TopoDS_Vertex aNearest;
++    double        aGap = Precision::Infinite();
++    for (int i = 1; i <= aVerts1.Extent(); ++i)
++    {
++      const TopoDS_Vertex& aShared = TopoDS::Vertex(aVerts1(i));
++      const double         aDist   = BRep_Tool::Pnt(aShared).Distance(aP[anEnd]);
++      if (aVerts2.Contains(aShared) && aDist < aGap)
++      {
++        aGap     = aDist;
++        aNearest = aShared;
++      }
++    }
++    const bool isNear = THE_BACK * aGap < THE_SHARE * aChord;
++    if (!isLost && (!isNear || aGap <= theTol))
++    {
++      continue; // it ends elsewhere, or at the vertex
++    }
++    const GCPnts_AbscissaPoint aBack(anAdaptor,
++                                     anEnd == 0 ? THE_BACK * aGap : -THE_BACK * aGap,
++                                     aT[anEnd]);
++    if (!isNear || !aBack.IsDone())
++    {
++      if (isLost)
++      {
++        return false;
++      }
++      continue;
++    }
++    // The vertex may be off the surfaces by up to its tolerance, and the edge then is beside it.
++    for (const TopoDS_Face* aFace : {&theF1, &theF2})
++    {
++      GeomAPI_ProjectPointOnSurf& aProj = theContext->ProjPS(*aFace);
++      aProj.Perform(BRep_Tool::Pnt(aNearest));
++      if (aProj.IsDone() && aProj.NbPoints() > 0
++          && aProj.LowerDistance() < BRep_Tool::Tolerance(aNearest))
++      {
++        aTol = std::max(aTol, aProj.LowerDistance() + Precision::Confusion());
++      }
++    }
++    aTrim[anEnd]     = aBack.Parameter();
++    aV[anEnd]        = aNearest;
++    aGaps[anEnd]     = aGap;
++    isCarried[anEnd] = true;
++  }
++  if (!isCarried[0] && !isCarried[1])
++  {
++    return false;
++  }
++
++  occ::handle<Geom_BoundedCurve> aNew = new Geom_TrimmedCurve(theCurve, aTrim[0], aTrim[1]);
++  for (int anEnd = 0; anEnd < 2; ++anEnd)
++  {
++    if (isCarried[anEnd])
++    {
++      GeomLib::ExtendCurveToPoint(aNew, BRep_Tool::Pnt(aV[anEnd]), 2, anEnd == 1);
++    }
++  }
++  const double aFirst = aNew->FirstParameter();
++  const double aLast  = aNew->LastParameter();
++  for (int anEnd = 0; anEnd < 2; ++anEnd)
++  {
++    const double aFrom = anEnd == 0 ? aFirst : aLast;
++    const double aStep = (aTrim[anEnd] - aFrom) / THE_NB_CHECKS;
++    for (int i = 0; isCarried[anEnd] && i < THE_NB_CHECKS; ++i)
++    {
++      // The end was loose along the faces by the gap, so what replaces it may be as well.
++      const gp_Pnt aPnt = aNew->Value(aFrom + i * aStep);
++      if (!isOnFace(aPnt, theF1, aTol, aGaps[anEnd], theContext)
++          || !isOnFace(aPnt, theF2, aTol, aGaps[anEnd], theContext))
++      {
++        return false;
++      }
++    }
++  }
++
++  TopoDS_Edge aNewEdge;
++  aBB.MakeEdge(aNewEdge, aNew, aTol);
++  aBB.Add(aNewEdge, aV[0].Oriented(TopAbs_FORWARD));
++  aBB.Add(aNewEdge, aV[1].Oriented(TopAbs_REVERSED));
++  aBB.Range(aNewEdge, aFirst, aLast);
++  BOPTools_AlgoTools2D::BuildPCurveForEdgeOnFace(aNewEdge, theF1, theContext);
++  BOPTools_AlgoTools2D::BuildPCurveForEdgeOnFace(aNewEdge, theF2, theContext);
++  theEdge = aNewEdge;
++  return true;
++}
++
+ //=================================================================================================
+ 
+ void BRepOffset_Tool::Inter3D(const TopoDS_Face&              F1,
+@@ -1502,6 +1702,8 @@
+   //
+   const occ::handle<IntTools_Context>& aContext = aPF.Context();
+   //
++  double                           aTolSection = 0.0;
++  NCollection_List<IntTools_Curve> aLostCurves; // the pave filler made no edge of them
+   for (i = 0; i < aNb; i++)
+   {
+     BOPDS_InterfFF&                              aFFi     = aFFs(i);
+@@ -1514,6 +1716,12 @@
+       const BOPDS_Curve&                                    aBC        = aBCurves(j);
+       const NCollection_List<occ::handle<BOPDS_PaveBlock>>& aSectEdges = aBC.PaveBlocks();
+ 
++      aTolSection = std::max({aTolSection, aBC.Tolerance(), aBC.TangentialTolerance()});
++      if (aSectEdges.IsEmpty() && TrueEdges.IsEmpty() && aBC.Curve().HasBounds())
++      {
++        aLostCurves.Append(aBC.Curve());
++      }
++
+       NCollection_List<occ::handle<BOPDS_PaveBlock>>::Iterator aPBIt;
+       aPBIt.Initialize(aSectEdges);
+ 
+@@ -1937,6 +2145,59 @@
+     {
+       const TopoDS_Edge& anEdge = TopoDS::Edge(itl.Value());
+       BRepLib::SameParameter(anEdge, aSameParTol, true);
++    }
++  }
++
++  NCollection_List<TopoDS_Shape>::Iterator anIt2(L2);
++  for (NCollection_List<TopoDS_Shape>::Iterator anIt1(L1); anIt1.More(); anIt1.Next(), anIt2.Next())
++  {
++    const TopoDS_Edge             anEdge = TopoDS::Edge(anIt1.Value().Oriented(TopAbs_FORWARD));
++    TopoDS_Edge                   aCarried;
++    TopoDS_Vertex                 aV1, aV2;
++    double                        aT1, aT2;
++    const occ::handle<Geom_Curve> aCurve = BRep_Tool::Curve(anEdge, aT1, aT2);
++    TopExp::Vertices(anEdge, aV1, aV2);
++    if (!aV1.IsNull() && !aV2.IsNull()
++        && carryToSharedVertices(aCurve,
++                                 aT1,
++                                 aT2,
++                                 aV1,
++                                 aV2,
++                                 aTolSection,
++                                 F1,
++                                 F2,
++                                 aContext,
++                                 aCarried))
++    {
++      anIt1.ChangeValue() = aCarried.Oriented(anIt1.Value().Orientation());
++      anIt2.ChangeValue() = aCarried.Oriented(anIt2.Value().Orientation());
++    }
++  }
++  for (const IntTools_Curve& aLost : aLostCurves)
++  {
++    TopoDS_Edge aCarried;
++    double      aT1, aT2;
++    gp_Pnt      aP1, aP2;
++    aLost.Bounds(aT1, aT2, aP1, aP2);
++    if (carryToSharedVertices(aLost.Curve(),
++                              aT1,
++                              aT2,
++                              TopoDS_Vertex(),
++                              TopoDS_Vertex(),
++                              aTolSection,
++                              F1,
++                              F2,
++                              aContext,
++                              aCarried))
++    {
++      OrientSection(aCarried, F1, F2, O1, O2);
++      if (Side == TopAbs_OUT)
++      {
++        O1 = TopAbs::Reverse(O1);
++        O2 = TopAbs::Reverse(O2);
++      }
++      L1.Append(aCarried.Oriented(O1));
++      L2.Append(aCarried.Oriented(O2));
+     }
+   }
+ }

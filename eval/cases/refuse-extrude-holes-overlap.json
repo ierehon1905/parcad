@@ -1,0 +1,15 @@
+{
+  "name": "refuse-extrude-holes-overlap",
+  "script": "eval/scripts/refuse-extrude-holes-overlap.js",
+  "why": "Overlapping holes inside extrude({ outer, holes }, h) must be refused naming both offending holes.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "hole 1",
+        "hole 2",
+        "touch or overlap"
+      ]
+    }
+  }
+}

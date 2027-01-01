@@ -19,6 +19,8 @@
 //! `save_project` is ordered for. An MCP request that waits on the window
 //! (`set_script`'s `wait_s`) simply stays pending between calls, and the page
 //! polls it again once it has drawn.
+//!
+//! docs/ARCHITECTURE.md, "A third host".
 
 use crate::assets::{Asset, Assets};
 use crate::{mcp, routes, service, session};
@@ -390,7 +392,7 @@ fn host(seed_dir: Option<&std::path::Path>, preferred: Option<String>) -> Result
     .map_err(|e| format!("seeding the parts into this browser: {e}"))?;
     SESSIONS.with(|sessions| *sessions.borrow_mut() = Some(session::subscribe()));
     TRANSPORT
-        .with(|transport| *transport.borrow_mut() = Some(mcp::transport(Arc::new(PageAssets), &[], false, None)));
+        .with(|transport| *transport.borrow_mut() = Some(mcp::transport(Arc::new(PageAssets), &[], mcp::Around::default())));
     Ok(())
 }
 
@@ -726,6 +728,8 @@ fn route(method: &str, path: &str, body: Value) -> Reply {
             let doc = service::parse_graph(field(body, "graph")?)?;
             json_of(&service::measure_aside(&doc)?)
         }
+        ("GET", "photo") => Ok(Reply::Json(crate::photo::offered())),
+        ("POST", "photo") if rest == "scene" => Ok(Reply::Json(routes::photo_scene(parse(body)?)?)),
         ("POST", "beside-each-other") => json_of(&crate::variants::beside_each_other(parse(body)?)?),
         ("POST", "inspect-edge-target") => {
             #[derive(Deserialize)]
@@ -807,37 +811,15 @@ fn json_of(value: &impl Serialize) -> Result<Reply, String> {
         .map_err(|e| format!("encoding the reply: {e}"))
 }
 
-/// An evaluation with its mesh as arrays rather than JSON numbers: a pleated
-/// shade's 3.5 million triangles are 190 MB of JSON text to write and parse.
-/// Four little-endian u32 lengths (JSON bytes, then positions, normals and
-/// indices in elements), the JSON with those three arrays empty, and the
-/// arrays, each starting on a multiple of four bytes.
-fn meshed(mut evaluated: service::Evaluated) -> Result<Reply, String> {
-    let positions = std::mem::take(&mut evaluated.positions);
-    let normals = std::mem::take(&mut evaluated.normals);
-    let indices = std::mem::take(&mut evaluated.indices);
-    let text = serde_json::to_vec(&evaluated).map_err(|e| format!("encoding the reply: {e}"))?;
-    let pad = (4 - text.len() % 4) % 4;
-    let mut out = Vec::with_capacity(
-        16 + text.len() + pad + 4 * (positions.len() + normals.len() + indices.len()),
-    );
-    for len in [text.len(), positions.len(), normals.len(), indices.len()] {
-        out.extend_from_slice(&(len as u32).to_le_bytes());
-    }
-    out.extend_from_slice(&text);
-    out.resize(out.len() + pad, b' ');
-    positions
-        .iter()
-        .chain(&normals)
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    indices
-        .iter()
-        .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-    Ok(Reply::Meshed(out))
+/// An evaluation with its mesh as arrays rather than JSON numbers (`meshed.rs`).
+fn meshed(evaluated: service::Evaluated) -> Result<Reply, String> {
+    crate::meshed::pack(evaluated).map(Reply::Meshed)
 }
 
 #[cfg(test)]
 mod tests {
+    mod window;
+
     use super::*;
     use parcad_occt::protocol::FaceRun;
 
@@ -973,6 +955,11 @@ mod tests {
 
     /// Run a reply's kernel ticket with `answer`, then the call again.
     fn through_kernel(reply: Reply, respond: impl Fn(&Request) -> Response) -> Reply {
+        through_kernel_within(20_000, reply, respond)
+    }
+
+    /// [`through_kernel`], for a request sent with `budget_ms` of kernel time.
+    fn through_kernel_within(budget_ms: u64, reply: Reply, respond: impl Fn(&Request) -> Response) -> Reply {
         let Reply::Kernel {
             call,
             ticket,
@@ -982,17 +969,10 @@ mod tests {
         else {
             panic!("expected the call to pause for the kernel, got {reply:?}")
         };
-        assert_eq!(
-            timeout_ms, 20_000,
-            "the host's own budget travels with the request"
-        );
+        assert_eq!(timeout_ms, budget_ms, "the host's own budget travels with the request");
         let (request, _) = packet::unpack_request(&bytes).unwrap();
         let packed = packet::pack_response(respond(&request), &[]).unwrap();
-        answer(
-            ticket,
-            Outcome::Replied(&packed, Duration::from_millis(1234)),
-        )
-        .unwrap();
+        answer(ticket, Outcome::Replied(&packed, Duration::from_millis(1234))).unwrap();
         // The print check sweeps the build it just made: a second pause,
         // answered with a sweep that found nothing.
         let mut reply = retry(call);
@@ -1027,52 +1007,6 @@ mod tests {
 
     /// The window's two steps in a tab: the part meshed with the print check
     /// still to come, then the print check, from the build kept between them.
-    #[test]
-    fn the_window_draws_first_and_measures_after_in_a_tab_too() {
-        in_tab(|_| {
-            let paused = call(Input::Route {
-                method: "POST".into(),
-                path: "evaluate".into(),
-                body: json!({"graph": graph(13), "measure_later": true}),
-            });
-            let drawn = through_kernel(paused, |request| {
-                assert!(request.drawing, "only what drawing needs");
-                let mut drawn = cube(13.0);
-                if let Response::Ok(success) = &mut drawn {
-                    success.drawing = true;
-                }
-                drawn
-            });
-            let Reply::Meshed(bytes) = drawn else { panic!("{drawn:?}") };
-            let json_len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
-            let evaluated: Value = serde_json::from_slice(&bytes[16..16 + json_len]).unwrap();
-            assert_eq!(evaluated["measuring"], json!([{"field": "volume_mm3"}, {"field": "print_check"}]));
-            assert!(evaluated["snapshot"].get("print_check").is_none());
-
-            let measure = || {
-                call(Input::Route {
-                    method: "POST".into(),
-                    path: "measure".into(),
-                    body: json!({"graph": graph(13)}),
-                })
-            };
-            let finished = through_kernel(measure(), |request| {
-                assert!(!request.drawing && request.perceive.is_none(), "the bodies finished: {request:?}");
-                cube(13.0)
-            });
-            let Reply::Json(finished) = finished else { panic!("{finished:?}") };
-            assert_eq!(finished["measuring"], json!([{"field": "print_check"}]));
-            let measured = through_kernel(measure(), |request| {
-                assert!(request.perceive.is_some(), "only the sweep: the build is kept: {request:?}");
-                no_thin_walls()
-            });
-            let Reply::Json(measured) = measured else { panic!("{measured:?}") };
-            assert!(measured.get("measuring").is_none(), "{measured}");
-            assert_eq!(measured["snapshot"]["print_check"]["verdict"], "passed", "{measured}");
-            assert_eq!(measured["snapshot"]["volume_mm3"], evaluated["snapshot"]["volume_mm3"]);
-        })
-    }
-
     #[test]
     fn a_client_handshakes_and_lists_the_same_tools_as_the_app() {
         in_tab(|_| {

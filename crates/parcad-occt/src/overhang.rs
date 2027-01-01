@@ -10,6 +10,9 @@
 //! crosses the threshold, its area the triangles' own, to the mesher's
 //! deflection, and the reply says so. Report the geometry, never a verdict
 //! about a printer.
+//!
+//! A split is measured piece by piece: docs/GOTCHAS.md, "A split is measured piece by
+//! piece".
 
 use crate::perceive::Body;
 use crate::protocol::{Bridge, CutThin, FaceSummary, Overhang, OverhangFace, Split, Teardrop, TeardropOn, Turned};
@@ -18,7 +21,7 @@ use crate::stepped::outward;
 use glam::DVec3;
 use opencascade::mesh::Mesh;
 use opencascade::adhoc::AdHocShape;
-use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, NearestBoundary, PointState, Shape, SolidProbe, Wire};
+use opencascade::primitives::{BooleanShape, Crossing, Edge, Face, NearestBoundary, PointState, RayCaster, Shape, SolidProbe, Wire};
 use parcad_core::planar_supports;
 
 /// A lean this near the threshold lies on it. A plane's is exact; a curved
@@ -217,39 +220,28 @@ pub fn overhang(
     // bridges 40, whatever its width.
     let body_faces: Vec<Face> = body.shape.faces().collect();
     let on_bed = |p: DVec3| [p.dot(u), p.dot(v)];
-    let mut caster = body.shape.ray_caster(1e-4);
-    // Which hits are ceilings and which of their edges are held, a ceiling to
-    // a thread: each question is one a classifier loaded for it would answer.
+    // Which hits are ceilings and bridges, a hit to a thread: each question is
+    // answered with a classifier and ray caster loaded once per thread.
     let looked = Solid { body, faces: &body_faces };
-    let ceilings = parcad_core::par::map_with(
+    let found_bridges = crate::threads::map_with(
         &hits,
-        || None,
-        |probe: &mut Option<SolidProbe>, hit: &Hit| {
-            let (body, faces) = looked.parts();
+        || (None, None),
+        |(probe, caster): &mut (Option<SolidProbe>, Option<RayCaster>), hit: &Hit| -> Option<(Bridge, bool)> {
+            let (body, body_faces) = looked.parts();
             let centre = hit.moment / hit.area;
-            let face = faces.get(hit.face)?;
+            let face = body_faces.get(hit.face)?;
+            let middle = on_bed(centre);
             let ceiling = hit.exact
                 && hit.angle <= CEILING_DEG
-                && planar_supports::encloses(&segments(&laid_flat(face.outer_wire().edges(), on_bed)), on_bed(centre))
+                && planar_supports::encloses(&segments(&laid_flat(face.outer_wire().edges(), on_bed)), middle)
                 && probe.get_or_insert_with(|| body.shape.solid_probe()).classify_points(&[centre - up * 1e-3], 1e-4)
                     != [PointState::Inside];
-            ceiling.then(|| held_edges(probe.get_or_insert_with(|| body.shape.solid_probe()), face, up))
-        },
-    );
-    let mut bridges = Vec::new();
-    let mut listed = Vec::new();
-    let mut stepper: Option<SolidProbe> = None;
-    let mut largest_bridges_whole = false;
-    for (at, (hit, held)) in hits.iter().zip(ceilings).enumerate() {
-        let centre = hit.moment / hit.area;
-        let span = (hit.hi.0 - hit.lo.0).max(hit.hi.1 - hit.lo.1).max(0.0);
-        let summary = faces.get(hit.face);
-        let tags = summary.map(|f| f.tags.clone()).unwrap_or_default();
-        let tag = tags.first().cloned();
-        let surface = summary.map(|f| f.surface.kind.clone()).unwrap_or_else(|| "face".into());
-        let middle = on_bed(centre);
-        if let Some(held) = held {
-            let edges: Vec<Edge> = body_faces[hit.face].edges().collect();
+            if !ceiling {
+                return None;
+            }
+            let probe = probe.get_or_insert_with(|| body.shape.solid_probe());
+            let held = held_edges(probe, face, up);
+            let edges: Vec<Edge> = face.edges().collect();
             let lines = laid_flat(edges.iter().cloned(), on_bed);
             let outline_less = |left_out: &[usize]| -> Vec<([[f64; 2]; 2], bool)> {
                 lines
@@ -265,61 +257,73 @@ pub fn overhang(
             let outline = outline_less(&[]);
             let walls: Vec<[[f64; 2]; 2]> = outline.iter().filter(|(_, support)| *support).map(|(segment, _)| *segment).collect();
             let hull = planar_supports::convex_hull(&walls.iter().flatten().copied().collect::<Vec<_>>());
-            let crossing = planar_supports::contains(&hull, middle, SUPPORT_DEFLECTION_MM)
+            let span_mm = planar_supports::contains(&hull, middle, SUPPORT_DEFLECTION_MM)
                 .then(|| planar_supports::shortest_crossing(middle, &walls))
-                .flatten();
-            if let Some(span_mm) = crossing {
-                let start = centre - up * 1e-3;
-                let below = caster
-                    .cast(start, -up)
-                    .into_iter()
-                    .filter(|h| h.distance > 1e-3 && h.crossing == Crossing::Entering)
-                    .map(|h| h.distance + 1e-3)
-                    .next();
-                let (hanging, _) = planar_supports::least_hanging(&outline, HANGING_STRANDS);
-                let stepped_mm2 = (hanging.area > 0.0)
-                    .then(|| {
-                        let probe = stepper.get_or_insert_with(|| body.shape.solid_probe());
-                        crate::stepped::stepped_edges(probe, &body_faces[hit.face], up, STEP_LAYER_MM)
-                    })
-                    .filter(|round| !round.is_empty())
-                    .map(|round| planar_supports::least_hanging(&outline_less(&round), HANGING_STRANDS).0.area);
-                largest_bridges_whole |= at == 0 && hanging.area <= 0.0;
-                bridges.push(Bridge {
-                    tag: tag.clone(),
+                .flatten()?;
+            let start = centre - up * 1e-3;
+            let below = caster
+                .get_or_insert_with(|| body.shape.ray_caster(1e-4))
+                .cast(start, -up)
+                .into_iter()
+                .filter(|h| h.distance > 1e-3 && h.crossing == Crossing::Entering)
+                .map(|h| h.distance + 1e-3)
+                .next();
+            let (hanging, _) = planar_supports::least_hanging(&outline, HANGING_STRANDS);
+            let stepped_mm2 = (hanging.area > 0.0)
+                .then(|| crate::stepped::stepped_edges(probe, face, up, STEP_LAYER_MM))
+                .filter(|round| !round.is_empty())
+                .map(|round| planar_supports::least_hanging(&outline_less(&round), HANGING_STRANDS).0.area);
+            let tags = faces.get(hit.face).map(|f| f.tags.clone()).unwrap_or_default();
+            Some((
+                Bridge {
+                    tag: tags.first().cloned(),
                     span_mm,
                     drop_mm: below.unwrap_or(hit.bottom - bed),
                     at: centre.to_array(),
                     sides: held.len(),
-                    tags: tags.clone(),
+                    tags,
                     hanging_mm2: hanging.area,
                     hanging_reach_mm: hanging.reach,
                     stepped_mm2,
-                });
-            }
-        }
-        if listed.len() < LISTED {
-            listed.push(OverhangFace {
-                tag,
+                },
+                hanging.area <= 0.0,
+            ))
+        },
+    );
+    let largest_bridges_whole = found_bridges.first().and_then(Option::as_ref).is_some_and(|(_, whole)| *whole);
+    let bridges: Vec<Bridge> = found_bridges.into_iter().flatten().map(|(bridge, _)| bridge).collect();
+    let listed: Vec<OverhangFace> = hits
+        .iter()
+        .take(LISTED)
+        .map(|hit| {
+            let centre = hit.moment / hit.area;
+            let span = (hit.hi.0 - hit.lo.0).max(hit.hi.1 - hit.lo.1).max(0.0);
+            let summary = faces.get(hit.face);
+            let tags = summary.map(|f| f.tags.clone()).unwrap_or_default();
+            OverhangFace {
+                tag: tags.first().cloned(),
                 tags,
-                surface,
+                surface: summary.map(|f| f.surface.kind.clone()).unwrap_or_else(|| "face".into()),
                 angle_deg: hit.angle,
                 exact: hit.exact,
                 area_mm2: hit.area,
                 at: centre.to_array(),
                 span_mm: span,
                 height_mm: hit.bottom - bed,
-            });
-        }
-    }
+            }
+        })
+        .collect();
 
-    let all_planar = hits.iter().all(|h| h.exact);
-    let support_mm3 = (face_count > 0 && face_count <= SUPPORT_FACES && all_planar)
-        .then(|| support_volume(body.shape, &body_faces, &hits.iter().map(|h| (h.face, h.top)).collect::<Vec<_>>(), up, bed));
-
-    // The trials below are cut from a copy: a piece keeps the faces its cut missed, and meshing the piece would
-    // re-mesh them on the body. docs/GOTCHAS.md, "A kept face met a neighbour meshed finer".
+    // The support prism and trials below run booleans and meshes on a copy:
+    // a boolean may widen tolerances on its arguments in place, and a piece
+    // keeps the faces its cut missed so meshing it would re-mesh them on the
+    // body. Running on a copy leaves `body.shape` read-only so bodies that
+    // share topology can be measured side by side.
+    // docs/DEV_GOTCHAS.md, "A kept face met a neighbour meshed finer".
     let trial = std::cell::LazyCell::new(|| body.shape.private_copy().unwrap_or_else(|_| body.shape.clone()));
+
+    let support_mm3 = (face_count > 0 && face_count <= SUPPORT_FACES && hits.iter().all(|h| h.exact))
+        .then(|| support_volume(&trial, &hits.iter().map(|h| (h.face, h.top)).collect::<Vec<_>>(), up, bed));
 
     // Cut at a ceiling's plane, what lies in that plane stops facing down: it is the bed of the pieces over the cut.
     let flat = |hit: &Hit| hit.exact && hit.angle <= CEILING_DEG && hit.top - hit.bottom <= BED_TOLERANCE_MM;
@@ -611,7 +615,7 @@ struct Solid<'a, 'b> {
     faces: &'a [Face],
 }
 
-// A finished shape is only read here: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+// A finished shape is only read here: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
 unsafe impl Sync for Solid<'_, '_> {}
 
 impl<'a, 'b> Solid<'a, 'b> {
@@ -651,7 +655,8 @@ pub(crate) fn held_edges(solid: &mut SolidProbe, ceiling: &Face, up: DVec3) -> V
 /// The material a support prism under every overhanging face would hold:
 /// each face extruded down to the bed, fused, the body cut out, clipped to
 /// above the bed. One boolean per face plus three; exact.
-fn support_volume(shape: &Shape, all: &[Face], faces: &[(usize, f64)], up: DVec3, bed: f64) -> f64 {
+fn support_volume(shape: &Shape, faces: &[(usize, f64)], up: DVec3, bed: f64) -> f64 {
+    let all: Vec<Face> = shape.faces().collect();
     let prisms: Vec<Shape> = faces
         .iter()
         .filter_map(|&(index, top)| {

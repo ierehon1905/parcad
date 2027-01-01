@@ -54,7 +54,7 @@ export const cardTheme = EditorView.theme({
    *
    * Never the completion list. CodeMirror hangs the details panel off it as a
    * child and then places that panel entirely outside the list's own box, so
-   * clipping the list deletes the panel — see docs/GOTCHAS.md.
+   * clipping the list deletes the panel — see docs/DEV_GOTCHAS.md.
    */
   ".cm-tooltip-hover.cm-tooltip-hover, .cm-completionInfo.cm-completionInfo": {
     overflow: "auto",

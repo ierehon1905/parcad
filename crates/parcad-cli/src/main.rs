@@ -8,6 +8,7 @@
 //!     parcad serve [--port N]
 //!     parcad serve --hosted --bind ADDR --tokens FILE --tenants-dir DIR --public-host NAME
 //!     parcad token new <tenant-id> --tokens FILE
+//!     parcad bucket check|fetch|delete
 //!     parcad mcp [--port N]
 //!     parcad tools
 //!     parcad call <tool> [JSON] [--set key=value]...
@@ -15,7 +16,14 @@
 //! A `.js` script is accepted wherever a graph is: it is built in the same
 //! sandbox MCP runs scripts in, so `bun tools/run.ts` is not a prerequisite.
 
+#[cfg(feature = "bucket")]
+mod bucket;
 mod call;
+mod serve_usage;
+mod shared;
+#[cfg(feature = "check-shares")]
+mod shared_check;
+mod spare;
 mod stats;
 mod stdio;
 mod ui;
@@ -151,6 +159,7 @@ fn parse_args() -> Result<Args> {
                      \x20      parcad serve --hosted ...           # one server for many accounts; parcad serve --help\n\
                      \x20      parcad token new <tenant-id> --tokens FILE\n\
                      \x20      parcad stats DIR [--days N]          # a hosted server's daily totals\n\
+                     \x20      parcad shared list DIR              # a hosted server's shared parts; take-down, put-back\n\
                      \x20      parcad mcp [--port N]                # MCP over stdio, for a client to launch\n\
                      \x20      parcad tools                        # what the running host offers\n\
                      \x20      parcad call <tool> [JSON] [--set key=value | key=@file | key:=json]\n\
@@ -260,46 +269,6 @@ fn load_doc(path: &std::path::Path, variant: Option<&str>) -> Result<Doc> {
         .map_err(|e| anyhow::anyhow!("reading {} as an intent graph: {e}", path.display()))
 }
 
-const SERVE_USAGE: &str = "usage: parcad serve [--port N] [--bind ADDR]\n\
-       parcad serve --hosted --tokens FILE --tenants-dir DIR --public-host NAME [--bind ADDR] [--port N]\n\
-\n\
-  --port N           the port, 4242 or PARCAD_HTTP_PORT\n\
-  --bind ADDR        the address, 127.0.0.1; anything else needs --hosted\n\
-  --hosted           one server for many accounts, each behind a bearer token: no UI, no editor\n\
-  --tokens FILE      the tokens file; `parcad token new <tenant-id> --tokens FILE` adds a line\n\
-  --tenants-dir DIR  where each account's parts live, DIR/<tenant-id>\n\
-  --public-host NAME where clients reach the server, behind whatever terminates TLS: cad.example.com\n\
-                     is https://cad.example.com; http://127.0.0.1:4398 for a plain-HTTP host under test\n\
-  --link-lifetime N  seconds a reply's url fetches its file with no bearer, 86400 (24 h)\n\
-  --link-secret FILE what signs those urls: 32 random bytes, made on the first start; the tokens\n\
-                     file's name plus .secret unless given. A new secret ends every link handed out\n\
-  --builds N         builds in flight at once across every account, the machine's cores by default\n\
-  --limit NAME=N     move one per-account limit (N, or off); PARCAD_LIMIT_<NAME> in the environment\n\
-                     too, which a flag overrides. Each, with its hosted default:\n\
-{limits}\n\
-  --edge-key FILE     the Ed25519 public key of an edge in front of the server (an OAuth front):\n\
-                     a pass it signs opens the account it names, with no token here\n\
-  --edge-origin NAME the host the edge forwards to, which its passes are addressed to\n\
-  --revoked FILE     account ids to refuse however they arrive, one a line; ends their links too\n\
-  --service-accounts FILE  account ids that are nobody's use of the server (yours, a test's, a\n\
-                     reviewer's), one a line, or their beginning and *: left out of every count\n\
-  --window URL       the page where an account's user opens and edits their parts, signed in\n\
-                     (ParCAD web, https://parcad.dev/app): a model is told it, so it can say where\n\
-  --list-without-sign-in  with --edge-key: answer initialize, tools/list and the other listings of\n\
-                     /mcp with no bearer, so a directory or an agent sees the tools; every call\n\
-                     still signs in. Off by default: a client that signs in only when initialize\n\
-                     is refused never signs in with it on (docs/HOSTING.md)\n\
-  --stats-dir DIR    keep counts there, with no account id: daily totals of calls, builds and\n\
-                     failures (`parcad stats DIR`), and how the people who sign up get on\n\
-                     (`parcad people DIR`)\n\
-  --worker-memory-mb N  the memory each kernel worker may allocate (Linux enforces it), or off;\n\
-                     PARCAD_WORKER_MEMORY_MB. By default the container's memory, less 1 GB for the\n\
-                     host, shared among --builds";
-
-fn serve_usage() -> String {
-    SERVE_USAGE.replace("{limits}", &parcad_host::limits::help(&parcad_host::limits::Limits::hosted()))
-}
-
 /// What `parcad serve` was asked for, checked whole before anything binds.
 struct Serve {
     address: std::net::SocketAddr,
@@ -322,8 +291,12 @@ struct HostedFlags {
     service: parcad_host::service_accounts::ServiceAccounts,
     /// Whether `/mcp` lists its tools to a request with no bearer.
     list_without_sign_in: bool,
+    /// Where a part made before signing in is kept; nobody makes one without it.
+    guests: Option<PathBuf>,
     /// The page where an account's user opens their parts, which a model is told.
     window: Option<String>,
+    /// Where a shared part's page is reached; no part can be shared without it.
+    shared_at: Option<String>,
     limits: parcad_host::limits::Limits,
     /// Bytes each worker may allocate; `None` is no cap.
     worker_memory: Option<u64>,
@@ -346,7 +319,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
     let mut revoked_file = None;
     let mut service_file = None;
     let mut list_without_sign_in = false;
+    let mut guests = None;
     let mut window = None;
+    let mut shared_at = None;
     let mut stats = None;
     let mut limit_flags: Vec<String> = Vec::new();
     let mut worker_memory: Option<String> = std::env::var("PARCAD_WORKER_MEMORY_MB").ok();
@@ -378,6 +353,7 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
             "--revoked" => revoked_file = Some(PathBuf::from(value("a file")?)),
             "--service-accounts" => service_file = Some(PathBuf::from(value("a file")?)),
             "--list-without-sign-in" => list_without_sign_in = true,
+            "--guests" => guests = Some(PathBuf::from(value("a folder")?)),
             "--window" => {
                 let url = value("a URL")?;
                 if !(url.starts_with("https://") || url.starts_with("http://")) || url.chars().any(char::is_whitespace) {
@@ -386,14 +362,22 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 parcad_host::mcp::window_fits(&url).map_err(anyhow::Error::msg)?;
                 window = Some(url);
             }
+            "--shared-at" => {
+                let url = value("a URL")?;
+                let page = url.starts_with("https://") || url.starts_with("http://");
+                if !page || !url.trim_end_matches('/').ends_with("/p") || url.chars().any(char::is_whitespace) {
+                    anyhow::bail!("--shared-at takes the address the pages of shared parts are under, ending in /p, such as https://parcad.dev/p, and got {url:?}");
+                }
+                shared_at = Some(url);
+            }
             "--stats-dir" => stats = Some(PathBuf::from(value("a folder")?)),
             "--limit" => limit_flags.push(value("NAME=VALUE")?),
             "--worker-memory-mb" => worker_memory = Some(value("a count of MB, or off")?),
             "-h" | "--help" => {
-                eprintln!("{}", serve_usage());
+                eprintln!("{}", serve_usage::text());
                 std::process::exit(0);
             }
-            other => anyhow::bail!("unknown argument {other:?}\n{}", serve_usage()),
+            other => anyhow::bail!("unknown argument {other:?}\n{}", serve_usage::text()),
         }
     }
     let address = std::net::SocketAddr::new(bind, port);
@@ -410,9 +394,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
         if tokens.is_some() || tenants.is_some() || public_host.is_some() || link_secret.is_some() || link_lifetime.is_some() {
             anyhow::bail!("--tokens, --tenants-dir, --public-host, --link-secret and --link-lifetime are read only with --hosted");
         }
-        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || list_without_sign_in || window.is_some() {
+        if edge_key.is_some() || edge_origin.is_some() || revoked_file.is_some() || service_file.is_some() || stats.is_some() || list_without_sign_in || guests.is_some() || window.is_some() || shared_at.is_some() {
             anyhow::bail!(
-                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --window and --stats-dir are read only with --hosted"
+                "--edge-key, --edge-origin, --revoked, --service-accounts, --list-without-sign-in, --guests, --window, --shared-at and --stats-dir are read only with --hosted"
             );
         }
         if !limit_flags.is_empty() {
@@ -444,6 +428,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
              only a token from whoever runs the server"
         );
     }
+    if guests.is_some() && edge_key.is_none() {
+        anyhow::bail!("--guests needs --edge-key: the edge is what signs a guest in, and what says whose calls may come without that");
+    }
     match (tokens, tenants, public_host) {
         (Some(tokens), Some(tenants), Some(public_host)) => Ok(Serve {
             address,
@@ -471,7 +458,9 @@ fn serve_options(args: impl Iterator<Item = String>) -> Result<Serve> {
                 revoked,
                 service,
                 list_without_sign_in,
+                guests,
                 window,
+                shared_at,
                 tokens,
                 tenants,
                 public_host,
@@ -531,19 +520,25 @@ fn secret_beside(tokens: &std::path::Path) -> PathBuf {
 /// is one server for many accounts instead: no UI, every request a bearer's.
 fn serve(args: impl Iterator<Item = String>) -> Result<()> {
     let options = serve_options(args)?;
-    let Some(flags) = options.hosted else {
+    let Some(mut flags) = options.hosted else {
         parcad_host::service::cap_builds(options.builds).map_err(anyhow::Error::msg)?;
         return host(options.address.port());
     };
     let secret = parcad_host::signing::Secret::load_or_create(&flags.link_secret).map_err(anyhow::Error::msg)?;
-    let links = parcad_host::signing::Links::new(flags.public_host, secret, flags.link_lifetime);
+    let links = parcad_host::signing::Links::new(flags.public_host.clone(), secret, flags.link_lifetime);
+    std::fs::create_dir_all(&flags.tenants)
+        .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
+    let mut runtime = None;
+    let bucket = accounts_bucket(&flags, &mut runtime)?;
+    let spare = spare::spare(&mut flags, bucket.as_deref(), &mut runtime)?;
     let people = match &flags.stats {
         Some(dir) => Some(std::sync::Arc::new(parcad_host::people::People::open(dir).map_err(anyhow::Error::msg)?)),
         None => None,
     };
     let policy = parcad_host::tenant::Policy {
         limits: flags.limits,
-        server: std::sync::Arc::new(parcad_host::limits::Gate::new(Some(options.builds))),
+        server: std::sync::Arc::new(parcad_host::limits::Gate::new(Some(options.builds)).beside(spare.far.clone())),
+        spare,
         shipped: parcad_host::projects::shipped_dir(),
         stats: match &flags.stats {
             Some(dir) => Some(std::sync::Arc::new(parcad_host::stats::Stats::open(dir).map_err(anyhow::Error::msg)?)),
@@ -551,6 +546,7 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         },
         people: people.clone(),
         service: flags.service.clone(),
+        bucket,
     };
     let mut accounts = parcad_host::tenant::Accounts::read(&flags.tokens, &flags.tenants, links)
         .map_err(anyhow::Error::msg)?
@@ -568,12 +564,18 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         accounts = accounts.listing_without_sign_in();
         eprintln!("parcad: /mcp lists its tools to a request with no bearer; every call still signs in");
     }
+    if let Some(folder) = flags.guests.clone() {
+        accounts = accounts.welcoming_guests(folder).map_err(anyhow::Error::msg)?;
+        eprintln!("parcad: a person with no account may make a first part, kept for a day");
+    }
     if let Some(url) = &flags.window {
         accounts = accounts.with_window(url);
         eprintln!("parcad: a model is told its user opens and edits saved parts at {url}");
     }
-    std::fs::create_dir_all(&flags.tenants)
-        .with_context(|| format!("creating the tenants folder {}", flags.tenants.display()))?;
+    if let Some(url) = &flags.shared_at {
+        accounts = accounts.sharing(url);
+        eprintln!("parcad: an account can share a part by link, open to anyone at {url}/…");
+    }
     if let Some(people) = &people {
         people.enrol_existing(&flags.tenants, &flags.service).map_err(anyhow::Error::msg)?;
     }
@@ -596,7 +598,34 @@ fn serve(args: impl Iterator<Item = String>) -> Result<()> {
         flags.service
     );
     parcad_host::tenant::require();
-    listen(options.address, Some(accounts))
+    listen(options.address, Some(accounts), runtime)
+}
+
+/// Where the accounts are kept beside this disk, if anywhere; what it needs of a runtime is left in `runtime`.
+#[cfg(feature = "bucket")]
+fn accounts_bucket(flags: &HostedFlags, runtime: &mut Option<tokio::runtime::Runtime>) -> Result<Option<std::sync::Arc<parcad_host::bucket::Bucket>>> {
+    bucket::for_a_server(&flags.tenants, flags.stats.as_deref(), || Ok(runtime.insert(self::runtime()?).handle().clone()))
+}
+
+#[cfg(not(feature = "bucket"))]
+fn accounts_bucket(_: &HostedFlags, _: &mut Option<tokio::runtime::Runtime>) -> Result<Option<std::sync::Arc<parcad_host::bucket::Bucket>>> {
+    anyhow::ensure!(std::env::var_os("PARCAD_BUCKET").is_none_or(|bucket| bucket.is_empty()), "PARCAD_BUCKET is set, and {WITHOUT_BUCKET}");
+    Ok(None)
+}
+
+#[cfg(feature = "bucket")]
+use bucket::bucket;
+
+#[cfg(not(feature = "bucket"))]
+fn bucket(_: impl Iterator<Item = String>) -> Result<()> {
+    anyhow::bail!(WITHOUT_BUCKET)
+}
+
+#[cfg(not(feature = "bucket"))]
+const WITHOUT_BUCKET: &str = "this parcad was built without storage for accounts and without a spare, which only a server needs. Its image has it; a build of your own takes --features bucket";
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().context("starting the async runtime")
 }
 
 /// Seed the project folder and host the application on `port` until the
@@ -624,15 +653,12 @@ fn host(port: u16) -> Result<()> {
              cargo build --release -p parcad-cli"
         );
     }
-    listen(parcad_host::http::loopback(port), None)
+    listen(parcad_host::http::loopback(port), None, None)
 }
 
-fn listen(address: std::net::SocketAddr, accounts: Option<parcad_host::tenant::Accounts>) -> Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .context("starting the async runtime")?;
+fn listen(address: std::net::SocketAddr, accounts: Option<parcad_host::tenant::Accounts>, runtime: Option<tokio::runtime::Runtime>) -> Result<()> {
     runtime
+        .map_or_else(self::runtime, Ok)?
         .block_on(parcad_host::http::serve(
             address,
             std::sync::Arc::new(ui::Embedded),
@@ -672,6 +698,26 @@ fn token(args: impl Iterator<Item = String>) -> Result<()> {
     Ok(())
 }
 
+/// `parcad draw-examples DIR`: a picture of every part in a folder of examples, drawn once by the release that
+/// ships the folder to a hosted server, whose accounts have nowhere to keep one.
+fn draw_examples(mut args: impl Iterator<Item = String>) -> Result<()> {
+    const USAGE: &str = "usage: parcad draw-examples DIR   # DIR/.previews gets a picture of each part under DIR";
+    let dir = args.next().filter(|arg| !arg.starts_with('-')).map(PathBuf::from).context(USAGE)?;
+    let dir = dir.canonicalize().with_context(|| format!("no folder of examples at {}", dir.display()))?;
+    // The parts are read as projects, so one that imports another finds it.
+    std::env::set_var("PARCAD_PROJECTS_DIR", &dir);
+    let mut failed = 0;
+    parcad_host::parts_page::draw_examples(&dir, |part, drawn| match drawn {
+        Ok(()) => println!("{part}"),
+        Err(e) => {
+            failed += 1;
+            eprintln!("{part}: {e}");
+        }
+    })
+    .map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(failed == 0, "{failed} of the examples have no picture");
+    Ok(())
+}
 
 /// `parcad people DIR [--json]`: what becomes of the people who sign up to a
 /// hosted server, from the counts in its `--stats-dir DIR` (`people.rs`).
@@ -746,6 +792,9 @@ fn main() -> Result<()> {
         Some("token") => return token(args),
         Some("stats") => return stats::stats(args),
         Some("people") => return people(args),
+        Some("shared") => return shared::shared(args),
+        Some("bucket") => return bucket(args),
+        Some("draw-examples") => return draw_examples(args),
         Some("mcp") => return stdio::run(args),
         Some("tools") => return call::tools(args),
         Some("call") => return call::call(args),
@@ -1197,7 +1246,7 @@ mod tests {
         assert!(zero.contains("above 0, or off"), "{zero}");
         let local = options(&["--limit", "calls-per-minute=30", "--port", "4242"]).err().expect("refused").to_string();
         assert!(local.contains("read only with --hosted"), "{local}");
-        let usage = serve_usage();
+        let usage = serve_usage::text();
         assert!(usage.contains("calls-per-minute=60") && usage.contains("--worker-memory-mb"), "{usage}");
         assert!(!usage.contains("{limits}"), "{usage}");
     }
@@ -1233,6 +1282,9 @@ mod tests {
         assert_eq!(windowed.hosted.expect("hosted").window.as_deref(), Some("https://parts.example.test/app"));
         let no_page = with(&["--window", "parts.example.test"]).err().expect("refused").to_string();
         assert!(no_page.contains("https://parcad.dev/app"), "{no_page}");
+        let shares = with(&["--shared-at", "https://parts.example.test/p"]).unwrap();
+        assert_eq!(shares.hosted.expect("hosted").shared_at.as_deref(), Some("https://parts.example.test/p"));
+        assert!(with(&["--shared-at", "parts.example.test/p"]).is_err(), "an address with no scheme is not one a browser opens");
         let no_edge = with(&["--list-without-sign-in"]).err().expect("refused").to_string();
         assert!(no_edge.contains("needs --edge-key"), "{no_edge}");
 

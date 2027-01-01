@@ -11,6 +11,8 @@
 export type Tallied =
   | "drawn"
   | "drawn_beside"
+  | "not_drawn"
+  | "turned"
   | "redrawn_live"
   | "expanded"
   | "back_to_chat"
@@ -23,6 +25,14 @@ export type Tallied =
   | "pencil_taken"
   | "marks_cleared"
   | "marks_told"
+  | "parts_listed"
+  | "part_picked"
+  | "back_to_parts"
+  | "request_sent"
+  | "share_opened"
+  | "link_copied"
+  | "link_closed"
+  | "sign_in_asked"
   | "theme_light"
   | "theme_dark";
 

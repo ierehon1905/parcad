@@ -16,7 +16,7 @@
 #     `--features kernel`: that builds the crate without its binary target, and
 #     cargo then deletes the `parcad-occt-worker` it finds next to it — every
 #     case in the corpus turns to SKIP, which reads exactly like a pass. See the
-#     gotcha of the same name in docs/GOTCHAS.md.
+#     gotcha of the same name in docs/DEV_GOTCHAS.md.
 #   * The corpus runs last because it is the only step that needs the release
 #     worker, and it finds it beside its own executable in target/release.
 #   * `field/selftest.py` is in every path and costs nothing: it runs no model
@@ -45,6 +45,9 @@ source tools/occt-cache.sh
 occt_cache_resolve || true
 
 started=$(date +%s)
+# Every step that compiles the workspace selects this and only this: docs/DEV_GOTCHAS.md.
+# `check-shares` and `bucket` are off in every build but the server's, so they are tested here or nowhere.
+workspace=(--workspace --exclude occt-sys --features parcad-cli/check-shares,parcad-cli/bucket)
 step() { printf '\n\033[1m== %s\033[0m \033[2m(%ss)\033[0m\n' "$1" "$(($(date +%s) - started))"; }
 
 # Use cargo-nextest when installed (parallel test binaries, skips empty doctest
@@ -183,7 +186,7 @@ fast_rust_lane() {
   # OpenCASCADE, so without a ready one only the kernel crates below are tested.
   if [ -n "${PARCAD_OCCT_PREBUILT:-}" ]; then
     lane_step "test (iterate): workspace"
-    run_tests --workspace --exclude occt-sys
+    run_tests "${workspace[@]}"
     return
   fi
 
@@ -210,18 +213,27 @@ fast_front_lane() {
   lane_step "file sizes"
   tools/check-file-sizes.sh
 
+  lane_step "CLAUDE.md: size, and files that exist"
+  tools/check-agent-docs.py
+
+  lane_step "cited sections exist"
+  tools/check-doc-citations.py
+
   lane_step "field/selftest.py"
   field/selftest.py
 
   lane_step "packaging/check_plugins.py --strict"
   packaging/check_plugins.py --strict
+
+  lane_step "packaging/release/test_release.py"
+  packaging/release/test_release.py
 }
 
 if [ "$mode" = "fast" ]; then
   need_frontend_deps
   run_lanes fast_rust fast_front
   auto_prune
-  printf '\n\033[1mok\033[0m — no worker, no corpus (%ss). Run tools/check.sh before pushing.\n' "$(($(date +%s) - started))"
+  printf '\n\033[1mok\033[0m — no worker, no corpus (%ss). GitHub runs those once this is on main.\n' "$(($(date +%s) - started))"
   exit 0
 fi
 
@@ -232,11 +244,20 @@ light_lane() {
   lane_step "file sizes"
   tools/check-file-sizes.sh
 
+  lane_step "CLAUDE.md: size, and files that exist"
+  tools/check-agent-docs.py
+
+  lane_step "cited sections exist"
+  tools/check-doc-citations.py
+
   lane_step "field/selftest.py"
   field/selftest.py
 
   lane_step "packaging/check_plugins.py --strict"
   packaging/check_plugins.py --strict
+
+  lane_step "packaging/release/test_release.py"
+  packaging/release/test_release.py
 
   # Nothing else here compiles the browser host, where a cfg can hide a module another still names.
   local emsdk="${EMSDK:-$PWD/../emsdk}"
@@ -272,23 +293,23 @@ kernel_worker() {
 host_tests_with_the_kernel() {
   lane_step "test (iterate): --ignored, with the worker"
   PARCAD_OCCT_WORKER="$worker_dir/parcad-occt-worker" \
-    run_tests --ignored --workspace --exclude occt-sys --lib --bins --tests
+    run_tests --ignored "${workspace[@]}" --lib --bins --tests
 }
 
 host_lane() {
   # One package selection for every step: cargo unifies features over what is
-  # selected, so another selection compiles our crates again. See docs/GOTCHAS.md.
+  # selected, so another selection compiles our crates again. See docs/DEV_GOTCHAS.md.
   lane_step "test (iterate): workspace"
-  run_tests --workspace --exclude occt-sys
+  run_tests "${workspace[@]}"
 
   lane_step "build (iterate): parcad"
-  cargo build --locked --profile iterate --workspace --exclude occt-sys --bin parcad
+  cargo build --locked --profile iterate "${workspace[@]}" --bin parcad
 
   lane_step "relay"
   (cd relay && bun x tsc --noEmit && bun test test)
 
   lane_step "edge"
-  (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/iterate/parcad" bun test test)
+  (cd edge && bun x tsc --noEmit && bun x tsc --noEmit -p spare && PARCAD_BIN="$PWD/../target/iterate/parcad" bun test test)
 
   kernel_worker --with-workspace
   host_tests_with_the_kernel
@@ -332,10 +353,10 @@ release_lane() {
 
   # In front of the release `parcad serve` just built, as `--hosted` with a pass.
   lane_step "edge"
-  (cd edge && bun x tsc --noEmit && PARCAD_BIN="$PWD/../target/release/parcad" bun test test)
+  (cd edge && bun x tsc --noEmit && bun x tsc --noEmit -p spare && PARCAD_BIN="$PWD/../target/release/parcad" bun test test)
 
   # After `cargo build`, which builds parcad-occt without its binary target and
-  # so deletes a worker it finds beside it. See docs/GOTCHAS.md.
+  # so deletes a worker it finds beside it. See docs/DEV_GOTCHAS.md.
   lane_step "tools/build-worker.sh --release"
   tools/build-worker.sh --release
 
@@ -350,9 +371,9 @@ release_lane() {
 
 iterate_lane() {
   # `occt-sys` is excluded because selecting it builds its build script as a
-  # second unit, whose run *is* the OpenCASCADE compile. See docs/GOTCHAS.md.
+  # second unit, whose run *is* the OpenCASCADE compile. See docs/DEV_GOTCHAS.md.
   lane_step "test (iterate): workspace"
-  run_tests --workspace --exclude occt-sys
+  run_tests "${workspace[@]}"
 
   kernel_worker
 

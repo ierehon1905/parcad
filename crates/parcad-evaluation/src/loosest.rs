@@ -1,5 +1,5 @@
 //! How loosely one body of a pair stands in a hole of the other.
-//! docs/PERCEPTION.md §50.
+//! docs/PERCEPTION.md §55.
 
 use crate::{round_mm, round_point, BodyFit};
 use parcad_occt::protocol::{LoosestGap, WidestGap, FITS_FROM};

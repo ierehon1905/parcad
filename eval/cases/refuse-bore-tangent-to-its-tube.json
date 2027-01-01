@@ -1,7 +1,7 @@
 {
   "name": "refuse-bore-tangent-to-its-tube",
   "script": "eval/scripts/refuse-bore-tangent-to-its-tube.js",
-  "why": "A bore whose circle touches its tube's from inside, so the wall runs out along one line and four faces share that edge. The refusal is right and used to say the surface does not close, \"1 of its 2328 mesh edges border one face\", and to ask for the script: a model had nothing to change. It now says the solid meets itself, where, and the two ways out. docs/GOTCHAS.md, \"A mesh refused on a sound solid\".",
+  "why": "A bore whose circle touches its tube's from inside, so the wall runs out along one line and four faces share that edge. The refusal is right and used to say the surface does not close, \"1 of its 2328 mesh edges border one face\", and to ask for the script: a model had nothing to change. It now says the solid meets itself, where, and the two ways out. docs/DEV_GOTCHAS.md, \"A mesh refused on a sound solid\".",
   "brep": {
     "refuses": {
       "kind": "rejected",

@@ -8,6 +8,8 @@ import { type SourceLocation } from "./types";
 interface RunState {
   activeTreatmentSource: SourceLocation | undefined;
   declaredBrief: Brief | undefined;
+  /** Whether this run stated its brief by the `brief()` call. */
+  briefCalled: boolean;
   notes: { label: string; value: number | string | number[] }[];
   notesChars: number;
   notesDropped: number;
@@ -43,6 +45,7 @@ interface RunState {
 const runState: RunState = {
   activeTreatmentSource: undefined,
   declaredBrief: undefined,
+  briefCalled: false,
   notes: [],
   notesChars: 0,
   notesDropped: 0,

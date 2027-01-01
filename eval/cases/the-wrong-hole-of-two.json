@@ -1,7 +1,7 @@
 {
   "name": "the-wrong-hole-of-two",
   "script": "eval/scripts/the-wrong-hole-of-two.js",
-  "why": "Four fits a wrong hole hid in, or a right one was blamed for, until 2026-12-24. The clevis has one lug bored 0.1 mm off its pin and one 1.5 mm off, which the pin fills by less than half: the good lug answered for both. The bushing fills the hub's bore, and the shaft is still 1 mm from the hub. The lid stands in its box by a lip 0.2 mm off the walls, (56 - 55.6)/2, over 3 of the 20 mm its posts reach down: measured at the posts it read 18.5 mm loose. The tube stands in a groove round a boss 1 mm off its bore, 5 - 4, and the block goes round the tube too: cut by a sheet smaller than the block, that read 0. So `loosest_mm` is 1.5, 1, 0.2 and 1, and only the lid's check passes. docs/PERCEPTION.md §50.",
+  "why": "Four fits a wrong hole hid in, or a right one was blamed for, until 2026-12-24. The clevis has one lug bored 0.1 mm off its pin and one 1.5 mm off, which the pin fills by less than half: the good lug answered for both. The bushing fills the hub's bore, and the shaft is still 1 mm from the hub. The lid stands in its box by a lip 0.2 mm off the walls, (56 - 55.6)/2, over 3 of the 20 mm its posts reach down: measured at the posts it read 18.5 mm loose. The tube stands in a groove round a boss 1 mm off its bore, 5 - 4, and the block goes round the tube too: cut by a sheet smaller than the block, that read 0. So `loosest_mm` is 1.5, 1, 0.2 and 1, and only the lid's check passes. docs/PERCEPTION.md §55.",
   "brep": {
     "size": [
       92.0,

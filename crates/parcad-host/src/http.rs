@@ -69,14 +69,6 @@ pub fn loopback(port: u16) -> SocketAddr {
 }
 
 #[derive(Deserialize)]
-struct EvaluateRequest {
-    graph: serde_json::Value,
-    /// Reply once the part is meshed, leaving the rest to `/api/measure`.
-    #[serde(default)]
-    measure_later: bool,
-}
-
-#[derive(Deserialize)]
 struct InspectRequest {
     graph: serde_json::Value,
     node: usize,
@@ -106,9 +98,19 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
             crate::signing::shown(accounts.links().lifetime())
         ),
     };
-    if let Some(accounts) = &accounts {
+    // One server tidies the accounts of a storage, and a spare is awake for minutes.
+    if let Some(accounts) = accounts.as_ref().filter(|accounts| !accounts.policy().spare.stands_in) {
         crate::storage::sweep_every_hour(accounts.tenants().to_path_buf(), accounts.links().lifetime(), accounts.policy().limits);
     }
+    if let Some(guests) = accounts.as_ref().and_then(tenant::Accounts::guests) {
+        crate::guests::sweep_every_hour(guests.folder().to_path_buf());
+    }
+    let bucket = accounts.as_ref().and_then(|accounts| accounts.policy().bucket.clone());
+    #[cfg(feature = "bucket")]
+    if let Some(bucket) = &bucket {
+        bucket.keep_up();
+    }
+    let serving = accounts.as_ref().map(|accounts| replaced::Serving::beside(accounts.tenants()));
     let router = router(assets, accounts);
     let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
         format!(
@@ -118,9 +120,15 @@ pub async fn serve(address: SocketAddr, assets: Arc<dyn Assets>, accounts: Optio
         )
     })?;
     eprintln!("{announcement}");
-    axum::serve(listener, router)
-        .await
-        .map_err(|e| format!("the HTTP host stopped: {e}"))
+    let stopped = match serving {
+        Some(serving) => replaced::serve(listener, router, serving, replaced::told_to_stop(bucket.clone())).await,
+        None => axum::serve(listener, router).await,
+    };
+    #[cfg(feature = "bucket")]
+    if let Some(bucket) = &bucket {
+        bucket.finish().await;
+    }
+    stopped.map_err(|e| format!("the HTTP host stopped: {e}"))
 }
 
 fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router {
@@ -133,12 +141,12 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
     let Some(accounts) = accounts else {
         let here = Router::new().route("/api/health", get(health)).merge(api());
         #[cfg(feature = "gpu-photo")]
-        let here = here.merge(live::routes());
+        let here = here.merge(photo::live::routes());
         return here
             // The same application again, for a model rather than a person. It
             // reaches `service` through the same functions, and the scripts it
             // sends run in `script`'s sandbox rather than the webview.
-            .nest_service("/mcp", mcp::service(assets.clone(), &[], false, None))
+            .nest_service("/mcp", mcp::service(assets.clone(), &[], mcp::Around::default()))
             // Everything else is the frontend. Registered last and as a fallback so
             // no asset name can ever shadow an API route.
             .fallback(asset)
@@ -147,17 +155,24 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
     // Every `/api` route too, not `/mcp` alone: an agent service builds and
     // exports a part over them. No frontend, which could carry no bearer.
     let page = front_page(accounts.links().host(), accounts.edge().is_some(), accounts.policy().limits.part_lifetime);
+    #[cfg(feature = "bucket")]
+    let builds = accounts.policy().spare.takes_builds.clone().map_or_else(Router::new, |key| crate::far::routes(key, accounts.policy().server.clone()));
+    #[cfg(not(feature = "bucket"))]
+    let builds = Router::new();
+    let shared_pages = accounts.shares().map_or_else(Router::new, |shares| shared::pages(shares, assets.clone()));
     let front = move || std::future::ready(Html(page.clone()));
+    let around = mcp::Around { courier: accounts.edge().is_some(), window: accounts.window(), sharing: accounts.shares().is_some() };
     // Each `/api` request is admitted as a tool call is; `/mcp` admits per
     // tool, inside `Parcad::call_tool`, where a limit is a tool result.
     let guarded = api()
         .route_layer(axum::middleware::from_fn(admitted))
-        .nest_service("/mcp", mcp::service(assets.clone(), &accounts.hosts(), accounts.edge().is_some(), accounts.window()))
+        .nest_service("/mcp", mcp::service(assets.clone(), &accounts.hosts(), around))
         .layer(axum::middleware::from_fn_with_state(Arc::new(accounts), authenticate));
     // Unguarded, so a client looking for OAuth metadata hears that there is
     // none rather than a challenge it takes to mean "sign in".
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/ready", get(ready))
         .route("/", get(front))
         .route("/favicon.ico", get(icon))
         .route("/favicon.svg", get(icon))
@@ -168,9 +183,18 @@ fn router(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> Router
         .route("/fonts/geist.woff2", get(icon))
         .route("/fonts/geist-mono.woff2", get(icon))
         .with_state(assets)
+        .merge(shared_pages)
+        .merge(builds)
         .merge(guarded)
         .fallback(no_route)
+        .layer(axum::middleware::map_response(|mut response: Response| async {
+            response.headers_mut().insert(ANSWERED, header::HeaderValue::from_static("1"));
+            response
+        }))
 }
+
+/// On everything a hosted server says, so that the edge tells its refusals from those of what stands between them (`edge/src/reach.ts`).
+const ANSWERED: header::HeaderName = header::HeaderName::from_static("x-parcad-answered");
 
 /// What a hosted host is and how to connect to it, for whoever opens its
 /// address: signing in, behind an edge, or a token otherwise. Its icon links
@@ -228,7 +252,7 @@ a{{color:var(--accent);text-underline-offset:3px}}
 <h1>Hosted ParCAD</h1>
 <p>{connect}</p>
 <div class="address"><input id="address" value="{public}/mcp" readonly aria-label="MCP address" onclick="this.select()"><button type="button" onclick="const a=document.getElementById('address');a.select();const done=()=>{{this.textContent='Copied'}};navigator.clipboard.writeText(a.value).then(done,()=>{{if(document.execCommand('copy'))done()}})">Copy</button></div>
-<p>Download the parts you want to keep: nothing here is backed up, {kept}, and every account has limits on builds and storage.</p>
+<p>Download the parts you want to keep: {kept}, and every account has limits on builds and storage.</p>
 <p class="small">ParCAD also runs on your own computer, free and with no account: <a href="https://parcad.dev">parcad.dev</a>.</p>
 </main></body>
 </html>
@@ -281,6 +305,7 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/session/events", get(session_events))
         .route("/api/session/shown", post(session_shown))
         .route("/api/evaluate", post(evaluate))
+        .route("/api/arriving/{name}/{seen}", get(arriving))
         .route("/api/measure", post(measure))
         .route("/api/measure-aside", post(measure_aside))
         .route("/api/beside-each-other", post(beside_each_other))
@@ -291,9 +316,8 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/export/stl", post(export_stl))
         .route("/api/export/3mf", post(export_3mf))
         .route("/api/export/step", post(export_step))
-        // A path-traced photo, where the host has the renderer; GET says whether it has.
-        .route("/api/photo", get(photo_offered).post(photo))
-        .route("/api/photo/trace-on", put(photo_trace_on))
+        .merge(photo::routes())
+        .merge(shared::routes())
         // What export_part and a reply's `markdown` wrote, back as a download:
         // the only way a file in a hosted account's folder reaches its client.
         .route("/api/exports/{*name}", get(export_file))
@@ -322,13 +346,14 @@ fn api<S: Clone + Send + Sync + 'static>() -> Router<S> {
 /// 429 with `Retry-After` when waiting would let it in, 413 for a body or a
 /// script too large, 507 for a full account. A geometry route is a build; a
 /// signed link's download is a file read, which a chat client showing
-/// pictures makes many of, and is not counted. Only a build asked again is a
+/// pictures makes many of, and is not counted; nor is a body arriving early,
+/// part of the answer to an evaluation already admitted. Only a build asked again is a
 /// loop: the rest is what a window reads and reports, on a timer and from
 /// every window of the account alike.
 async fn admitted(request: Request, next: Next) -> Response {
     let tenant = tenant::current();
     let route = request.uri().path().to_string();
-    if tenant.mode != tenant::Mode::Hosted || route.starts_with("/api/exports/") {
+    if tenant.mode != tenant::Mode::Hosted || ["/api/exports/", "/api/arriving/"].iter().any(|free| route.starts_with(free)) {
         return next.run(request).await;
     }
     let builds = ["/api/evaluate", "/api/measure", "/api/beside-each-other", "/api/built/", "/api/inspect-edge-target", "/api/export/", "/api/photo"]
@@ -349,15 +374,23 @@ async fn admitted(request: Request, next: Next) -> Response {
             max: limit as u64 / 1024,
         });
     };
+    // Asking for it again is no loop: a link is closed and opened.
+    let shares = parts.method == axum::http::Method::POST
+        && route.starts_with("/api/shared/")
+        && serde_json::from_slice::<routes::ShareRequest>(&bytes).is_ok_and(|asked| asked.builds());
     let tool = format!("{} {route}", parts.method);
     let client = crate::stats::client_of(None, parts.headers.get(header::USER_AGENT).and_then(|agent| agent.to_str().ok()));
     let ask = crate::limits::Ask {
         tool: &tool,
         arguments: &bytes,
-        kind: if builds { crate::limits::Kind::Build } else { crate::limits::Kind::Light },
+        kind: if builds || shares { crate::limits::Kind::Build } else { crate::limits::Kind::Light },
         exports: route.starts_with("/api/export/"),
         loops: builds,
     };
+    // A window asks its light routes on a timer.
+    if ask.loops {
+        crate::stats::asked_again(&tenant, counted, &tool, &bytes, client);
+    }
     let call = match crate::limits::admit(&tenant, &ask).await {
         Ok(call) => call,
         Err(refused) => {
@@ -413,27 +446,39 @@ async fn authenticate(
     };
     let (tenant, mut request) = match resolved {
         Ok(tenant) => (tenant, request),
-        Err(tenant::Refused::NoToken) => match visiting(&accounts, request).await {
+        Err(why @ (tenant::Refused::NoToken | tenant::Refused::NotSignedIn)) => match visiting(&accounts, request, why).await {
             Ok(visit) => visit,
             Err(refused) => return refused,
         },
         Err(refused) => return refused.into_response(),
     };
     request.extensions_mut().insert(tenant.clone());
-    tenant::scoped(tenant, next.run(request)).await
+    crate::bucket::caught_up(&tenant).await;
+    // A tool call answers for its own saves (`mcp.rs`), on a task of its own.
+    // A read answers for no save, not even one that runs beside it.
+    if request.uri().path() == "/mcp" || request.method().is_safe() {
+        return tenant::scoped(tenant, next.run(request)).await;
+    }
+    let before = crate::bucket::before(&tenant).await;
+    let response = tenant::scoped(tenant, next.run(request)).await;
+    match before.settled().await {
+        Err(unsafe_yet) if response.status().is_success() => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": unsafe_yet }))).into_response(),
+        _ => response,
+    }
 }
 
-/// The most of a visitor's request body read: an `initialize` is under 2 KB.
-const VISITOR_BODY_BYTES: usize = 64 * 1024;
+/// The most of a visitor's request body read: an `initialize` is under 2 KB, and a guest's call carries a script.
+const VISITOR_BODY_BYTES: usize = 300 * 1024;
 
-/// Let a request with no bearer list what `/mcp` offers, on a host behind an
-/// edge that lists without sign-in, and answer anything else with the 401
-/// that starts a client's sign-in there. A session it opens is the account's from the first request that
-/// carries one. GET, the stream a session may open, is 405: a visitor has
-/// nothing to be sent.
-async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<tenant::Tenant>, Request), Response> {
-    let refused = || tenant::Refused::NoToken.into_response();
-    let Some(visitor) = accounts.visitor().filter(|_| request.uri().path() == "/mcp") else {
+/// Let a request nobody has signed in for list what `/mcp` offers, on a host
+/// behind an edge that lists without sign-in, and answer anything else with
+/// the 401 that starts a client's sign-in there. Where the edge says it may
+/// make a first part, a call for it goes on as a guest's (`guests.rs`). A
+/// session it opens is the account's from the first request that carries one.
+/// GET, the stream a session may open, is 405: a visitor has nothing to be sent.
+async fn visiting(accounts: &tenant::Accounts, request: Request, why: tenant::Refused) -> Result<(Arc<tenant::Tenant>, Request), Response> {
+    let refused = || why.clone().into_response();
+    let Some(visitor) = accounts.visitor(&why).filter(|_| request.uri().path() == "/mcp") else {
         return Err(refused());
     };
     match *request.method() {
@@ -453,7 +498,11 @@ async fn visiting(accounts: &tenant::Accounts, request: Request) -> Result<(Arc<
     let Ok(bytes) = axum::body::to_bytes(body, VISITOR_BODY_BYTES).await else {
         return Err(refused());
     };
-    if !mcp::only_listing(&bytes) {
+    let guests = accounts.guests_for(&why);
+    if let Some((guests, visit)) = guests.and_then(|guests| Some((guests, guests.admitted(&bytes)?))) {
+        return Ok((accounts.guest(guests, visit), Request::from_parts(parts, axum::body::Body::from(bytes))));
+    }
+    if !(mcp::only_listing(&bytes) || guests.is_some() && crate::guests::reads_the_viewer(&bytes)) {
         return Err(refused());
     }
     Ok((visitor, Request::from_parts(parts, axum::body::Body::from(bytes))))
@@ -480,7 +529,7 @@ fn signed_link(request: &Request) -> Option<crate::signing::LinkQuery<'_>> {
 impl IntoResponse for tenant::Refused {
     fn into_response(self) -> Response {
         let (status, challenge) = match &self {
-            tenant::Refused::NoToken => (StatusCode::UNAUTHORIZED, Some("Bearer realm=\"parcad\"")),
+            tenant::Refused::NoToken | tenant::Refused::NotSignedIn => (StatusCode::UNAUTHORIZED, Some("Bearer realm=\"parcad\"")),
             tenant::Refused::Unknown => (
                 StatusCode::UNAUTHORIZED,
                 Some("Bearer realm=\"parcad\", error=\"invalid_token\""),
@@ -528,6 +577,14 @@ fn health(capability: service::Capability) -> Json<serde_json::Value> {
         map.extend(cap);
     }
     Json(body)
+}
+
+/// Whether people may be sent to this server: it has built a part (`ready.rs`). A release asks before it switches.
+async fn ready() -> (StatusCode, String) {
+    match crate::ready::ready().await {
+        Ok(()) => (StatusCode::OK, "ready".to_string()),
+        Err(why) => (StatusCode::SERVICE_UNAVAILABLE, why),
+    }
 }
 
 async fn mcp_status() -> impl IntoResponse {
@@ -578,6 +635,12 @@ async fn session_events(uri: Uri) -> impl IntoResponse {
     Sse::new(events).keep_alive(KeepAlive::default())
 }
 
+mod evaluated;
+mod photo;
+mod replaced;
+mod shared;
+use evaluated::{arriving, build_project, evaluate, EvaluateRequest};
+
 /// Geometry work is blocking and slow — the OCCT path is a whole subprocess.
 ///
 /// Running it on the async runtime's threads would let one fillet stall every
@@ -596,19 +659,6 @@ where
     }
 }
 
-async fn evaluate(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
-    let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let evaluated = blocking(move || {
-        if request.measure_later {
-            service::evaluate_first(&doc, None)
-        } else {
-            service::evaluate(&doc, None)
-        }
-    })
-    .await?;
-    Ok(Json(evaluated).into_response())
-}
-
 async fn measure(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let measured = blocking(move || service::measure_next(&doc)).await?;
@@ -624,11 +674,6 @@ async fn measure_aside(Json(request): Json<EvaluateRequest>) -> Result<Response,
 async fn beside_each_other(Json(variants): Json<Vec<crate::variants::InWindow>>) -> Result<Response, Failed> {
     let found = blocking(move || crate::variants::beside_each_other(variants)).await?;
     Ok(Json(found).into_response())
-}
-
-async fn build_project(Path(name): Path<String>) -> Result<Response, Failed> {
-    let evaluated = blocking(move || routes::build_project(&name)).await?;
-    Ok(Json(evaluated).into_response())
 }
 
 async fn read_font(Path(name): Path<String>, Json(request): Json<routes::FontRequest>) -> Result<Response, Failed> {
@@ -658,62 +703,6 @@ async fn export_step(Json(request): Json<StepRequest>) -> Result<Response, Faile
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let export = blocking(move || counted(service::export_step(&doc)?)).await?;
     Ok(download(export.filename, export.content_type, export.bytes))
-}
-
-async fn photo_offered() -> Json<serde_json::Value> {
-    Json(crate::photo::offered())
-}
-
-async fn photo(Json(request): Json<crate::photo::Request>) -> Result<Response, Failed> {
-    let (doc, asked) = request.read().map_err(Failed)?;
-    let png = blocking(move || {
-        let evaluated = service::evaluate_first(&doc, None)?;
-        let taken = crate::photo::take(&evaluated, &asked, std::time::Duration::from_secs(60))?;
-        crate::limits::exported("photo.png", taken.png.len())?;
-        Ok::<_, String>(taken.png)
-    })
-    .await?;
-    Ok(([(header::CONTENT_TYPE, "image/png")], png).into_response())
-}
-
-#[derive(Deserialize)]
-struct TraceOn {
-    trace_on: parcad_photo::Processor,
-}
-
-async fn photo_trace_on(Json(chosen): Json<TraceOn>) -> Result<Json<serde_json::Value>, Failed> {
-    blocking(move || crate::photo::choose_processor(chosen.trace_on)).await?;
-    Ok(Json(crate::photo::offered()))
-}
-
-/// The photo that follows the window's camera, where this build has one.
-#[cfg(feature = "gpu-photo")]
-mod live {
-    use super::*;
-    use crate::live_photo;
-
-    pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-        Router::new().route("/api/photo/live", post(stage).put(look).delete(let_go))
-    }
-
-    async fn stage(Json(request): Json<live_photo::Staging>) -> Result<Json<live_photo::Staged>, Failed> {
-        Ok(Json(blocking(move || live_photo::stage(request)).await?))
-    }
-
-    async fn look(Json(at): Json<live_photo::LookAt>) -> Result<Response, Failed> {
-        let picture = blocking(move || live_photo::look(at)).await?;
-        Ok(([(header::CONTENT_TYPE, "application/octet-stream")], picture).into_response())
-    }
-
-    #[derive(Deserialize)]
-    struct LetGo {
-        window: String,
-    }
-
-    async fn let_go(Json(LetGo { window }): Json<LetGo>) -> Json<serde_json::Value> {
-        live_photo::let_go(&window);
-        Json(serde_json::json!({}))
-    }
 }
 
 /// An export handed back whole, counted as one of the account's exports.
@@ -852,13 +841,21 @@ impl IntoResponse for Failed {
 }
 
 #[cfg(test)]
-mod tests {
+mod totals_tests;
+
+#[cfg(all(test, feature = "bucket"))]
+mod kept_tests;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
     use crate::tenant::tests::{links, PUBLIC_HOST};
     use crate::tenant::TenantId;
     use std::io::{Read, Write};
 
-    struct NoAssets;
+    mod open_project;
+
+    pub(super) struct NoAssets;
 
     impl Assets for NoAssets {
         fn get(&self, _: &str) -> Option<Asset> {
@@ -871,11 +868,11 @@ mod tests {
 
     /// A router on a spare loopback port, served on a thread of its own for
     /// as long as the test process runs.
-    fn on_a_spare_port(accounts: Option<tenant::Accounts>) -> u16 {
+    pub(crate) fn on_a_spare_port(accounts: Option<tenant::Accounts>) -> u16 {
         serving(Arc::new(NoAssets), accounts)
     }
 
-    fn serving(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> u16 {
+    pub(crate) fn serving(assets: Arc<dyn Assets>, accounts: Option<tenant::Accounts>) -> u16 {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a spare port");
         let port = listener.local_addr().expect("the port").port();
         listener.set_nonblocking(true).expect("non-blocking");
@@ -928,15 +925,15 @@ mod tests {
         url.strip_prefix(&format!("https://{PUBLIC_HOST}")).expect("the public host")
     }
 
-    struct Reply {
-        status: u16,
-        head: String,
-        bytes: Vec<u8>,
-        body: String,
+    pub(crate) struct Reply {
+        pub(crate) status: u16,
+        pub(crate) head: String,
+        pub(crate) bytes: Vec<u8>,
+        pub(crate) body: String,
     }
 
     impl Reply {
-        fn header(&self, name: &str) -> Option<&str> {
+        pub(crate) fn header(&self, name: &str) -> Option<&str> {
             self.head.lines().find_map(|line| {
                 let (key, value) = line.split_once(':')?;
                 key.eq_ignore_ascii_case(name).then(|| value.trim())
@@ -945,7 +942,7 @@ mod tests {
     }
 
     /// One HTTP/1.1 request over a socket of its own, read whole.
-    fn exchange(port: u16, verb: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+    pub(crate) fn exchange(port: u16, verb: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the host listens");
         let mut request = format!("{verb} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
         if !headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("host")) {
@@ -988,7 +985,7 @@ mod tests {
         }
     }
 
-    fn bearer(token: &str) -> String {
+    pub(crate) fn bearer(token: &str) -> String {
         format!("Bearer {token}")
     }
 
@@ -1104,7 +1101,7 @@ mod tests {
     }
 
     /// One POST to `/mcp` in `session`, signed in or not.
-    fn mcp_post(port: u16, session: Option<&str>, authorization: Option<&str>, body: &str) -> Reply {
+    pub(super) fn mcp_post(port: u16, session: Option<&str>, authorization: Option<&str>, body: &str) -> Reply {
         let mut headers = vec![("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")];
         if let Some(session) = session {
             headers.extend([("Mcp-Session-Id", session), ("Mcp-Protocol-Version", "2025-11-25")]);
@@ -1116,7 +1113,7 @@ mod tests {
     }
 
     /// The JSON-RPC reply a session's one SSE event carries.
-    fn event(reply: &Reply) -> serde_json::Value {
+    pub(super) fn event(reply: &Reply) -> serde_json::Value {
         let data = reply.body.lines().find_map(|line| line.strip_prefix("data:")).expect("an event");
         serde_json::from_str(data.trim()).expect("the event is a JSON-RPC reply")
     }
@@ -1311,7 +1308,7 @@ mod tests {
     }
 
     /// One MCP `tools/call` over the socket, as a client past its handshake sends it.
-    fn call_tool(port: u16, token: &str, tool: &str, arguments: serde_json::Value) -> Reply {
+    pub(crate) fn call_tool(port: u16, token: &str, tool: &str, arguments: serde_json::Value) -> Reply {
         let body = serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {
@@ -1338,6 +1335,35 @@ mod tests {
             ],
             &body,
         )
+    }
+
+    /// A viewer's wait costs an account nothing, and one that lost its `after` on the way is refused: read as a
+    /// call to build, it spent a day's allowance in 90 minutes. A page from before `watch_part` waits as it did.
+    #[test]
+    fn a_viewers_wait_builds_nothing_and_is_never_taken_for_a_build() {
+        let mut limits = crate::limits::Limits::hosted();
+        limits.page_seconds_per_day = Some(0);
+        let (dir, acme, _, port) = governed_accounts(limits, 4);
+        let project = dir.join("tenants/acme/bracket.parcad");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("part.js"), "return box(1, 1, 1);").unwrap();
+        let asked = |tool: &str, arguments: serde_json::Value| {
+            let reply: serde_json::Value = serde_json::from_str(&call_tool(port, &acme, tool, arguments).body).unwrap();
+            reply["result"].clone()
+        };
+
+        let answered = asked("watch_part", serde_json::json!({ "project": "bracket", "after": "an older one" }));
+        assert_eq!(answered["structuredContent"]["changed"], true, "{answered}");
+        assert!(answered["structuredContent"]["version"].is_string(), "{answered}");
+        let before = asked("view_part", serde_json::json!({ "project": "bracket", "after": "an older one" }));
+        assert_eq!(before["structuredContent"], answered["structuredContent"], "{before}");
+
+        let halved = asked("watch_part", serde_json::json!({ "project": "bracket" }));
+        assert_eq!(halved["isError"], true, "{halved}");
+        assert!(halved["content"][0]["text"].as_str().unwrap().contains("after"), "{halved}");
+        let built = asked("view_part", serde_json::json!({ "project": "bracket" }));
+        assert_eq!(built["_meta"]["parcad/limit"]["type"], "rate_limited", "a build is still admitted as one: {built}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A limit reaches the model as a tool result, never a protocol error:
@@ -1377,53 +1403,6 @@ mod tests {
         assert_eq!(large["result"]["isError"], true, "{large}");
         assert!(large["result"]["content"][0]["text"].as_str().unwrap().starts_with("Not run: the script is 301 KB, over the 256 KB"));
         assert_eq!(large["result"]["_meta"]["parcad/limit"], serde_json::json!({ "type": "too_large", "limit": { "name": "script_kb", "max": 256 } }));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The daily totals count calls by tool, refusals by limit and failures
-    /// by kind, and hold nothing that names an account, a token or a part
-    /// (`stats.rs`).
-    #[test]
-    fn the_daily_totals_count_calls_and_name_no_one() {
-        let dir = crate::tenant::tests::fresh_root("totals");
-        let file = dir.join("tokens");
-        let acme = tenant::issue(TenantId::new("acme").unwrap(), &file).unwrap();
-        let bolt = tenant::issue(TenantId::new("bolt").unwrap(), &file).unwrap();
-        let mut limits = crate::limits::Limits::hosted();
-        limits.repeats = Some(1);
-        let totals = dir.join("stats");
-        let policy = tenant::Policy {
-            limits,
-            server: Arc::new(crate::limits::Gate::new(Some(4))),
-            shipped: None,
-            stats: Some(Arc::new(crate::stats::Stats::open(&totals).unwrap())),
-            ..tenant::Policy::hosted()
-        };
-        let accounts = tenant::Accounts::read(&file, &dir.join("tenants"), links()).unwrap().governed(policy);
-        let port = on_a_spare_port(Some(accounts));
-        for token in [&acme, &acme, &bolt] {
-            assert_eq!(call_tool(port, token, "read_docs", serde_json::json!({ "topic": "gaps" })).status, 200);
-        }
-        let thrown = call_tool(port, &bolt, "evaluate_part", serde_json::json!({ "script": "throw new Error('gizmo-arm-left')" }));
-        assert!(thrown.body.contains("gizmo-arm-left"), "the script ran and threw: {}", thrown.body);
-        let misnamed = call_tool(port, &bolt, "evaluate_part", serde_json::json!({ "script": "return box(1, 1, 1);", "gizmo_depth": 1 }));
-        assert!(misnamed.body.contains("gizmo_depth"), "the argument was refused by name: {}", misnamed.body);
-        let missing = call_tool(port, &acme, "evaluate_part", serde_json::json!({ "project": "gizmo-shelf" }));
-        assert!(missing.body.contains("no project at"), "the part was looked for: {}", missing.body);
-
-        let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
-        assert_eq!(day.calls["read_docs"], 3, "{day:?}");
-        assert_eq!(day.calls["evaluate_part"], 3, "{day:?}");
-        assert_eq!(day.limited["same_call"], 1, "{day:?}");
-        assert_eq!(day.limited_by_tool["read_docs"]["same_call"], 1, "{day:?}");
-        assert_eq!(day.failed["script"], 1, "{day:?}");
-        let causes = &day.failed_by_tool["evaluate_part"];
-        assert_eq!((causes["script"], causes["arguments"], causes["not_found"]), (1, 1, 1), "{day:?}");
-        assert_eq!(day.starts, 1, "{day:?}");
-        let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
-        for name in ["acme", "bolt", "gizmo", "shelf", &acme, &bolt] {
-            assert!(!written.contains(name), "{name:?} is in the totals: {written}");
-        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1559,6 +1538,7 @@ mod tests {
 
         let day = crate::stats::read(&totals).unwrap().pop().expect("today's totals");
         assert_eq!(day.calls["/api"], 38, "{day:?}");
+        assert_eq!((day.calls_by_route["GET /api/projects"], day.calls_by_route["GET /api/built/{*name}"]), (12, 11), "{day:?}");
         assert_eq!(day.limited["same_call"], 1, "{day:?}");
         assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["same_call"], 1, "{day:?}");
         let written = std::fs::read_to_string(totals.join("today.json")).unwrap();
@@ -1844,88 +1824,6 @@ mod tests {
             assert!(reply.body.contains("not OAuth"), "{path}: {}", reply.body);
         }
         assert_eq!(exchange(port, "GET", "/api/projects", &[], "").status, 401, "a real route still wants its bearer");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// open_project as a client calls it, with `capabilities` in the request's
-    /// `_meta` the way claude.ai sends them: the whole result.
-    fn open_project_for(port: u16, account: &str, name: &str, capabilities: serde_json::Value) -> serde_json::Value {
-        let call = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {
-                "name": "open_project", "arguments": { "name": name, "wait_s": 0 },
-                "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientCapabilities": capabilities,
-                },
-            },
-        });
-        let reply = exchange(
-            port,
-            "POST",
-            "/mcp",
-            &[
-                ("Content-Type", "application/json"),
-                ("Accept", "application/json, text/event-stream"),
-                ("MCP-Protocol-Version", "2026-07-28"),
-                ("Mcp-Method", "tools/call"),
-                ("Mcp-Name", "open_project"),
-                ("Host", PUBLIC_HOST),
-                ("Authorization", &bearer(account)),
-            ],
-            &call.to_string(),
-        );
-        assert_eq!(reply.status, 200, "{}", reply.body);
-        let message: serde_json::Value = serde_json::from_str(&reply.body).expect("a JSON reply");
-        message["result"].clone()
-    }
-
-    fn draws_mcp_apps() -> serde_json::Value {
-        serde_json::json!({ "extensions": { "io.modelcontextprotocol/ui": { "mimeTypes": ["text/html;profile=mcp-app"] } } })
-    }
-
-    /// The viewer takes the part from open_project's reply, because Claude's
-    /// Code tab renders it and forwards none of its own tool calls. A part
-    /// that does not build carries the reason instead, and the model is not
-    /// told the chat drew it; a client that draws nothing gets neither.
-    #[test]
-    fn open_project_carries_the_reason_a_part_did_not_build_to_the_viewer_alone() {
-        let (dir, acme, _, port) = two_accounts();
-        let project = dir.join("tenants/acme/bracket.parcad");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(project.join("part.js"), "throw new Error('gizmo-arm-left');").unwrap();
-
-        let drawn = open_project_for(port, &acme, "bracket", draws_mcp_apps());
-        assert_eq!(drawn["structuredContent"]["name"], "bracket", "{drawn}");
-        assert!(drawn["structuredContent"].get("shown_in_chat").is_none(), "nothing was drawn: {drawn}");
-        let error = drawn["_meta"]["parcad/viewer"]["error"].as_str().unwrap_or_else(|| panic!("{drawn}"));
-        assert!(error.contains("gizmo-arm-left"), "{error}");
-        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("gizmo-arm-left"), "the model reads the session, not the viewer's half");
-
-        let not_drawn = open_project_for(port, &acme, "bracket", serde_json::json!({}));
-        assert_eq!(not_drawn["structuredContent"]["name"], "bracket", "{not_drawn}");
-        assert!(not_drawn["structuredContent"].get("shown_in_chat").is_none(), "{not_drawn}");
-        assert!(not_drawn.get("_meta").is_none(), "a client that draws nothing is sent no part: {not_drawn}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The part itself rides in `_meta`, and only then does the model hear
-    /// the chat drew it.
-    #[test]
-    #[ignore = "needs the kernel worker"]
-    fn open_project_carries_the_part_to_a_client_that_draws_it() {
-        let (dir, acme, _, port) = two_accounts();
-        let project = dir.join("tenants/acme/bracket.parcad");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(project.join("part.js"), "return box(1, 1, 1);").unwrap();
-
-        let drawn = open_project_for(port, &acme, "bracket", draws_mcp_apps());
-        assert_eq!(drawn["structuredContent"]["shown_in_chat"], true, "{drawn}");
-        let viewer = &drawn["_meta"]["parcad/part"];
-        assert!(viewer["format"] == "parcad-mesh/3" && viewer["mesh"].as_str().is_some_and(|mesh| !mesh.is_empty()), "{drawn}");
-        assert_eq!(viewer["script_sha256"], drawn["structuredContent"]["script_sha256"]);
-        assert!(!drawn["content"][0]["text"].as_str().unwrap().contains("parcad-mesh"), "the mesh stays out of what the model reads");
-        assert!(drawn["_meta"].get("parcad/viewer").is_none(), "an older page finds nothing it cannot read, and asks view_part: {drawn}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

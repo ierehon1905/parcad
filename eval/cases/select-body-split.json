@@ -1,0 +1,260 @@
+{
+  "name": "select-body-split",
+  "script": "eval/scripts/select-body-split.js",
+  "why": "Selector-based split piece selection (Op::SelectBody / shape.piece(query)): 3-post gate split at z=20 picking over (1600), left (-x, 720), largest (2000), smallest (320), nearRight (nearest [15,0,10] shifted +20 Y, 320), plus tilted 30 deg frame split picking upper pad via { at: '+z', in: deck } (6x6x10 = 360). Total volume = 1600 + 720 + 2000 + 320 + 320 + 360 = 5320 mm^3.",
+  "brep": {
+    "size": [
+      40.0,
+      53.0,
+      27.758
+    ],
+    "volume_mm3": 5320.0,
+    "area_mm2": 3768.0,
+    "triangles": 72,
+    "bodies": 6,
+    "voids": 0,
+    "stands_on_mm2": 168.0,
+    "stands_on_patches": 4,
+    "watertight": true,
+    "faces": 36,
+    "edges": 144,
+    "curves": 72,
+    "tangent_curves": 0,
+    "requires": [
+      "split-at",
+      "select-body"
+    ],
+    "named_bodies": {
+      "largest": {
+        "size": [
+          10.0,
+          10.0,
+          20.0
+        ],
+        "volume_mm3": 2000.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "left": {
+        "size": [
+          6.0,
+          6.0,
+          20.0
+        ],
+        "volume_mm3": 720.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "nearRight": {
+        "size": [
+          4.0,
+          4.0,
+          20.0
+        ],
+        "volume_mm3": 320.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "over": {
+        "size": [
+          40.0,
+          10.0,
+          4.0
+        ],
+        "volume_mm3": 1600.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "smallest": {
+        "size": [
+          4.0,
+          4.0,
+          20.0
+        ],
+        "volume_mm3": 320.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "tiltedUpper": {
+        "size": [
+          10.196,
+          6.0,
+          11.66
+        ],
+        "volume_mm3": 360.0,
+        "faces": 6,
+        "edges": 24,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "largest/nearRight": {
+        "verdict": "clear",
+        "clearance_mm": 15.811,
+        "interference_mm3": 0.0
+      },
+      "largest/smallest": {
+        "verdict": "clear",
+        "clearance_mm": 9.0,
+        "interference_mm3": 0.0
+      },
+      "largest/tiltedUpper": {
+        "verdict": "clear",
+        "clearance_mm": 37.0,
+        "interference_mm3": 0.0
+      },
+      "left/largest": {
+        "verdict": "clear",
+        "clearance_mm": 8.0,
+        "interference_mm3": 0.0
+      },
+      "left/nearRight": {
+        "verdict": "clear",
+        "clearance_mm": 30.887,
+        "interference_mm3": 0.0
+      },
+      "left/smallest": {
+        "verdict": "clear",
+        "clearance_mm": 27.0,
+        "interference_mm3": 0.0
+      },
+      "left/tiltedUpper": {
+        "verdict": "clear",
+        "clearance_mm": 40.776,
+        "interference_mm3": 0.0
+      },
+      "nearRight/tiltedUpper": {
+        "verdict": "clear",
+        "clearance_mm": 21.069,
+        "interference_mm3": 0.0
+      },
+      "over/largest": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 100.0,
+        "contact_patches": 1
+      },
+      "over/left": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 36.0,
+        "contact_patches": 1
+      },
+      "over/nearRight": {
+        "verdict": "clear",
+        "clearance_mm": 13.0,
+        "interference_mm3": 0.0
+      },
+      "over/smallest": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 16.0,
+        "contact_patches": 1
+      },
+      "over/tiltedUpper": {
+        "verdict": "clear",
+        "clearance_mm": 37.0,
+        "interference_mm3": 0.0
+      },
+      "smallest/nearRight": {
+        "verdict": "clear",
+        "clearance_mm": 16.0,
+        "interference_mm3": 0.0
+      },
+      "smallest/tiltedUpper": {
+        "verdict": "clear",
+        "clearance_mm": 40.545,
+        "interference_mm3": 0.0
+      }
+    },
+    "overhang": {
+      "largest": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 100.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "left": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 36.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "nearRight": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 16.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "over": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 400.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "smallest": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 0.0,
+        "bed_mm2": 16.0,
+        "faces": 0,
+        "bridges": 0
+      },
+      "tiltedUpper": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 36.0,
+        "bed_mm2": 0.0,
+        "faces": 1,
+        "bridges": 0,
+        "support_mm3": 46.765
+      }
+    }
+  }
+}

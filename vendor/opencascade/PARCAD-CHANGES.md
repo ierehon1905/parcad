@@ -58,12 +58,11 @@ out. Everything below could otherwise have lived in our own crate.
   merge exactly coincident geometry. A fillet corner rebuilt through
   approximation places its vertices only to the vertex tolerance, so two
   collinear pieces of one line come back a few 1e-7 apart and stayed split.
-  clean() also first drops the dead half of a stale seam representation
-  (`Shape_drop_unused_seam_pcurves`), which is what lets the seam-side pair
-  merge at all. Measured across the whole eval corpus: the only shape that
-  changes is the tangent-blend retainer stock, which loses exactly the two
-  spurious junctions the tangent-pinch fix leaves on the grazing
-  generators.
+  Measured across the whole eval corpus: the only shape that changes is the
+  tangent-blend retainer stock, which loses exactly the two spurious junctions
+  the tangent-pinch fix leaves on the grazing generators. Until patch 0040 a
+  pass before it dropped the unused half of a stale seam, which the unifier
+  could not join to its neighbour; it can now, and the pass is gone.
 
 - `Solid::loft_sections(wires, ruled)` — `loft` with the walls' shape made
   explicit. The bare `BRepOffsetAPI_ThruSections` ctor defaults to a smooth
@@ -297,6 +296,9 @@ boolean's own history stops at the boolean, and the coplanar faces the unify
 pass merges are new to it; this is the missing half that lets a name on a face
 survive a union whose faces it shares.
 
+`into_unified(made_from)` takes what the boolean was given, base and tools,
+which `BooleanShape::inputs` keeps. See "A join costs what it touches" below.
+
 ## `Shape::classify_point`, `distance_to_point`, `ray_caster`, `bounds_optimal`
 
 The perception primitives, over the sys crate's new bindings of the same
@@ -347,7 +349,7 @@ no longer relies on.
 
 ## `parcad_tidy_faces`, after every unify
 
-`include/history.hxx` rewrites two face representations BRepMesh cannot
+`include/unify.hxx` rewrites two face representations BRepMesh cannot
 triangulate, after `ShapeUpgrade_UnifySameDomain` in both `clean()` and
 `into_unified()` (whose history now merges the rewrite's, so a name follows
 the rebuilt face and a dropped edge reads as deleted). Geometry is untouched;
@@ -493,7 +495,8 @@ made of arcs and splines.
   B-spline wall"). Three things the builder needed doing for it (a fourth,
   a curve meeting an edge at a re-entrant corner, is OCCT's own and patched:
   `vendor/occt-sys/patches/0008-…`): it returns nothing, at any distance, for an outline that is one
-  closed edge, so such an outline is split at its middle parameter before
+  closed edge, so such an outline (but a circle, whose inset is
+  written down as the circle of the other radius) is split at its middle parameter before
   the offset and the result joined back into one edge with
   `GeomConvert_CompCurveToBSplineCurve` (exact for the B-spline and rational
   arc pieces the offset makes), its last pole set onto its first so the edge
@@ -517,7 +520,7 @@ made of arcs and splines.
 - Correction to `Edge::fit` above: the closed seam is G1, not C1.
   `AppParCurves_TangencyPoint` imposes the tangent's direction and the least
   squares solves each end's magnitude freely, so the two ends meet at
-  different speeds, and a magnitude near zero cusps (docs/GOTCHAS.md,
+  different speeds, and a magnitude near zero cusps (docs/DEV_GOTCHAS.md,
   "`Edge::fit`'s closed seam is only G1, and can loop").
 - `skin::Skinner` (`include/skin.hxx`, its own bridge) — a solid sewn from
   B-spline surfaces the caller computed: `set_surface` builds a non-rational,
@@ -551,7 +554,7 @@ made of arcs and splines.
   (`BRepMesh_IncrementalMesh_ctor_full`, the sys crate's full constructor, with
   `isInParallel` set); the defaults for the other arguments are unchanged.
   Faces are meshed independently after their edges, so the triangulation is
-  the serial one (docs/GOTCHAS.md, "One large B-spline face meshes far slower").
+  the serial one (docs/DEV_GOTCHAS.md, "One large B-spline face meshes far slower").
 - `Shape::face_grid(per_side)` — points on every face, over the sys crate's
   `Shape_face_grid`: what a surface-to-surface distance is sampled at.
 - `NearestBoundary::evaluate`, `edge_wedges`, `close_pairs` and
@@ -690,7 +693,7 @@ shape. Three things came with it in `history.hxx`:
 `offset_surface` already did; `OffsetJoin::Intersection` extends the offset
 faces until they meet, over `opencascade-sys`'s `MakeThickSolidByJoinSharp`.
 It is what `shell(t, { corners: "sharp" })` shrinks the part with. Measured
-against `Arc` over every corpus and seed part in docs/GOTCHAS.md, "A sharp shell builds three corpus parts a round one cannot, and loses nine".
+against `Arc` over every corpus and seed part in docs/GOTCHAS.md, "A sharp shell loses parts a round one builds, and builds a few it cannot".
 
 ## `Shape::bounds_enclosing`
 
@@ -708,11 +711,49 @@ box, or `false`, which is no claim that it leaves it. parcad asks it before
 `bounds_optimal` where all it needs is that a loft has not bulged out of its
 sections' extent.
 
-## `Shape::face_grid_off`
+## `Shape::hold_faces`, `HeldFaces::grid_off`
 
-The sys crate's `Shape_face_grid_off`: the points of `face_grid` that are not
-shown to be on another shape, and how many the grid has in all. parcad's
-check that a union kept its inputs classifies only these.
+The sys crate's `HeldFaces`: the points of a shape's `face_grid` that are not
+shown to be on the faces held of another. parcad's check that a union kept its
+inputs classifies only these.
+
+## `Shape::face_points_in`
+
+The sys crate's `Shape_face_points_in`: points on a shape's faces that lie in each of the
+boxes given. parcad's check of a cut asks which of them lie inside the tool.
+
+## A join costs what it touches: `ParcadLocalBoolean`, `ParcadUnify`
+
+A part made one feature at a time cost the square of its size: every boolean
+carried every face through every stage, and the merge after it compared every
+face again. 199 joins and cuts took 22 s, and take 2.8 with the same reply.
+
+- `include/local_boolean.hxx`, `ParcadLocalBoolean`: a `BOPAlgo_Builder` over
+  the faces whose box meets a tool's. `BOPAlgo_PaveFiller` and the kernel's own
+  face splitting run on those, the pieces are kept by the rules of
+  `BOPAlgo_Builder::BuildBOP`, and the solid is closed again with the faces it
+  had. `Combine` answers false for an argument that is not a plain closed solid
+  and for a result that does not close. The faces of the result are in the order the
+  base has them, then the tools'. `ParcadBoolean` in
+  `include/history.hxx` calls `BRepAlgoAPI_Fuse`, `Cut` or `Common` where it answered
+  false. It has the same history: `modified`, `is_deleted`, `section_edges`.
+- `include/unify.hxx`, `ParcadUnify`: `ShapeUpgrade_UnifySameDomain` over the
+  faces around a corner where something new meets. Faces that were merged
+  together before have nothing left to merge, and a face the boolean left alone
+  is the same face, so only the corners between new and old are looked at. The
+  shells it returns carry the kernel's Checked mark, which the kernel takes off
+  one that changes, and that is how an input is known to be merged.
+
+600 random solids of boxes, cylinders, cones, spheres and tori, joined and cut
+up to 14 times, 8362 steps: merging part of a solid gave what merging all of it
+did, and no merge made a valid solid invalid. In 8 steps the kernel's own
+boolean gives an invalid solid with or without this.
+
+## `Shape::is_solids`
+
+Whether a shape is solids with no face beside them, from two short walks that
+do not look inside a solid. parcad asks it of every input of a boolean, and
+`census` answered by mapping every edge.
 
 ## `AdHocShape::intersect` runs its pair loops in parallel
 
@@ -743,7 +784,7 @@ edge must come from `face.edges()`, since the polygon is looked up by the
 edge's location relative to the face's. `None` when the face is not meshed or
 its mesh holds no polygon for the edge. For a seam it is whichever of the two
 polygons the edge's orientation returns; both run through the same points.
-ParCAD draws its edge lines through these nodes: see docs/GOTCHAS.md, "An edge
+ParCAD draws its edge lines through these nodes: see docs/DEV_GOTCHAS.md, "An edge
 drawn from its own samples dashes on a curved face".
 
 ## `Shape::shell_points`
@@ -828,6 +869,8 @@ place, as a fillet was measured to under "Self-intersection, orientation, and
 a treatment that leaves its input alone" above; so two threads measuring
 against one body each work on a copy of their own, and what one boolean writes
 is never what another thread reads.
+`Shape::held_at` lists where each piece of a shape's topology is held, wherever
+it is placed: bodies with none in common are meshed each on its own thread.
 
 ## `Face::normals`, `FaceNormals`
 
@@ -840,6 +883,31 @@ normal from one `BRepGProp_Face`: the same projection and the same normal,
 to the bit, for every point (the grid is built once and nothing else a point
 computes is left for the next). Used for an edge's two faces wherever parcad
 lists a shape's edges with their faces.
+
+## `BooleanShape::common_all`
+
+`BooleanShape::common` with any number of tools, over the same
+`parcad_common_with_history`: what the base shares with any of them. Tools that
+touch each other are separate arguments, which the boolean splits against each
+other; in one compound they would be an argument that crosses itself.
+
+## `Shape::flats_across`
+
+`parcad_flats_across` gives the height along a direction of every flat face
+square to it, when every other face is made of straight lines along it: a plane,
+a cylinder, an extrusion, or a B-spline ruled between two rows of poles that lie
+within 1e-7 mm of the direction and carry the same weights. Between two such
+heights the shape's section is one and the same, so a reader that slices it need
+do so once. Any other surface gives None: no guess is made.
+
+## `ParcadSampledWire` (`curve.hxx`)
+
+An inset is measured at thousands of points, and each one sampled every curve of
+the outline again before projecting onto the nearest span. The outline is now
+sampled once for the whole measurement. The samples, the span chosen and the
+projection are the ones `parcad_nearest_on_curve` takes, which is now written
+over the same two functions, so every distance is the same to the bit. It
+replaces `parcad_distance_to_wire`, which had no other caller.
 
 ## `Edge::written_out`
 
@@ -874,6 +942,20 @@ polyline sampling or micron-rounded geometric hashing (Core v2 Phase 1A):
   normals and wire tangents at the edge's arc-length midpoint (with pcurve fast
   path, plane fast path, projection fallback, and parameter fallback if
   degenerate).
+
+## `near` and `far` are nothing in every build (`build.rs`)
+
+`<windows.h>` defines both words as empty macros, and OCCT includes it on Windows. A
+field called `near` in `unify.hxx` compiled everywhere else and stopped the Windows
+app of 0.0.105. `build.rs` now defines them empty on every platform, so the same slip
+fails at the first build.
+
+## Ending the process when memory runs out (`memory.rs`, `include/memory.hxx`)
+
+`memory::end_when_memory_runs_out()` sets a `std::new_handler` that says so on stderr and
+aborts. OCCT patch 0051 has the kernel's own allocations ask it too. A worker under a
+memory cap sets it, because algorithms that catch `Standard_Failure` would
+otherwise return a part without what they had no memory for.
 
 ## `BooleanShape::section`
 

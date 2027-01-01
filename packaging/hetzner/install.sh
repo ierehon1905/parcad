@@ -26,7 +26,7 @@ step() { echo "== $*"; }
 
 step "packages: Docker and cloudflared from their own repositories"
 apt-get -o DPkg::Lock::Timeout=300 update -qq
-apt-get -o DPkg::Lock::Timeout=300 install -y -qq ca-certificates curl gnupg ufw unattended-upgrades >/dev/null
+apt-get -o DPkg::Lock::Timeout=300 install -y -qq ca-certificates curl gnupg jq ufw unattended-upgrades >/dev/null
 install -m 0755 -d /etc/apt/keyrings /usr/share/keyrings
 if [ ! -f /etc/apt/keyrings/docker.asc ]; then
     curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
@@ -87,6 +87,14 @@ docker compose restart >/dev/null 2>&1 || docker compose up -d >/dev/null
 SH
 chmod 0755 /usr/local/bin/parcad-token
 
+step "parcad-upgrade: to another version, checked, and back if it does not work"
+curl -fsSL "$raw/hetzner/parcad-upgrade" -o /usr/local/bin/parcad-upgrade.new
+curl -fsSL "$raw/docker/smoke.sh" -o /usr/local/bin/parcad-smoke.new
+for tool in parcad-upgrade parcad-smoke; do
+    chmod 0755 "/usr/local/bin/$tool.new"
+    mv "/usr/local/bin/$tool.new" "/usr/local/bin/$tool"
+done
+
 step "cloudflared: a service with the tunnel's token in a root-only file"
 install -d -m 0755 /etc/cloudflared
 install -m 0600 /dev/null /etc/cloudflared/tunnel.env
@@ -119,7 +127,7 @@ set -euo pipefail
 cd /srv/parcad
 image=$(docker compose config --images | head -1)
 docker run --rm --volumes-from parcad -v /srv/parcad/backups:/backups --entrypoint tar "$image" \
-    czf "/backups/parcad-$(date -u +%Y-%m-%d).tar.gz" -C /data tenants link-secret
+    czf "/backups/parcad-$(date -u +%Y-%m-%d).tar.gz" --exclude=.sessions -C /data tenants link-secret
 ls -1t /srv/parcad/backups/parcad-*.tar.gz | tail -n +15 | xargs -r rm --
 SH
 chmod 0755 /usr/local/bin/parcad-backup
@@ -154,4 +162,5 @@ for _ in $(seq 30); do curl -fs http://127.0.0.1:4242/api/health >/dev/null 2>&1
 curl -fs http://127.0.0.1:4242/api/health || { echo "install.sh: the host is not answering on 127.0.0.1:4242; read 'docker logs parcad'" >&2; exit 1; }
 echo
 echo "== up. The host has no account yet: parcad-token <id> prints one token, once."
+echo "   parcad-upgrade <version> moves to another release; parcad-upgrade --follow takes each one by itself."
 echo "   Then, from anywhere: packaging/docker/smoke.sh https://$PARCAD_PUBLIC_HOST <token>"

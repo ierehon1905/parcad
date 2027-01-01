@@ -47,13 +47,14 @@ fn main() {
 }
 
 /// The cargo profile's name, which cargo gives a build script only as the
-/// directory it builds in: `<target>/[<triple>/]<profile>/build/<pkg>-<hash>/out`.
+/// directory it builds in: `<target>/[<triple>/]<profile>/build/<pkg>/<hash>/out`.
 /// Its `PROFILE` variable says `release` for `iterate` too.
 fn profile() -> String {
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo always sets OUT_DIR"));
     let name = out
         .ancestors()
-        .nth(3)
+        .find(|dir| dir.file_name().is_some_and(|n| n == "build"))
+        .and_then(Path::parent)
         .and_then(Path::file_name)
         .and_then(|n| n.to_str())
         .unwrap_or_default()

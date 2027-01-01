@@ -25,6 +25,8 @@ nobody can diff against upstream any more.
    and its upstream status — issue number if reported, "not yet reported" if
    not. A patch nobody offered upstream is a patch we carry forever.
 4. Record it in `../PARCAD-CHANGES.md`.
+5. Run `tools/gcc-check-patches.sh`. clang on a Mac takes code that GCC 11 refuses,
+   and the hosted server is built with GCC 11.
 
 ## Upgrading OCCT
 
@@ -78,6 +80,12 @@ dropping it.
   at such a pass-through and rebuilds every face of a cut edge. A fillet
   ending exactly on a hole's rim built with two wires touching at no
   vertex. Header inside the patch; not yet offered upstream.
+- `0008-offset-a-curve-past-a-re-entrant-corner.patch` —
+  `BRepOffsetAPI_MakeOffset` with intersection joins failed on any closed
+  outline where a B-spline met its neighbour at a re-entrant corner. The
+  fallback bisector now turns to the re-entrant side, and a curve's parallel
+  is continued along its end tangent far enough to reach the crossing. Header
+  inside the patch; not yet offered upstream.
 - `0009-skip-an-edge-proven-clear-of-a-face.patch` — a boolean's edge/face
   pass (`BOPAlgo_PaveFiller::PerformEF`) asks `IntTools_Apart.hxx` for a
   proof that the edge clears the face before intersecting them, and skips
@@ -139,3 +147,140 @@ dropping it.
   on the same cylinder with its seam turned away. A fillet's cylinder starts on
   its seam, so the curve's first point was read on either side of it by a
   rounding error. Header inside the patch; not yet offered upstream.
+- `0020-keep-build-state-per-thread.patch` — the file-level state that
+  `TopOpeBRepBuild`, `FEmTool`, `BRepLib::Plane()` and `BOPAlgo`'s message texts
+  still shared between threads is each thread's own, or made once. Two fillets
+  on two threads at once read each other's. Header inside the patch, with how
+  the variables were found; not yet offered upstream.
+- `0021-let-two-plate-boundaries-meet-at-their-ends.patch` —
+  `GeomPlate_BuildPlateSurface::Intersect` takes two boundary curves whose ends
+  coincide as meeting there. The intersector found or missed ends that join
+  tangentially on rounding, and a missed one left the plate's system singular.
+  Header inside the patch, with the measurements; not yet offered upstream.
+- `0022-carry-a-crease-round-a-corner-patch.patch` —
+  `ChFi3d_Builder::PerformMoreThreeCorner` no longer holds its plate tangent to a
+  fillet that ends beside a sharp edge, or to chamfers that meet at an angle,
+  where no surface could be. Header inside the patch, with the measurements; not
+  yet offered upstream.
+- `0023-cut-a-sharp-edge-where-its-chamfer-ends.patch` — the same function cuts a
+  sharp edge at the point where the chamfer beside it ends, when the two are
+  closer than a twentieth of the corner. It left a boundary 0.0004 mm long
+  between them, which the plate could not follow. Header inside the patch, with
+  the measurements; not yet offered upstream.
+- `0024-take-an-arc-of-constant-v-last.patch` — `BRepGProp_Gauss::Compute`, the
+  adaptive volume and area, takes a boundary arc along V = const after the arcs
+  that contribute, or leaves it out. Its integral is rounding noise, and met first
+  it was refined to a share of itself: one wall of a letter took 5 s. Header inside
+  the patch, with the measurements; not yet offered upstream.
+- `0025-count-the-default-allocator-per-thread.patch` —
+  `NCollection_BaseAllocator::CommonBaseAllocator` gives each thread an
+  allocator of its own. Every collection counts a reference on it, and the
+  threads of one boolean waited for each other at that count. Header inside the
+  patch, with the measurements; not yet offered upstream.
+- `0026-measure-whether-a-blend-is-smooth.patch` — `ChFi3d_evalconti` measures the
+  angle between the two faces along an edge a blend made before it calls the edge
+  smooth. It wrote "smooth" on every one, and a crease the ball had really made was
+  then never offset as one. Header inside the patch, with the measurements; not yet
+  reported upstream.
+- `0027-offset-faces-in-the-order-they-were-made.patch` — `BRepOffset_MakeOffset`
+  walks its faces in the order they were made instead of by their address in memory,
+  so a part is built or refused the same way on every run. Upstream's pull requests
+  1718 and 1600 as they stand, without their tests.
+- `0028-judge-an-offset-by-the-part-a-face-uses.patch` — the check that refuses a
+  creased surface, and the offset surface built after it, read the part of the surface
+  the face uses, not what runs on past its ends. Header inside the patch; not yet
+  reported upstream.
+- `0029-end-an-offset-crossing-at-the-shared-corner.patch` —
+  `BRepOffset_Tool::Inter3D` takes a line that ends a hair short of a corner both
+  faces have on to it. Faces that turn tangent at a corner leave the end of their line
+  loose, and the line was thrown away or kept short, and the offset stayed open or
+  folded over beside the corner. Header inside the patch, with the measurements; not
+  yet reported upstream.
+- `0030-split-a-blend-only-where-it-has-no-width.patch` —
+  `ChFi3d_FilBuilder::SplitSurf` tests the width of a blend, not the slope of the
+  width, before it cuts the blend at a point. An ordinary waist had its two corners
+  made one vertex with a tolerance of 1.7 mm. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0031-ask-another-ray-where-one-grazes.patch` — `BRepClass3d_SClassifier` does not
+  read inside or outside off a ray that only grazes the face it meets first. Such a
+  ray passes a rounded face twice, one crossing can be missed, and a point inside
+  read outside. Header inside the patch, with the measurements; not yet reported
+  upstream.
+- `0032-cross-only-the-offsets-that-can-meet.patch` — `BRepOffset_Inter3d::CompletInt`,
+  which crosses every pair of offset faces, leaves out the pairs whose offsets proper
+  are too far apart to meet. Header inside the patch, with the measurements; not yet
+  reported upstream.
+- `0033-read-an-offsets-poles-from-many-threads.patch` — `Geom_OsculatingSurface`
+  keeps its surfaces in a vector. A `NCollection_Sequence` writes down where it was
+  last read, and several threads reading one offset surface stopped the process.
+  Header inside the patch, with the counts; not yet reported upstream.
+- `0034-begin-an-enlarged-face-at-its-seam.patch` — `BRepOffset_Tool::EnLargeFace`
+  begins a face that goes all the way round at its seam, where it took the bounds of
+  its edges, which a blend can carry a hair past the seam. Header inside the patch,
+  with the measurements; not yet reported upstream.
+- `0035-meet-where-a-crossing-crosses-itself.patch` — `IntPatch_Intersection` ends the
+  arcs of a crossing on the exact point where two surfaces are tangent and the crossing
+  crosses itself, and walks the arcs nobody walked. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0036-evaluate-a-grid-patch-by-patch.patch` — `GeomGridEval_BSplineSurface` walks a
+  grid patch by patch and works each patch out once, where it did so once for every
+  row. The same bits in half the time. Header inside the patch; not yet reported
+  upstream.
+- `0037-keep-the-patches-on-both-sides-of-a-knot-line.patch` — `GeomAdaptor_Surface`
+  keeps the last four patches it was asked about, so an intersection along a knot
+  line does not work its two sides out again at every step. The same bits. Header
+  inside the patch, with the measurements; not yet reported upstream.
+- `0038-mesh-an-offset-from-the-surface-itself.patch` — `BRepMesh_NURBSRangeSplitter`
+  reads an offset surface's points from the surface, where it fitted a B-spline to
+  every iso line first. Header inside the patch, with the measurements; not yet
+  reported upstream.
+- `0039-keep-the-ranges-of-an-edge-together.patch` — `ShapeBuild_Edge::CopyRanges`
+  leaves the range of an edge's circle where the line on its surface has one, and the
+  copy stays valid. Header inside the patch, with the measurements; not yet reported
+  upstream.
+- `0040-join-the-edges-of-a-chain-exactly.patch` — `ShapeUpgrade_UnifySameDomain` puts
+  the curves of a chain end to end, where it approximated and projected them, and keeps
+  the order of the outline. Header inside the patch; not yet reported upstream.
+- `0041-lay-the-merged-faces-side-by-side.patch` — `ShapeUpgrade_UnifySameDomain` moves
+  the faces it merges on a periodic surface by whole periods until they touch, where it
+  projected their edges and searched for the seam. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0042-load-the-faces-a-ray-can-meet.patch` — `BRepClass3d_SolidExplorer` takes a box
+  of each face and makes the rest for the faces a ray comes to. Header inside the patch,
+  with the measurements; not yet reported upstream.
+- `0043-find-by-its-poles-where-a-spline-edge-passes-a-ray.patch` —
+  `BRepClass3d_BndBoxTreeSelectorLine` halves a spline edge by its Bezier poles, in
+  place of a global search over the edge and the ray. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0044-box-a-straight-edge-by-its-ends.patch` — `BRepBndLib::Add` asks nothing but the
+  two ends of a straight edge. Header inside the patch, with the measurements; not yet
+  reported upstream.
+- `0045-keep-a-line-of-a-section-on-its-surface.patch` — `IntTools_FaceFace` puts the
+  curve of an intersection back within the bounds of its surface, which it could pass by
+  less than its tolerance, and past a pole of an offset that is the other side. Header
+  inside the patch, with the measurements; not yet reported upstream.
+- `0046-a-ray-that-touches-a-wall-has-not-crossed-it.patch` — `BRepClass3d_SClassifier`
+  asks another ray where one touches a wall, runs along it, or meets two walls in one
+  place, and no longer takes a touch for the nearest crossing. Header inside the patch,
+  with the measurements; not yet reported upstream.
+- `0047-part-an-outline-where-the-walk-began.patch` — `ShapeUpgrade_UnifySameDomain`
+  makes a wire of its own of a hole that touches the outline, also where it began to
+  follow the edges in the very corner the two share. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0048-connect-faces-by-the-edges-that-bound-them.patch` — `BOPTools_AlgoTools` leaves an
+  edge inside a face out when it puts faces into shells, so two solids that touch along a
+  line stay two and neither is turned inside out. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0049-give-one-vertex-of-a-face-one-point.patch` — `BRepMesh_ModelHealer` joins the ends
+  of all the edges that meet in a vertex of a face, whatever wires they are in, so a hole
+  that touches the outline no longer leaves the face without triangles. Header inside the
+  patch, with the measurements; not yet reported upstream.
+- `0050-box-what-a-boolean-is-given-by-its-surfaces.patch` — the boolean and the side of a
+  point ask `BRepBndLib::Add` for the box of the geometry, where they took that of the
+  triangles of a shape that had been drawn. Header inside the patch, with the measurements;
+  not yet reported upstream.
+- `0051-say-so-when-memory-runs-out.patch` — `Standard::AllocateOptimal` and
+  `AllocateAligned` throw `Standard_OutOfMemory` where they returned null to callers that
+  never look, and all of `Standard`'s allocations first ask the handler of
+  `std::set_new_handler`, as `operator new` does. Header inside the patch, with the
+  measurements; not yet reported upstream.

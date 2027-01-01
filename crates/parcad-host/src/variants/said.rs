@@ -33,6 +33,9 @@ pub(super) fn verdict_lines(verdicts: &Verdicts, out: &mut Map<String, Value>) {
     if let Some(checks) = &verdicts.checks {
         let failed = checks.failed.len();
         out.insert("checks".into(), json!(if failed == 0 { format!("{} passed", checks.passed) } else { format!("{failed} failed, {} passed", checks.passed) }));
+        if let Some(so_far) = &checks.so_far {
+            out.insert("so_far".into(), json!(so_far));
+        }
     }
     let checks = verdicts.checks.iter().flat_map(|checks| checks.failed.iter().map(|failed| failed.sentence()));
     let print = verdicts.print_check.iter().flat_map(|print| print.failed.iter().map(|failed| failed.what.clone()));

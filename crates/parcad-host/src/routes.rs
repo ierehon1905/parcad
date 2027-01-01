@@ -29,6 +29,9 @@ pub struct PreviewRequest {
     pub source: String,
     /// The window's look number; see `projects::Drawn`.
     pub look: u32,
+    /// The box it was framed on; see `projects::Drawn`.
+    #[serde(default)]
+    pub framed: Option<[f64; 6]>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +61,31 @@ pub struct SessionPush {
     pub files: std::collections::BTreeMap<String, String>,
 }
 
+/// What the owner of a part does with its link.
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum ShareRequest {
+    /// Share the part as it is saved, or show this version at the link it has.
+    Share,
+    Stop,
+    InSearch { on: bool },
+}
+
+impl ShareRequest {
+    /// Closing a link and hiding its page build nothing, and an account out of builds can still do both.
+    pub fn builds(&self) -> bool {
+        matches!(self, ShareRequest::Share)
+    }
+}
+
+pub fn share(name: &str, request: &ShareRequest) -> Result<crate::shared::Link, String> {
+    match request {
+        ShareRequest::Share => crate::shared::share(name, None),
+        ShareRequest::Stop => crate::shared::stop(name),
+        ShareRequest::InSearch { on } => crate::shared::set_in_search(name, *on),
+    }
+}
+
 pub fn list_projects() -> Result<Value, String> {
     Ok(json!({
         // The flat list is what MCP answers with and what a caller that only
@@ -65,6 +93,7 @@ pub fn list_projects() -> Result<Value, String> {
         "projects": projects::list()?,
         "tree": projects::tree()?,
         "directory": crate::tenant::shown(&projects::dir()),
+        "shares": crate::shared::offered(),
     }))
 }
 
@@ -138,7 +167,7 @@ pub fn delete_project(name: &str) -> Result<Value, String> {
 /// `part.js` to do that would touch the user's source — and its mtime, which
 /// the picker reports — for a picture.
 pub fn save_project_preview(name: &str, request: &PreviewRequest) -> Result<Value, String> {
-    projects::write_preview_data_url(name, &request.preview, &request.source, request.look)?;
+    projects::write_preview_data_url(name, &request.preview, &request.source, request.look, request.framed)?;
     Ok(json!({ "name": name }))
 }
 
@@ -150,6 +179,19 @@ pub fn build_project(name: &str) -> Result<service::Evaluated, String> {
     let built = script::build_in(&projects::read(name)?, Some(name))?;
     let doc = service::parse_graph(built.graph.clone())?;
     service::evaluate_in_background(&doc).map_err(|e| built.locate(e))
+}
+
+/// The part on screen and how its photo is dressed, for the page to trace.
+#[derive(Deserialize)]
+pub struct PhotoRequest {
+    graph: Value,
+    #[serde(flatten)]
+    dress: crate::photo::Dress,
+}
+
+pub fn photo_scene(request: PhotoRequest) -> Result<Value, String> {
+    let doc = service::parse_graph(request.graph)?;
+    Ok(json!(crate::photo_scene::of(&doc, request.dress, service::budget(None).kernel)?))
 }
 
 /// A font file a part names, read into the glyph table its `text()` lays out:

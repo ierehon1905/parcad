@@ -160,13 +160,70 @@ fn a_bound_settles_only_behind_the_nearest_measured_pairs_of_each_group() {
     assert_eq!(wanted(&two, &close, &[]), [false, false, true], "4.999 and 5.000 can round alike");
     let one_measured = [clear("a", "b", 1.0), BodyFit::bounded("a", "c", 9.0), BodyFit::bounded("b", "c", 5.0)];
     assert_eq!(wanted(&two, &one_measured, &[]), [false, true, true]);
-    assert_eq!(two.next(&one_measured, &|_| false), Some(2), "the nearest bound first");
+    assert_eq!(two.sure(&one_measured, &|_| false), [2], "the nearest bound first, and it may settle the other");
+    assert_eq!(two.sure(&fits, &|_| false), [0usize; 0]);
 
     let touching = [clear("a", "b", 0.1), clear("a", "c", 0.2), BodyFit::bounded("b", "c", 0.001)];
     assert_eq!(wanted(&Exactly { nearest: 0, ..Exactly::default() }, &touching, &[]), [false, false, true]);
     let checked = Exactly { nearest: 0, pairs: vec![["c".into(), "b".into()]], ..Exactly::default() };
     assert_eq!(wanted(&checked, &fits, &[]), [false, false, true]);
     assert!(wanted(&Exactly::every(), &fits, &[])[2], "every pair, measured");
+}
+
+/// Measuring at once every pair that is sure to be measured settles the same
+/// pairs as measuring the nearest wanted one, then looking again.
+#[test]
+fn the_pairs_measured_at_once_are_those_measured_one_at_a_time() {
+    let mut seed = 7u64;
+    let mut next = |below: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) % below
+    };
+    let mut rounds = 0;
+    for part in 0..300 {
+        let bodies = 3 + next(9) as usize;
+        let name = |i: usize| format!("b{i}");
+        let references = next(4) as usize;
+        let reference = |body: &str| (0..references).any(|i| name(i) == body);
+        let mut exact = Vec::new();
+        let mut bounds = Vec::new();
+        for i in 0..bodies {
+            for j in i + 1..bodies {
+                let clearance = next(40) as f64 * 0.25;
+                let mut fit = clear(&name(i), &name(j), clearance);
+                if clearance == 0.0 {
+                    fit.verdict = "touching".into();
+                }
+                bounds.push(BodyFit::bounded(&name(i), &name(j), clearance * next(5) as f64 / 4.0));
+                exact.push(fit);
+            }
+        }
+        let exactly = Exactly {
+            nearest: next(5) as usize,
+            bodies: (0..next(3)).map(|i| name(i as usize)).collect(),
+            pairs: if next(2) == 0 { vec![] } else { vec![[name(bodies - 1), name(0)]] },
+        };
+        let mut one_at_a_time = bounds.clone();
+        loop {
+            let wanted = exactly.wanted(&one_at_a_time, &reference);
+            let bound = |i: usize| one_at_a_time[i].clearance_at_least_mm.unwrap_or(0.0);
+            let nearest = (0..wanted.len()).filter(|&i| wanted[i]).min_by(|&i, &j| bound(i).total_cmp(&bound(j)));
+            let Some(k) = nearest else { break };
+            one_at_a_time[k] = exact[k].clone();
+        }
+        let mut at_once = bounds;
+        loop {
+            let sure = exactly.sure(&at_once, &reference);
+            if sure.is_empty() {
+                break;
+            }
+            rounds += 1;
+            sure.into_iter().for_each(|k| at_once[k] = exact[k].clone());
+        }
+        let said = |fits: &[BodyFit]| serde_json::to_value(fits).unwrap();
+        assert_eq!(said(&at_once), said(&one_at_a_time), "part {part}: {exactly:?}");
+    }
+    assert!(rounds > 300, "no part took a second round: {rounds}");
 }
 
 /// The pairs of two references rank after the part's, and the pairs of

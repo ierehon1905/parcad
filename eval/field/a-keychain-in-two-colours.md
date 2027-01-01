@@ -10,8 +10,7 @@ why: |
   Whether a model making a part in several colours finds `printedTogether`,
   so its 3MF is one object of coloured parts rather than bodies a slicer lays
   on the bed apart. A model making a four-colour keychain exported 12
-  objects and no colour (docs/NEXT.md, "A flat part in several colours, from
-  a picture"). Nothing in the prompt names the word: it is in read_docs, and
+  objects and no colour (docs/PERCEPTION.md §40). Nothing in the prompt names the word: it is in read_docs, and
   evaluate_part's and export_part's replies carry `printed_apart`, naming the
   bodies and the call, when coloured bodies touch and are not gathered.
   SOUND names a 3MF and gathers the colours in printedTogether in the last

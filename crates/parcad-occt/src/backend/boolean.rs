@@ -26,11 +26,25 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
             let mut renumbering = Renumbering::new(&entry.ids, &ids, &parents);
             let renumbered = built.features.renumbered(&mut renumbering).zip(built.lineage.makers.renumbered(&mut renumbering));
             let Some((features, makers)) = renumbered else {
-                breadcrumb(&format!("node {id}: a chain in its cached build leaves the subtree, so it is built again"));
+                note(&format!("node {id}: a chain in its cached build leaves the subtree, so it is built again"));
                 return None;
             };
             built.features = features;
             built.lineage.makers = makers;
+            if let Some(ref mut members) = built.group {
+                for (_, member) in members.iter_mut() {
+                    let Some((mf, mm)) = member
+                        .features
+                        .renumbered(&mut renumbering)
+                        .zip(member.lineage.makers.renumbered(&mut renumbering))
+                    else {
+                        note(&format!("node {id}: a group member chain in its cached build leaves the subtree, so it is built again"));
+                        return None;
+                    };
+                    member.features = mf;
+                    member.lineage.makers = mm;
+                }
+            }
         }
         record(entry.measured);
         touch(&mut reuse.cache, &key);
@@ -40,8 +54,12 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         Some(built)
     });
     if let Some(built) = hit {
-        breadcrumb(&format!("node {id} reused from the last build"));
+        note(&format!("node {id} reused from the last build"));
         return Ok(built);
+    }
+    super::ahead::still_wanted()?;
+    if let Some(refusal) = REUSE.with(|slot| slot.borrow_mut().as_mut().and_then(|reuse| reuse.cache.refused.remove(&key))) {
+        return Err(refusal);
     }
     REUSE.with(|slot| {
         if let Some(reuse) = slot.borrow_mut().as_mut() {
@@ -94,6 +112,7 @@ pub(in crate::backend) fn boxes_apart(a: Option<(DVec3, DVec3)>, b: Option<(DVec
 /// tight box of a spline surface is an optimisation over it — 5 s of a 14 s
 /// build went there — so the enclosing box answers when it can and the tight
 /// one is computed only for a pair it leaves open, once.
+/// docs/DEV_GOTCHAS.md, "`BRepBndLib::Add` does not enclose the shape".
 pub(in crate::backend) struct Reach {
     pub(in crate::backend) shape: Shape,
     pub(in crate::backend) enclosing: Option<(DVec3, DVec3)>,
@@ -125,6 +144,8 @@ impl Reach {
 /// A union or cut of `base` with every one of `tools`, before unification.
 pub(in crate::backend) struct Combined {
     pub(in crate::backend) shape: Shape,
+    /// What the last boolean was given, for [`unified_tracked`].
+    pub(in crate::backend) inputs: Vec<Shape>,
     pub(in crate::backend) lineage: EdgeLineage,
     pub(in crate::backend) features: TreatmentFeatures,
     pub(in crate::backend) collisions: Vec<Collision>,
@@ -165,6 +186,7 @@ pub(in crate::backend) fn boolean_in_layers(base: BuiltShape, tools: Vec<BuiltSh
     }
 
     let mut shape = base.shape;
+    let mut inputs: Vec<Shape> = Vec::new();
     let mut lineage = base.lineage;
     let mut features = base.features;
     let mut collisions = base.collisions;
@@ -175,7 +197,7 @@ pub(in crate::backend) fn boolean_in_layers(base: BuiltShape, tools: Vec<BuiltSh
         // Merging split faces before the next boolean is what one boolean
         // per tool always did, and it keeps that boolean's face count down.
         if k > 0 {
-            let unification = shape.into_unified();
+            let unification = shape.into_unified(&inputs);
             seam = seam
                 .into_iter()
                 .flat_map(|edge| {
@@ -215,10 +237,12 @@ pub(in crate::backend) fn boolean_in_layers(base: BuiltShape, tools: Vec<BuiltSh
             lineages.push(member.lineage);
         }
         lineage = lineage.through_boolean_all(lineages, &result, tag, !cut);
+        inputs = result.inputs;
         shape = result.shape;
     }
     Combined {
         shape,
+        inputs,
         lineage,
         features,
         collisions,
@@ -248,15 +272,13 @@ pub(in crate::backend) fn require_inputs_kept(
     let mut lost: Vec<NodeId> = Vec::new();
     let mut first: Option<DVec3> = None;
     let mut outside = 0;
-    let mut sampled = 0;
     // A point of an input that is on a face of the result is within the
     // tolerance of it, whatever a classifier says: only the rest are classified.
     let mut points: Vec<DVec3> = Vec::new();
     let mut ends: Vec<usize> = Vec::with_capacity(inputs.len());
+    let kept = result.hold_faces();
     for input in inputs {
-        let (off, grid) = input.face_grid_off(result, KEPT_GRID);
-        sampled += grid;
-        points.extend(off);
+        points.extend(kept.grid_off(input, KEPT_GRID));
         ends.push(points.len());
     }
     // One classifier for every input: loading the result is most of a small input's cost.
@@ -268,7 +290,7 @@ pub(in crate::backend) fn require_inputs_kept(
             .zip(&states[from..to])
             .filter(|(_, state)| **state == PointState::Outside)
             .map(|(p, _)| *p)
-            // Its ray can lie inside the B-spline face a point is on; docs/GOTCHAS.md, "A point on a B-spline wall".
+            // Its ray can lie inside the B-spline face a point is on; docs/DEV_GOTCHAS.md, "A point on a B-spline wall".
             .filter(|p| result.distance_to_point(*p).is_none_or(|(gap, _)| gap > KEPT_TOLERANCE_MM))
             .collect();
         from = to;
@@ -279,8 +301,9 @@ pub(in crate::backend) fn require_inputs_kept(
         }
     }
     let Some(at) = first else {
-        return Ok(());
+        return require_pieces_apart(id, label, children.len(), result);
     };
+    let sampled: usize = inputs.iter().map(|input| input.face_grid(KEPT_GRID).len()).sum();
     const NAMED: usize = 4;
     let named = if lost.len() > NAMED {
         format!("{} and {} more", nodes_phrase(doc, &lost[..NAMED]), lost.len() - NAMED)
@@ -306,6 +329,71 @@ pub(in crate::backend) fn require_inputs_kept(
     );
 }
 
+/// Points a side each face of a piece is sampled at to find one piece inside another.
+const APART_GRID: usize = 12;
+
+/// Points that must read inside before two pieces count as overlapping: a classifier's ray can be wrong about one.
+const APART_POINTS: usize = 3;
+
+/// Refuse a union whose separate solids share material; see docs/GOTCHAS.md, "A union that leaves two pieces inside each other".
+fn require_pieces_apart(id: NodeId, label: &str, inputs: usize, result: &Shape) -> Result<()> {
+    let pieces: Vec<(Shape, DVec3, DVec3)> = result
+        .solids()
+        .into_iter()
+        .filter_map(|solid| solid.bounds_enclosing().map(|(low, high)| (solid, low, high)))
+        .collect();
+    if pieces.len() < 2 {
+        return Ok(());
+    }
+    let margin = DVec3::splat(KEPT_TOLERANCE_MM);
+    let reach_into = |a: usize, b: usize| {
+        let ((_, low, high), (_, other_low, other_high)) = (&pieces[a], &pieces[b]);
+        a != b && (low.max(*other_low) + margin).cmplt(high.min(*other_high) - margin).all()
+    };
+    // Sampled once a piece, and only a piece whose box another's reaches into.
+    let grids: Vec<Vec<DVec3>> = (0..pieces.len())
+        .map(|a| if (0..pieces.len()).any(|b| reach_into(a, b)) { pieces[a].0.face_grid(APART_GRID) } else { Vec::new() })
+        .collect();
+    for (b, (holder, low, high)) in pieces.iter().enumerate() {
+        let mut near: Vec<(usize, DVec3)> = Vec::new();
+        for (a, grid) in grids.iter().enumerate().filter(|&(a, _)| reach_into(a, b)) {
+            let within = grid.iter().filter(|p| p.cmpgt(*low + margin).all() && p.cmplt(*high - margin).all());
+            near.extend(within.map(|p| (a, *p)));
+        }
+        if near.is_empty() {
+            continue;
+        }
+        // One classifier for every piece near this one: loading the solid is most of the cost.
+        let points: Vec<DVec3> = near.iter().map(|(_, p)| *p).collect();
+        let states = holder.classify_points(&points, KEPT_TOLERANCE_MM);
+        let mut inside: Vec<Vec<DVec3>> = vec![Vec::new(); pieces.len()];
+        for ((a, p), state) in near.into_iter().zip(states) {
+            let clear_of_faces = || {
+                holder.faces().all(|face| {
+                    Shape::from(face).distance_to_point(p).is_some_and(|(gap, _)| gap > KEPT_TOLERANCE_MM)
+                })
+            };
+            if state == PointState::Inside && inside[a].len() < APART_POINTS && clear_of_faces() {
+                inside[a].push(p);
+            }
+        }
+        if let Some(at) = inside.iter().find(|held| held.len() >= APART_POINTS).map(|held| held[APART_POINTS / 2]) {
+            bail!(
+                "node {id} ({label}) unions {inputs} inputs, and OpenCASCADE left two of them as \
+                 separate solids that run through each other, both holding the point \
+                 [{:.3}, {:.3}, {:.3}], so the volume would count that material twice. It leaves \
+                 them uncut where their surfaces touch along the line they cross on. Turn one of \
+                 the two by a degree, make it a few percent larger, or stop them short of each \
+                 other inside a third body",
+                at.x,
+                at.y,
+                at.z
+            );
+        }
+    }
+    Ok(())
+}
+
 /// "node 3 (bore)", "node 3 (bore) and node 4 (untagged)": each in the form
 /// the host's error locator adds a script line to.
 pub(in crate::backend) fn nodes_phrase(doc: &Doc, ids: &[NodeId]) -> String {
@@ -326,7 +414,7 @@ pub(in crate::backend) fn nodes_phrase(doc: &Doc, ids: &[NodeId]) -> String {
 
 /// Whether a tool with no face on the result lies clear of `material`: their
 /// skins are apart and neither holds a shell of the other, which the distance
-/// alone does not say; see docs/GOTCHAS.md, "A shape inside another is zero
+/// alone does not say; see docs/DEV_GOTCHAS.md, "A shape inside another is zero
 /// apart only where the holder is a bare solid".
 pub(in crate::backend) fn clear_of_material(tool: &Shape, material: &Shape) -> bool {
     // A shell with no vertex is not shown to be outside, and a refusal rests on what is shown.
@@ -369,6 +457,7 @@ pub(in crate::backend) fn cut_node(
     let faces_before = material.faces().count();
     let mut cut = boolean_in_layers(acc, cutters, true, tag);
     let whom = nodes_phrase(doc, tools);
+    let which = format!("node {id} ({label}) subtracts {whom}");
 
     // A cut that touches nothing. The tool made no new edge and
     // took no face, so it lies wholly outside the material — a
@@ -408,6 +497,7 @@ pub(in crate::backend) fn cut_node(
     // A cut that takes all of the material: refused at its node, where the
     // last stage could only say the part has no faces.
     if cut.shape.faces().count() == 0 {
+        require_cut_made(&which, &cut.tools, &material, &cut.shape)?;
         let span = |shape: &Shape| {
             let (lo, hi) = bbox(shape);
             format!("x {:.2}..{:.2}, y {:.2}..{:.2}, z {:.2}..{:.2}", lo.x, hi.x, lo.y, hi.y, lo.z, hi.z)
@@ -492,6 +582,7 @@ pub(in crate::backend) fn cut_node(
 
     breadcrumb(&format!("node {id} ({label}): merging the cut's faces"));
     let (shape, lineage) = if blend > 0.0 {
+        require_cut_made(&which, &cut.tools, &material, &cut.shape)?;
         breadcrumb(&format!(
             "fillet {blend} mm on edges created by cut at node {id} ({label})"
         ));
@@ -501,13 +592,15 @@ pub(in crate::backend) fn cut_node(
             &cut.seam,
             cut.lineage,
             blend,
-            &format!("node {id} ({label}) subtracts {whom}"),
+            &which,
             &format!("cut at node {id}"),
             SeamOf::Cut,
         )?;
-        unified_tracked(shape, lineage)
+        unified_tracked(shape, lineage, &cut.inputs)
     } else {
-        unified_tracked(cut.shape, cut.lineage)
+        let (shape, lineage) = unified_tracked(cut.shape, cut.lineage, &cut.inputs);
+        require_cut_made(&which, &cut.tools, &material, &shape)?;
+        (shape, lineage)
     };
     Ok(BuiltShape {
         shape,
@@ -516,6 +609,7 @@ pub(in crate::backend) fn cut_node(
         collisions: cut.collisions,
         frame,
         anchors,
+        group: None,
     })
 }
 

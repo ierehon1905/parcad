@@ -11,6 +11,8 @@ Hard invariants (always exit 1 on failure):
     in Cargo.toml, and no crate of ours takes that version for itself.
     (packaging/chatgpt-plugin/plugin.json is intentionally decoupled: OpenAI's
     portal requires a new version per listing change.)
+  - packaging/notes/<version>.md holds the release notes of the workspace's
+    version: release.yml publishes them as they are once the tag is pushed.
   - Manifest-referenced local paths (icons, logos, skills, mcpServers) exist.
   - Every plugin icon matches app/public/icon-512.png byte-for-byte, and plugins
     mirrored without symlink dereferencing keep a regular file (not a symlink).
@@ -43,6 +45,8 @@ WORKSPACE_VERSION_MANIFESTS = [
     "claude-plugin/.claude-plugin/plugin.json",
     "antigravity-plugin/plugin.json",
     "cursor-plugin/.cursor-plugin/plugin.json",
+    "kimi-plugin/kimi.plugin.json",
+    "pi-plugin/package.json",
     "mcpb/manifest.json",
 ]
 
@@ -56,6 +60,7 @@ COMPANION_JSON_FILES = [
     "packaging/chatgpt-plugin/mcp.json",
     "packaging/antigravity-plugin/mcp_config.json",
     "packaging/cursor-plugin/mcp.json",
+    "packaging/kimi-plugin/locales/zh-CN.json",
     ".cursor-plugin/marketplace.json",
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
@@ -75,6 +80,7 @@ PLUGIN_ICONS = [
     ("chatgpt-plugin/assets/icon.png", False),
     ("claude-plugin/.claude-plugin/icon.png", True),
     ("cursor-plugin/assets/icon.png", True),
+    ("kimi-plugin/icon.png", True),
 ]
 
 LOCAL_PLUGIN = "plugin"
@@ -83,6 +89,8 @@ HOSTED_PLUGINS = [
     "chatgpt-plugin",
     "antigravity-plugin",
     "cursor-plugin",
+    "kimi-plugin",
+    "pi-plugin",
 ]
 
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -175,6 +183,17 @@ def check_crates_keep_one_version(errors: list[str]) -> None:
             )
 
 
+def check_release_notes(version: str | None, errors: list[str]) -> None:
+    if version is None:
+        return
+    notes = PACKAGING / "notes" / f"{version}.md"
+    if not notes.is_file() or not notes.read_text(encoding="utf-8").strip():
+        errors.append(
+            f"{notes.relative_to(REPO)} is missing or empty: write what is new in {version}; "
+            "pushing the tag publishes it word for word"
+        )
+
+
 def sha256(path: pathlib.Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -251,6 +270,17 @@ def check_manifests(expected: str | None, errors: list[str]) -> None:
     if (d := loaded.get("cursor-plugin/.cursor-plugin/plugin.json")):
         for field in ("logo", "skills", "mcpServers"):
             check_ref_exists(PACKAGING / "cursor-plugin", d.get(field), f"cursor-plugin/.cursor-plugin/plugin.json {field}", errors)
+    if (d := loaded.get("kimi-plugin/kimi.plugin.json")):
+        check_ref_exists(PACKAGING / "kimi-plugin", d.get("skills"), "kimi-plugin/kimi.plugin.json skills", errors)
+        iface = d.get("interface", {})
+        if isinstance(iface, dict):
+            check_ref_exists(PACKAGING / "kimi-plugin", iface.get("locales"), "kimi-plugin/kimi.plugin.json interface.locales", errors)
+    if (d := loaded.get("pi-plugin/package.json")):
+        resources = d.get("pi", {})
+        if isinstance(resources, dict):
+            for field in ("extensions", "skills"):
+                for value in resources.get(field, []):
+                    check_ref_exists(PACKAGING / "pi-plugin", value, f"pi-plugin/package.json pi.{field}", errors)
     if (d := loaded.get("claude-plugin/.claude-plugin/plugin.json")):
         check_ref_exists(PACKAGING / "claude-plugin", d.get("icon"), "claude-plugin/.claude-plugin/plugin.json icon", errors)
     if (d := loaded.get("chatgpt-plugin/plugin.json")):
@@ -386,6 +416,7 @@ def main() -> int:
 
     expected = workspace_version(errors)
     check_crates_keep_one_version(errors)
+    check_release_notes(expected, errors)
     check_plugin_dirs_classified(errors)
     check_manifests(expected, errors)
     check_icons(errors)

@@ -1,0 +1,40 @@
+Split a blend only where its width is nothing.
+
+What it fixes
+  ChFi3d_FilBuilder::SplitSurf cuts a blend in two where it comes down to a point, and
+  makes one vertex of the two corners there. It looks for the point with
+  ChFi3d_SearchSing, whose value is the slope of the width, and then tests that value:
+  it is nothing at every narrowest place, however wide. The two corners of an ordinary
+  waist became one vertex midway between them, with the whole width as its tolerance.
+  The shape checks as valid, for every curve there is inside that tolerance, and an
+  offset of it cannot close. The width itself is tested now, by the measure the
+  callers use before they call.
+
+Measured
+  A cylinder of radius 20 with a 6 mm tube, x = 1. r = 2 mm: one vertex of tolerance
+  1.69 mm, at a waist 1.68 mm wide; r = 3 mm: 2.5 mm. Both blends now carry no vertex
+  over 0.005 mm, and both parts hollow to 1 mm. Of the 243 positions in 0026,
+  220 -> 222 build, and still none is wrong.
+  The four that are left fold over themselves: the blend is bent there tighter than
+  the wall is thick. Over walls of 0.5, 1, 2 and 3 mm, 904 parts that have a blend, no
+  part is refused where the wall does not fold.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx
+@@ -2395,10 +2395,11 @@
+                               50);
+       if (Resol.IsDone())
+       {
+-        double Val, racine = Resol.Root();
++        const double racine = Resol.Root();
+ 
+-        Fonc.Value(Resol.Root(), Val);
+-        if (Val < tolapp3d)
++        // The function is the slope of the width, nothing at every narrowest place. The surface
++        // ends in a point only where the width itself is nothing, by the measure the callers use.
++        if (Courbe1->Value(racine).Distance(Courbe2->Value(racine)) <= 100 * tolapp3d)
+         {
+           // the solution (avoiding the risks of confusion)
+           if (LesVi.Length() == 0)

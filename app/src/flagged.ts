@@ -13,6 +13,7 @@
 
 import { effect, signal } from "@preact/signals";
 
+import { pieceOf } from "./print-view";
 import * as S from "./state";
 
 /** A problem's row and the faces it names, the one its sentence opens with first. */
@@ -45,9 +46,8 @@ export function toggle(flag: Flag) {
 
 /** A face's direction as the view has it: turned with its piece when that stands on the bed. */
 function asItStands(face: number, direction: readonly [number, number, number]): [number, number, number] {
-  const body = S.lastFaces.peek()?.[face]?.body;
-  const pieces = S.printView.peek() ? S.snapshot.peek()?.print_layout?.pieces : undefined;
-  const pose = pieces?.find((piece) => body !== undefined && piece.bodies.includes(body))?.pose;
+  const layout = S.printView.peek() ? S.snapshot.peek()?.print_layout : undefined;
+  const pose = layout && pieceOf(layout, S.lastFaces.peek()?.[face]?.body)?.pose;
   if (!pose) return [...direction];
   const [x, y, z] = direction;
   const row = (r: number) => pose[r * 4] * x + pose[r * 4 + 1] * y + pose[r * 4 + 2] * z;

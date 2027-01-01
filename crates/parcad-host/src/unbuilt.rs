@@ -5,7 +5,7 @@
 //! `isError` is kept for a call that did not do its job — a bad argument, a
 //! limit, a timeout, a kernel that crashed or built a shape it had to throw
 //! away — and for every tool that writes, since nothing was written.
-//! docs/GOTCHAS.md, "A script that does not build is an answer", says what
+//! docs/DEV_GOTCHAS.md, "A script that does not build is an answer", says what
 //! each client does with the two.
 
 use crate::stats::Outcome;
@@ -42,7 +42,7 @@ pub(crate) fn answered(
 
 /// Open a refused build's reply with a line for the user, in a block of its
 /// own. The structured answer goes: Claude Code shows a model that alone when
-/// there is one, and the text holds the same (docs/GOTCHAS.md).
+/// there is one, and the text holds the same (docs/DEV_GOTCHAS.md).
 pub(crate) fn open_with(result: &mut CallToolResult, line: String) {
     result.structured_content = None;
     result.content.insert(0, ContentBlock::text(line));

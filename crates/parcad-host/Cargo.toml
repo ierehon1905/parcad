@@ -12,6 +12,8 @@ serde_json.workspace = true
 # Photos on this machine's graphics card and the live photo in the window: for
 # hosts on somebody's own computer. A hosted server is built without it.
 gpu-photo = ["parcad-photo/gpu"]
+# Parts in object storage (`bucket.rs`) and builds on a spare (`far.rs`), for a hosted server alone.
+bucket = ["dep:object_store", "dep:reqwest", "dep:rustls"]
 
 [dependencies]
 parcad-core = { path = "../parcad-core" }
@@ -21,6 +23,7 @@ parcad-occt = { path = "../parcad-occt" }
 parcad-evaluation = { path = "../parcad-evaluation" }
 # A part's own font, read into the glyph table text() lays out.
 parcad-font = { path = "../parcad-font" }
+parcad-child = { path = "../parcad-child" }
 # The host half only: describe a photo, start the renderer, read its PNG.
 parcad-photo = { path = "../parcad-photo" }
 # `rt` is for `spawn_blocking`; `sync` is for the session broadcast channel.
@@ -36,6 +39,8 @@ http = "1"
 http-body-util = "0.1"
 bytes = "1"
 tower-service = "0.3"
+# The shape rmcp's store of sessions has (`kept_sessions.rs`). Already in the lock through rmcp.
+async-trait = "0.1"
 rquickjs = { version = "0.12.2", features = ["bindgen"] }
 schemars = "1.2.2"
 dirs = "6"
@@ -43,6 +48,8 @@ dirs = "6"
 base64 = "0.22"
 # A thumbnail carries the script it was drawn from as a `tEXt` chunk.
 png = "0.18"
+# The same thumbnail as a chat page is sent it: a tenth of the bytes.
+jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 # open_project and set_script identify the script on screen by its digest
 # instead of echoing it; the tokens file holds a token's digest, never the token.
 sha2 = "0.10"
@@ -63,12 +70,19 @@ draco-core = "2.1"
 # tokio reactor — Tauri runs one, the CLI starts one — and only the listener is
 # added here.
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
-tokio = { version = "1", default-features = false, features = ["net"] }
+tokio = { version = "1", default-features = false, features = ["net", "signal"] }
 # Adapts a broadcast receiver into the SSE stream browsers watch for session events.
 tokio-stream = { version = "0.1", default-features = false, features = ["sync"] }
+# Ends an event stream when a hosted server is told to stop. Already in the lock through axum.
+futures-util = { version = "0.3", default-features = false }
 # A hosted account's call and build rates, as a GCRA bucket each (`limits.rs`).
 # `std` alone: the monotonic clock, no jitter and no keyed maps.
 governor = { version = "0.10", default-features = false, features = ["std"] }
 # The Ed25519 signature on an edge's pass (`edge.rs`). Already in the lock
 # through rustls.
 ring = "0.17"
+# The accounts in an S3 bucket. `aws-base` with `ring` is `aws` without a second TLS provider; reqwest is named to
+# give the client it brings its TLS.
+object_store = { version = "0.14.3", default-features = false, features = ["aws-base", "reqwest", "ring"], optional = true }
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }

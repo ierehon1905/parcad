@@ -112,6 +112,85 @@ export const ARTICLES: Article[] = [
     ],
   },
   {
+    path: "claude-3d-builds-alternative",
+    title: "An open source alternative to Claude 3D Builds: ParCAD",
+    description:
+      "ParCAD is free, open source CAD for the AI you already use. How it compares with Claude 3D Builds: price, files, print checks, moving parts, and what it can't do.",
+    label: "Comparison, December 2026",
+    hue: "accent",
+    heading: "An open source alternative to Claude 3D Builds",
+    answer: [
+      "ParCAD is free and open source. Ask for a part in ChatGPT, Claude, Codex or Cursor, and get STEP, 3MF or STL.",
+      "It measures every part it builds: sizes, holes, walls, overhangs, and moving parts through their whole swing.",
+      "It runs on a hosted server, in a browser tab or on your own computer.",
+      "Claude 3D Builds does more in one window: stress tests, assembly steps, editing by hand. It needs a paid Claude plan.",
+    ],
+    published: "2026-12-27",
+    updated: "2026-12-27",
+    blocks: [
+      { kind: "text", body: "We make ParCAD, so read this with that in mind. The 3D Builds column comes from Anthropic's help page and launch post, checked on 27 December 2026. Anthropic didn't make ParCAD and doesn't endorse it." },
+      {
+        kind: "table",
+        caption: "ParCAD and Claude 3D Builds compared",
+        head: ["", "ParCAD", "Claude 3D Builds"],
+        rows: [
+          ["Price", "Free. The hosted server has limits on builds and storage", "Included in Claude Pro, Max and Ultra, in beta"],
+          ["Which AI", "ChatGPT, Claude, Codex, Cursor, Antigravity, any MCP client", "Claude"],
+          ["Where it runs", "ParCAD's server, a browser tab, or your own macOS, Windows or Linux computer", "Inside Claude, on the web, desktop and phone"],
+          ["Source code", "Open, AGPL-3.0. Each part is a short JavaScript file you keep", "Its pages don't mention it"],
+          ["Files out", "STEP, 3MF, STL", "STEP, 3MF, STL"],
+          ["Files in", "Its own parts, SVG drawings and fonts. It can't open a STEP or STL file yet", "STEP, STL, 3MF, OBJ, DXF, SVG"],
+          ["Checks before printing", "Wall thickness, overhangs, loose pieces and the bed, measured on every build", "It checked walls when we tried it on 22 December. The help page doesn't say what is measured"],
+          ["Moving parts", "Turned through the whole range, with the smallest gap reported", "A scene with simulated physics"],
+          ["Stress test", "No", "Yes, an estimate for one part at a time"],
+          ["Assembly steps", "No", "Yes"],
+          ["Editing by hand", "In the code, or by dragging a number in it", "Drawing, typed sizes, circling a spot"],
+          ["Share by link", "Yes", "Yes"],
+        ],
+      },
+      { kind: "heading", body: "When to pick ParCAD" },
+      {
+        kind: "list",
+        items: [
+          "You use ChatGPT, Codex or Cursor, or you'd like to keep the same parts when you change your AI.",
+          "The part has to fit something, and you want the measured gap and wall in the answer.",
+          "You want the part as code: to read it, change one number, or keep it in git.",
+          "You want it on your own computer, with no account and no limits.",
+        ],
+      },
+      { kind: "heading", body: "When to pick Claude 3D Builds" },
+      {
+        kind: "list",
+        items: [
+          "You already pay for Claude and want everything in one window.",
+          "You start from a STEP or STL file someone sent you.",
+          "You want a stress estimate, or steps for putting the thing together.",
+          "You'd rather draw and drag than read code.",
+        ],
+      },
+      { kind: "heading", body: "Other open source options" },
+      {
+        kind: "list",
+        items: [
+          "Open Maker: an app with its own chat, for Mac, Windows and Linux, AGPL-3.0. The AI writes Python with build123d. Its own page says the print check doesn't measure how thick walls are.",
+          "text-to-cad: skills for Claude Code, Codex and Cursor, MIT. Also Python with build123d, and it makes drawings.",
+        ],
+      },
+    ],
+    sources: [
+      ["Get started with Claude 3D Builds", "https://support.claude.com/en/articles/19151300-get-started-with-claude-3d-builds"],
+      ["Claude 3D Builds, the launch post", "https://claude.com/resources/articles/claude-3d-builds"],
+      ["Open Maker", "https://github.com/afterlight-engineering/open-maker"],
+      ["text-to-cad", "https://github.com/earthtojake/text-to-cad"],
+      ["ParCAD", GH],
+    ],
+    actions: [
+      { label: "ParCAD on GitHub", href: GH },
+      { label: "Add ParCAD to ChatGPT", href: CHATGPT },
+      { label: "Add ParCAD to Claude", href: ADD_TO_CLAUDE },
+    ],
+  },
+  {
     path: "ai-cad-benchmark",
     title: "AI CAD benchmark: 288 parts from four tools, every one measured",
     description:

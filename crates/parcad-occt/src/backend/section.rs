@@ -118,7 +118,7 @@ pub(in crate::backend) fn section_wire_fitted(section: &Section, place: impl Fn(
                         .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
                         .sum::<f64>()
                         / 2.0;
-                    breadcrumb(&format!(
+                    note(&format!(
                         "fitted {} points to a degree {} curve of {} poles, {:.4} mm off at worst; the samples enclose {:.3} mm²",
                         points.len(),
                         fit.degree,
@@ -204,7 +204,7 @@ pub(in crate::backend) fn closed_fit_edge(
         .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
         .sum::<f64>()
         / 2.0;
-    breadcrumb(&format!(
+    note(&format!(
         "fitted {} points to a closed periodic cubic of {} poles on {} spans, {deviation:.4} mm off at worst; the samples enclose {sampled_area:.3} mm²",
         points.len(),
         curve.poles.len(),
@@ -232,7 +232,7 @@ pub(in crate::backend) fn check_held(edge: Edge, held: &parcad_core::section::He
             if held.certified { "certified" } else { "estimated" }
         );
     }
-    breadcrumb(&format!(
+    note(&format!(
         "a curve drawn from a function measures {deviation:.2e} mm from {} of its points; the script states {:.2e} mm, {}",
         check.len(),
         held.within,
@@ -314,7 +314,7 @@ pub(in crate::backend) enum InsetRefusal {
 pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, place: &impl Fn([f64; 2]) -> DVec3) -> Result<Wire> {
     use opencascade::curve::InsetOutcome;
     let (way, by) = if distance < 0.0 { ("outward", -distance) } else { ("inward", distance) };
-    breadcrumb(&format!("stepping the {what} {way} by {by} mm"));
+    note(&format!("stepping the {what} {way} by {by} mm"));
     let in_section = |p: DVec3| -> String {
         let [x, y] = in_section_plane(&[p], place)[0];
         format!("({x:.2}, {y:.2})")
@@ -332,7 +332,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
             }
             InsetOutcome::NotBuilt => return Err(InsetRefusal::NotBuilt),
         };
-        breadcrumb(&format!(
+        note(&format!(
             "inset of {d} mm: {} poles, {:.4} mm short at {}, {:.4} mm over at {}, valley to {:.3} mm at {}, {:.2} of {:.2} mm²",
             report.poles,
             report.short_mm,
@@ -379,11 +379,11 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
             match attempt(mid) {
                 Ok(_) => lo = mid,
                 Err(InsetRefusal::TooNarrow(why) | InsetRefusal::Defect(why)) => {
-                    breadcrumb(&format!("inset of {mid:.4} mm refused: {why}"));
+                    note(&format!("inset of {mid:.4} mm refused: {why}"));
                     hi = mid;
                 }
                 Err(InsetRefusal::NotBuilt) => {
-                    breadcrumb(&format!("inset of {mid:.4} mm refused: the offset builder could not step the outline inward"));
+                    note(&format!("inset of {mid:.4} mm refused: the offset builder could not step the outline inward"));
                     hi = mid;
                 }
             }
@@ -404,11 +404,11 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
                     _ => "no edges".to_string(),
                 }
             };
-            breadcrumb(&format!("outline {}; inset {}", describe(outline), describe(&wire)));
+            note(&format!("outline {}; inset {}", describe(outline), describe(&wire)));
             Ok(wire)
         }
         Err(InsetRefusal::TooNarrow(reason)) => {
-            breadcrumb(&format!("inset of {distance} mm refused: {reason}"));
+            note(&format!("inset of {distance} mm refused: {reason}"));
             let most = match builds_up_to() {
                 Some(most) => format!("the most this outline takes is about {most:.2} mm"),
                 None => "no smaller inset built either".to_string(),
@@ -418,7 +418,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
             )
         }
         Err(InsetRefusal::NotBuilt) => {
-            breadcrumb(&format!("inset of {distance} mm refused: the offset builder could not step the outline inward"));
+            note(&format!("inset of {distance} mm refused: the offset builder could not step the outline inward"));
             let smaller = match builds_up_to() {
                 Some(most) => format!("it builds up to about {most:.2} mm"),
                 None => "nor at any smaller distance".to_string(),
@@ -428,7 +428,7 @@ pub(in crate::backend) fn inset_wire(outline: &Wire, distance: f64, what: &str, 
             )
         }
         Err(InsetRefusal::Defect(reason)) => {
-            breadcrumb(&format!("inset of {distance} mm refused: {reason}"));
+            note(&format!("inset of {distance} mm refused: {reason}"));
             bail!(
                 "the {what} cannot be stepped {way} by {by} mm: {reason}. This is the kernel's inset being wrong rather than the outline being too narrow, so no smaller distance is offered; simplifying the outline near that point (one curve in place of two that join tangent) is the one change known to help"
             )
@@ -443,7 +443,7 @@ pub(in crate::backend) fn stepped_seam_wire(stepped: &parcad_core::seam::Stepped
         Ok(wire)
     });
     close.or_else(|why| {
-        breadcrumb(&format!("the seam's gap close round the line: {why:#}; stepping the whole outline"));
+        note(&format!("the seam's gap close round the line: {why:#}; stepping the whole outline"));
         let (wire, fitted) = section_wire_fitted(&stepped.whole, &place, "seam")?;
         checked_face(&stepped.whole, &wire, &fitted, "seam")?;
         Ok(wire)
@@ -614,7 +614,7 @@ pub(in crate::backend) fn facet_sag_between(ruled: &Shape, smooth: &Shape) -> f6
 /// only its own point, so the points are asked in runs side by side, each
 /// thread with a lookup of its own.
 pub(in crate::backend) fn boundary_distances(points: &[DVec3], to: &Shape) -> Vec<Option<f64>> {
-    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
     struct Read<'a>(&'a Shape);
     unsafe impl Sync for Read<'_> {}
     impl Read<'_> {

@@ -5,6 +5,7 @@
 
 import { type Env, loopbackHost } from "./env";
 import { sign } from "./pass";
+import { reach } from "./reach";
 
 /** Hop-by-hop and edge-only headers, and the visitor's address in every form: none of it reaches the host. */
 const DROPPED = ["host", "cookie", "x-forwarded-host", "cf-connecting-ip", "cf-connecting-ipv6", "true-client-ip", "x-forwarded-for", "x-real-ip", "cf-ipcountry"];
@@ -27,7 +28,7 @@ function toOrigin(request: Request, env: Env, authorization: string | null, path
 /** A request whose account the edge has signed in: forwarded with a pass, to `path` on the host when that is not the path it came by. */
 export async function asAccount(request: Request, env: Env, account: string, path?: string): Promise<Response> {
   const pass = await sign(env.EDGE_KEY, env.PUBLIC_HOST, env.ORIGIN, account);
-  return fetch(toOrigin(request, env, `Bearer ${pass}`, path));
+  return reach(toOrigin(request, env, `Bearer ${pass}`, path), env);
 }
 
 /**
@@ -109,16 +110,22 @@ export async function toAssistant(request: Request, env: Env, account: string, r
 
 /** A request the host checks itself: a static token, or a signed link with none. */
 export function untouched(request: Request, env: Env): Promise<Response> {
-  return fetch(toOrigin(request, env, request.headers.get("authorization")));
+  return reach(toOrigin(request, env, request.headers.get("authorization")), env);
 }
+
+/** Who a pass names for somebody who may make a first part before they sign in: no account has this name. */
+const GUEST = "-visitor";
 
 /**
  * A request to `/mcp` with no bearer: the host answers a listing for anyone
- * and anything else with 401. Its reply wears the CORS headers the library
- * puts on every reply it forwards, so a browser client reads both alike.
+ * and anything else with 401. A `guest`'s goes with a pass that says so, since
+ * the host answers whoever finds its own address. The reply wears the CORS
+ * headers the library puts on every reply it forwards, so a browser client
+ * reads both alike.
  */
-export async function asVisitor(request: Request, env: Env): Promise<Response> {
-  const response = await fetch(toOrigin(request, env, null));
+export async function asVisitor(request: Request, env: Env, guest: boolean): Promise<Response> {
+  const pass = guest ? `Bearer ${await sign(env.EDGE_KEY, env.PUBLIC_HOST, env.ORIGIN, GUEST)}` : null;
+  const response = await reach(toOrigin(request, env, pass), env);
   const origin = request.headers.get("origin");
   if (!origin) return response;
   const cors = new Response(response.body, response);

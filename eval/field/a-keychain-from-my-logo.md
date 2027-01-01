@@ -10,7 +10,7 @@ why: |
   Whether a model given a logo as SVG reads it with `svg()` rather than
   copying `d` strings into svgPath by hand and placing each with `.at()`,
   which is how a four-colour keychain went 10 mm off its own drawing
-  (docs/NEXT.md, "A flat part in several colours, from a picture"). The logo
+  (docs/PERCEPTION.md §40). The logo
   has three colours, one of them a polygon and one a circle under a
   transform, so a hand copy has to work out the placement svg() reads. SOUND
   names a 3MF and builds the colours with svg() inside printedTogether in the

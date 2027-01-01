@@ -79,21 +79,6 @@ pub fn bored(pair: &Unmirrored, rims: &[([f64; 3], [f64; 3], f64)]) -> bool {
     })
 }
 
-/// The unmirrored pairs of a built body, each said to be two holes or not.
-#[cfg(feature = "kernel")]
-pub fn of_body(body: &crate::perceive::Body, faces: &[FaceSummary], first_face: usize) -> Vec<Unmirrored> {
-    let mut pairs = unmirrored(body.name, faces, first_face);
-    // Rims are read only for a body with a pair to name.
-    if !pairs.is_empty() {
-        let rims = crate::backend::hole_rims(body.shape).unwrap_or_default();
-        let rims: Vec<_> = rims.iter().map(|rim| (rim.centre.to_array(), rim.axis.to_array(), rim.radius)).collect();
-        for pair in &mut pairs {
-            pair.holes = bored(pair, &rims);
-        }
-    }
-    pairs
-}
-
 /// Every pair of alike round faces of one body left unmirrored, each place
 /// once: a counterbored hole is one place with two diameters. `first_face`
 /// is the body's first face in the part's numbering.

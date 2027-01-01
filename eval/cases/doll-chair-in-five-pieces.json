@@ -1,7 +1,7 @@
 {
   "name": "doll-chair-in-five-pieces",
   "script": "eval/scripts/doll-chair-in-five-pieces.js",
-  "why": "The split as operations. The doll's chair cut with .splitAt(35) and its under side taken apart with .pieces(4): the seat with its back, 16000 mm³, and four legs of 315π = 989.602 mm³, in order along x and then y. Each is a body on its own bed with nothing facing down, they touch on the legs' ends, and together they hold the chair's 19958.407 mm³. As a whole part it is five bodies and no void: the first point of a leg's mesh lies in the seat's underside, where the nesting test read the leg as a cavity of the seat, 1 body and 4 voids (docs/GOTCHAS.md, \"A piece standing on another read as a void in it\").",
+  "why": "The split as operations. The doll's chair cut with .splitAt(35) and its under side taken apart with .pieces(4): the seat with its back, 16000 mm³, and four legs of 315π = 989.602 mm³, in order along x and then y. Each is a body on its own bed with nothing facing down, they touch on the legs' ends, and together they hold the chair's 19958.407 mm³. As a whole part it is five bodies and no void: the first point of a leg's mesh lies in the seat's underside, where the nesting test read the leg as a cavity of the seat, 1 body and 4 voids (docs/DEV_GOTCHAS.md, \"A piece standing on another read as a void in it\").",
   "brep": {
     "size": [
       40.0,

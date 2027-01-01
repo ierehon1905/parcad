@@ -53,26 +53,6 @@ later release of it exists, so there is no version to bump to.
   only exactly coincident geometry; the caller decides what "the same" means
   for shapes that went through an approximated rebuild.
 
-- `Shape_drop_unused_seam_pcurves(shape)` in `wrapper.hxx` — healing for a
-  boolean leftover: an edge that was a cylinder's seam can come out bordering
-  its face only on one side (the wire references it once) while still
-  carrying both seam pcurves, and that dead half stops `UnifySameDomain`
-  from merging the edge with a collinear neighbour. Deliberately narrow: it
-  touches only line generators on cylindrical faces, because on doubly
-  periodic surfaces a boolean legitimately leaves a full boundary circle
-  with both representations even though the wire uses it once, and the
-  mesher needs them — the first, broader version of this pass opened the
-  torus-gland groove by 168 mesh edges. Representation data only; geometry
-  is untouched.
-
-  It also skips a seam edge that another face *on the same surface* borders.
-  A pcurve is stored per surface, not per face, so when a fuse splits one
-  cylinder's side into two faces (a cylinder unioned with itself turned about
-  its axis), each piece uses the old seam once and both representations are
-  live; dropping one left the other piece's boundary on the wrong side of the
-  period — BRepCheck invalid, 523.60 mm³ of a 1570.80 mm³ cylinder, and an
-  open mesh. `eval/cases/coincident-cylinder-union.json`.
-
 - `BRepOffsetAPI_ThruSections_ruled_ctor(is_solid, ruled)` — the existing
   ctor pins OCCT's second argument at its default (a smooth surface fitted
   through the sections); the lofting op needs to choose ruled walls
@@ -123,7 +103,7 @@ later release of it exists, so there is no version to bump to.
   viewport and a face described here are the same face — in every solid of a
   compound, and on a shell or a loose face. It once walked the first solid
   only, and a body in two pieces described its second piece's faces as the
-  next body's (parcad's docs/GOTCHAS.md, "`Shape_faces_json` described the
+  next body's (parcad's docs/DEV_GOTCHAS.md, "`Shape_faces_json` described the
   first solid only"). A face two solids share is visited once for each, and
   listed at both numbers; `adjacent` names a neighbour by its first. That
   agreement is checked from Rust
@@ -342,7 +322,7 @@ Added for docs/VALIDITY_CHECKS.md, all in `include/wrapper.hxx`, declared in
   sharing a node, so a face closed by a seam seeds it from the seam's two
   sides, and the lines walked from there run along the seam or outside the
   face; stock `BOPAlgo_CheckerSI::CheckFaceSelfIntersection` reports them
-  (docs/GOTCHAS.md, "A closed fillet ring was reported as crossing itself at
+  (docs/DEV_GOTCHAS.md, "A closed fillet ring was reported as crossing itself at
   its seam"). A face the stock check passes still passes.
 - `Shape_orientation_report(shape)` / `Shape_turned_outward(shape)` — per
   solid, per shell: a point outside the solid's box classified
@@ -474,14 +454,22 @@ box of all 54 bands of a 55-section skin, 0.4 s; the proof takes about a
 millisecond. One new include, `IntTools_Apart.hxx`, so the crate now needs an
 OpenCASCADE built with patch 0009.
 
-## Added: `Shape_face_grid_off`
+## Added: `HeldFaces`
 
-`Shape_face_grid_off(shape, result, per_side, sampled)` is `Shape_face_grid`
-less the points that need no point-in-solid test to be known on `result`:
-every point of a face that is a face of `result` (`IsSame`), and every point
-that `BRepClass_FaceClassifier` puts inside or on a face of `result` lying on
-the same surface at the same location, which is where a boolean leaves what
-it kept of a face it split. `sampled` counts the whole grid.
+The faces of a shape, held. `HeldFaces_grid_off(held, shape, per_side)` is
+`Shape_face_grid(shape)` less the points that need no point-in-solid test to be
+known on them: every point of a face that is one of them (`IsSame`), and every
+point that `BRepClass_FaceClassifier` puts inside or on one lying on the same
+surface at the same location, which is where a boolean leaves what it kept of a
+face it split. Held once for all the inputs of a boolean; until 2026-12-31 the
+result's faces were mapped again for each.
+
+## Added: `Shape_face_points_in`
+
+`Shape_face_points_in(shape, boxes, per_side)`: points on the faces of a shape that lie in
+each of some boxes, the number of the box with each. A face whose box meets none of them is
+not looked at. The points are off the middle and the edges of a face, where a cut along a
+plane of symmetry tells nothing. parcad asks it what of a cut's result lies near each tool.
 
 ## Added: `IsSame` and `Shape_identity_hash`
 
@@ -504,9 +492,12 @@ local names were renamed as well. 0.0.7's first Windows build failed on this.
 
 `MakeThickSolidByJoin` with the join chosen (`include/wrapper.hxx`, declared
 in `src/lib.rs`): `sharp` passes `GeomAbs_Intersection`, extending offset faces
-until they meet, instead of the default `GeomAbs_Arc`. Every other argument is
-the default. Measured against `GeomAbs_Arc` over the corpus in docs/GOTCHAS.md,
-"A sharp shell builds three corpus parts a round one cannot, and loses nine".
+until they meet, instead of the default `GeomAbs_Arc`. `Intersection` is `true`
+since 2026-12-30: every pair of offset faces is crossed, where the default crosses
+those that were neighbours. Two faces that did not touch can meet once moved, and
+then nothing trimmed them. Measured on the 243 positions of
+`../occt-sys/PARCAD-CHANGES.md`, patches 0026 to 0034. The joins are measured against
+`GeomAbs_Arc` over the corpus in docs/GOTCHAS.md, "A sharp shell loses parts a round one builds, and builds a few it cannot".
 
 ## Not changed
 
@@ -527,3 +518,24 @@ its one-point constructor uses, and one `BRepGProp_Face`. `FaceNormals_at`
 projects a point with `Perform` and returns the normal there, as
 `Face::normal_at` computes it from a fresh projector, without building the
 projector's sample grid for every point.
+
+## Changed: `NearestBoundary` skips `BRepBndLib::AddOptimal` on edge/face pruning boxes
+
+In `include/wrapper.hxx`, `NearestBoundary::NearestBoundary` now bounds edges
+with `Box::loose(edge)` (`BRepBndLib::Add`) instead of `Box::of(edge)`
+(`BRepBndLib::AddOptimal`) and reuses the already-built triangle BVH root box
+enlarged by `slack + 1e-6` for meshed faces. These boxes are strictly
+conservative pruning bounds, so nearest-point results are unchanged while
+removing `AddOptimal` overhead on high-face assemblies.
+
+## Changed: `compute_normals` and `Poly_Triangulation_Normal`
+
+`compute_normals` catches `Standard_Failure` from
+`BRepLib_ToolTriangulatedShape::ComputeNormals` — which allocates `myNormals`
+before its node loop and can throw `gp_Dir() - input vector has zero norm`
+uncaught across the FFI boundary on degenerate UVs or raw `Mesher` meshes —
+clears the half-filled normals with `RemoveNormals()`, and falls back to
+`Poly_Triangulation::ComputeNormals()`, which averages triangle normals and
+substitutes `(0, 0, 1)` for zero vectors without constructing `gp_Dir`.
+`Poly_Triangulation_Normal` likewise catches `Standard_Failure` and returns
+`(0, 0, 1)` as defence in depth.

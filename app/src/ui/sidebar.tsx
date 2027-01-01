@@ -1,9 +1,8 @@
 /**
- * The left edge: the open part, or every part.
+ * The left edge: every part, or the open one.
  *
- * The open part comes first because that is where a person spends the day; the
- * list of every part is for the moment of leaving it, so it is the second tab
- * and choosing a part from it comes back to the first.
+ * Left to right is from the outside in, as in the list itself: all parts, a
+ * folder, a part, its bodies. Choosing a part goes on to its tab.
  */
 
 import * as engine from "../engine";
@@ -25,8 +24,8 @@ export function Sidebar() {
     >
       <Tabs
         tabs={[
-          { key: "part", label: "Part" },
           { key: "parts", label: "All parts" },
+          { key: "part", label: "Part" },
         ]}
         current={tab}
         onChoose={(key) => (key === "parts" ? engine.showParts() : engine.showPartTree())}

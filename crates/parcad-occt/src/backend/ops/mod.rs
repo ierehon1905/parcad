@@ -1,11 +1,17 @@
 use crate::backend::*;
 
+mod group;
 mod joints;
+mod select_body;
 mod shapes;
 mod shell;
 mod transforms;
 mod treatments;
 
+pub(in crate::backend) use group::{
+    combined_bounds_optimal, mirror_group, scale_group_axes, scale_group_uniform,
+    transform_group_rigid, transform_single_rigid,
+};
 pub(in crate::backend) use shapes::{profile_axes, sweep_spine_wire};
 
 /// Build one node and seal which nodes made each of its faces: what its
@@ -19,6 +25,12 @@ pub(in crate::backend) fn build_node_afresh(doc: &Doc, id: NodeId, offset: DVec3
     };
     built.lineage.makers = built.lineage.makers.sealed(id, &built.shape);
     built.features = built.features.extended(&[id]);
+    if let Some(ref mut members) = built.group {
+        for (_, member) in members.iter_mut() {
+            member.lineage.makers = std::mem::take(&mut member.lineage.makers).sealed(id, &member.shape);
+            member.features = std::mem::take(&mut member.features).extended(&[id]);
+        }
+    }
     Ok(built)
 }
 
@@ -123,7 +135,13 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 collisions,
                 frame: KernelAnchor::at(offset),
                 anchors: KernelAnchors::default(),
+                group: None,
             }
+        }
+
+        Op::Group { bodies } => group::lower_group(doc, node, id, label, offset, bodies)?,
+        Op::GroupMember { group: group_id, name } => {
+            group::lower_group_member(doc, node, id, label, offset, *group_id, name)?
         }
 
         Op::Union { children, blend } => {
@@ -165,9 +183,9 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                     &format!("union at node {id}"),
                     SeamOf::Union,
                 )?;
-                unified_tracked(shape, lineage)
+                unified_tracked(shape, lineage, &joined.inputs)
             } else {
-                let (shape, lineage) = unified_tracked(joined.shape, joined.lineage);
+                let (shape, lineage) = unified_tracked(joined.shape, joined.lineage, &joined.inputs);
                 require_inputs_kept(doc, id, label, children, &inputs, &shape, &joined.alerts)?;
                 (shape, lineage)
             };
@@ -178,6 +196,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 collisions: joined.collisions,
                 frame: KernelAnchor::at(offset),
                 anchors,
+                group: None,
             }
         }
 
@@ -215,6 +234,8 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 let (a0, a1) = bbox(&acc.shape);
                 let (b0, b1) = bbox(&other.shape);
                 let met = BooleanShape::common(&acc.shape, &other.shape);
+                let which = format!("node {id} ({label}) intersects node {c}");
+                require_common_made(&which, &acc.shape, &other.shape, &met.shape)?;
                 // Two solids with nothing in common intersect to nothing, and
                 // an empty solid is not a part. Said here, with both extents,
                 // rather than as "no faces" three stages later: when the
@@ -240,7 +261,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 let mut lineage = acc.lineage.through_boolean_all(vec![other.lineage], &met, None, false);
                 // A feature's solid is what it was before this clipped it: nothing for a later cut to be measured against.
                 lineage.solids_by_source.clear();
-                let (shape, lineage) = unified_tracked(met.shape, lineage);
+                let (shape, lineage) = unified_tracked(met.shape, lineage, &met.inputs);
                 acc = BuiltShape {
                     shape,
                     lineage,
@@ -248,6 +269,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                     collisions,
                     frame: KernelAnchor::at(offset),
                     anchors,
+                    group: None,
                 };
             }
             acc.named(node.tag.as_deref())
@@ -264,7 +286,10 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
 
         Op::Revolve { profile } => shapes::lower_revolve(node, id, label, offset, profile)?.with_frame(KernelAnchor::at(offset)),
         Op::Torus { major, minor, sweep } => shapes::lower_torus(node, id, label, offset, major, minor, sweep)?.with_frame(KernelAnchor::at(offset)),
-        Op::Extrude { profile, height, draft } => shapes::lower_extrude(node, id, label, offset, profile, height, draft)?.with_frame(KernelAnchor::at(offset)),
+        Op::Extrude { profile, holes, height, draft } => {
+            shapes::lower_extrude(node, id, label, offset, profile, holes, height, draft)?
+                .with_frame(KernelAnchor::at(offset))
+        }
         Op::Loft { sections, smooth, wall } => shapes::lower_loft(node, id, label, offset, sections, smooth, wall)?.with_frame(KernelAnchor::at(offset)),
         Op::Sweep { profile, circle, path, bend, helix, spline, taper } => {
             shapes::lower_sweep(node, id, label, offset, profile, circle, path, bend, helix, spline, taper)?.with_frame(KernelAnchor::at(offset))
@@ -281,8 +306,8 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         Op::Shell { child, thickness, corners, open } => {
             shell::lower_shell(doc, node, id, label, offset, child, thickness, corners, open)?
         }
-        Op::BridgeHoles { child, layer, up, on } => treatments::lower_bridge_holes(doc, node, id, label, offset, child, layer, up, on)?,
-        Op::TeardropHoles { child, flat, up, on } => treatments::lower_teardrop_holes(doc, node, id, label, offset, child, flat, up, on)?,
+        Op::BridgeHoles { child, layer, up, on } => dfm::lower_bridge_holes(doc, node, id, label, offset, child, layer, up, on)?,
+        Op::TeardropHoles { child, flat, up, on } => dfm::lower_teardrop_holes(doc, node, id, label, offset, child, flat, up, on)?,
         Op::SplitAt { child, level, over, up, seam, pins } => {
             let side = treatments::lower_split_at(doc, node, id, label, offset, child, level, over, up, seam.as_ref())?;
             match pins {
@@ -296,6 +321,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
         Op::StepIn { child, gap, up } => joints::lower_step_in(doc, node, id, label, offset, *child, *gap, *up)?,
         Op::PocketFor { child, up } => joints::lower_pocket_for(doc, node, id, label, offset, *child, *up)?,
         Op::Piece { child, index, of } => treatments::lower_piece(doc, node, id, label, offset, child, index, of)?,
+        Op::SelectBody { child, selector } => select_body::lower_select_body(doc, node, id, label, offset, *child, selector)?,
         Op::SurfaceExtrude { curve, closed, height } => surfaces::surface_extrude(node, id, offset, curve, *closed, *height)?.with_frame(KernelAnchor::at(offset)),
         Op::SurfaceRevolve { curve, closed, degrees } => surfaces::surface_revolve(node, id, offset, curve, *closed, *degrees)?.with_frame(KernelAnchor::at(offset)),
         Op::SurfaceLoft { sections, closed, smooth } => surfaces::surface_loft(node, id, offset, sections, *closed, *smooth)?.with_frame(KernelAnchor::at(offset)),

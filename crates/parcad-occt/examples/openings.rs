@@ -1,4 +1,4 @@
-//! Every opening the worker finds on a built part: docs/PERCEPTION.md §49.
+//! Every opening the worker finds on a built part: docs/PERCEPTION.md §54.
 //!
 //!     bun tools/run.ts part.js > part.json
 //!     cargo run --profile iterate -p parcad-occt --features kernel --example openings -- part.json...

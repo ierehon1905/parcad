@@ -22,6 +22,10 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+fn is_zero(n: &f64) -> bool {
+    *n == 0.0
+}
+
 /// One of a frame's four signed in-plane directions (`+x`, `-x`, `+y`, `-y`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FrameAxis {
@@ -79,13 +83,26 @@ pub struct FrameReach {
     pub value: f64,
 }
 
-/// Target for `frame.over(...)`: a literal world point `[x, y, z]` or another
-/// `FrameRef` whose resolved origin is projected onto this frame's plane.
+/// Target for `frame.over(...)` / `frame.toward(...)` / `frame.awayFrom(...)`:
+/// a literal world point `[x, y, z]` or another `FrameRef` whose resolved origin
+/// is used.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum OverTarget {
     Point([f64; 3]),
     Frame(Box<FrameRef>),
+}
+
+/// Aim a frame's `+z` axis toward or away from a target point or frame,
+/// keeping its origin and optionally locking roll with `up`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameAim {
+    pub target: OverTarget,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub away: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<DirectionRef>,
 }
 
 /// A world-space right-handed coordinate frame, resolved by the B-rep kernel.
@@ -141,6 +158,8 @@ pub enum FrameRef {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         facing: Option<DirectionRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        aim: Option<FrameAim>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         reach: Option<FrameReach>,
     },
 }
@@ -176,9 +195,18 @@ pub enum PlacementAnchor {
         #[serde(default)]
         z: SideAlign,
     },
-    /// Mate `frame` on `child` onto `target` (`x -> x`, `y -> -y`, `z -> -z`).
+    /// Mate `frame` on `child` onto `target` (`x -> x`, `y -> -y`, `z -> -z`
+    /// by default, or `x -> x`, `y -> y`, `z -> z` when `flush` is true), with
+    /// optional separation `gap` (mm along `target.z`) and `turn` (degrees
+    /// around `target.z`).
     MateFrame {
         frame: Box<FrameRef>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        gap: f64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        turn: f64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        flush: bool,
     },
 }
 
@@ -190,12 +218,21 @@ impl PlacementAnchor {
     pub fn validate(&self) -> Result<(), String> {
         match self {
             PlacementAnchor::Origin | PlacementAnchor::BoxSides { .. } => Ok(()),
-            PlacementAnchor::MateFrame { frame } => frame.validate(),
+            PlacementAnchor::MateFrame { frame, gap, turn, .. } => {
+                frame.validate()?;
+                if !gap.is_finite() {
+                    return Err("mate `gap` must be a finite distance in mm".into());
+                }
+                if !turn.is_finite() {
+                    return Err("mate `turn` must be a finite angle in degrees".into());
+                }
+                Ok(())
+            }
         }
     }
 
     pub fn referenced_nodes(&self, out: &mut Vec<NodeId>) {
-        if let PlacementAnchor::MateFrame { frame } = self {
+        if let PlacementAnchor::MateFrame { frame, .. } = self {
             frame.referenced_nodes(out);
         }
     }
@@ -285,6 +322,7 @@ impl FrameRef {
                 flip: _,
                 over,
                 facing,
+                aim,
                 reach,
             } => {
                 base.validate()?;
@@ -319,6 +357,22 @@ impl FrameRef {
                 if let Some(dir) = facing {
                     dir.validate()?;
                 }
+                if let Some(a) = aim {
+                    match &a.target {
+                        OverTarget::Point(p) => {
+                            if !p.iter().all(|n| n.is_finite()) {
+                                return Err(
+                                    "frame transform `aim.target` point must be three finite numbers [x, y, z]"
+                                        .into(),
+                                );
+                            }
+                        }
+                        OverTarget::Frame(f) => f.validate()?,
+                    }
+                    if let Some(up) = &a.up {
+                        up.validate()?;
+                    }
+                }
                 if let Some(r) = reach {
                     if !r.value.is_finite() {
                         return Err("frame transform `reach.value` must be a finite number in mm".into());
@@ -344,6 +398,7 @@ impl FrameRef {
                 base,
                 over,
                 facing,
+                aim,
                 ..
             } => {
                 base.referenced_nodes(out);
@@ -352,6 +407,14 @@ impl FrameRef {
                 }
                 if let Some(dir) = facing {
                     direction_referenced_nodes(dir, out);
+                }
+                if let Some(a) = aim {
+                    if let OverTarget::Frame(other) = &a.target {
+                        other.referenced_nodes(out);
+                    }
+                    if let Some(up) = &a.up {
+                        direction_referenced_nodes(up, out);
+                    }
                 }
             }
         }

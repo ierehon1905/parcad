@@ -1,4 +1,5 @@
 import { isObject, list, unknownKeys } from "../selectors";
+import { planeFrame } from "./drawing-plane";
 import { Frame } from "./frames";
 import { cone, cylinder, sphere, union } from "./primitives";
 import { isPair, type SectionEntry } from "./section";
@@ -34,7 +35,14 @@ export type TextPlacement =
   /** Round a sphere on the equator, or at `latitude` degrees; `latitude: 90` with `project: "parallel"` lays it across the top. */
   | { sphere: number; at?: number; latitude?: number; project?: "radial" | "parallel" }
   /** Flat on a frame, centred on its origin and reading along its x: `on: plate.face("+z")` engraves `height / 2` deep. */
-  | Frame;
+  | Frame
+  /** The same on a plane of two axes, as in `extrude`: `"XZ"` reads along x, upright, from the front. */
+  | "XY"
+  | "XZ"
+  | "YZ";
+
+/** A placement as checked: a plane given by name is its frame by then. */
+type Placed = Exclude<TextPlacement, string>;
 
 type V3 = [number, number, number];
 
@@ -298,11 +306,12 @@ function orient(shape: Shape, t: V3, u: V3, n: V3): Shape {
   return shape.rotate({ x, y, z }, (angle * 180) / Math.PI);
 }
 
-/** `on`'s spelling checked: one kind, its keys, then its own numbers. */
-function checkPlacement(on: unknown, fn: string): TextPlacement {
-  if (on instanceof Frame) return on;
+/** `on`'s spelling checked: a plane, or one kind, its keys, then its own numbers. */
+function checkPlacement(on: unknown, fn: string): Placed {
+  const plane = planeFrame(on);
+  if (plane) return plane;
   const named = list(PLACEMENT_KINDS.map((k) => `\`${k}\``));
-  if (!isObject(on)) throw new Error(`${fn}'s on is an object naming one of ${named}: on: { cylinder: 20 }`);
+  if (!isObject(on)) throw new Error(`${fn}'s on is a plane, "XY", "XZ", "YZ" or a frame such as part.face("top"), or an object naming one of ${named}: on: { cylinder: 20 }`);
   const kinds = PLACEMENT_KINDS.filter((k) => k in on);
   if (kinds.length !== 1) throw new Error(`${fn}'s on names one of ${named}; got ${kinds.length ? list(kinds) : "none"}`);
   const kind = kinds[0];
@@ -316,7 +325,7 @@ function checkPlacement(on: unknown, fn: string): TextPlacement {
   if (o.at !== undefined && !(typeof o.at === "number" && Number.isFinite(o.at))) say("at is degrees from +X anticlockwise");
   if (o.project !== undefined && o.project !== "radial" && o.project !== "parallel") say('project is "radial" or "parallel"');
   placement.check(o, say);
-  return on as TextPlacement;
+  return on as Placed;
 }
 
 /** A curve in XY by arc length: its point and direction `s` mm along. */
@@ -396,7 +405,7 @@ function pathCurve(points: [number, number][], smooth: boolean): Curve2 {
 }
 
 /** Pieces laid out flat along X, or by `on`: each extruded `height` thick, along the surface normal on a solid. */
-function placePieces(pieces: Piece[], on: TextPlacement | undefined, height: number, call: string, align: "left" | "center" | "right"): Shape {
+function placePieces(pieces: Piece[], on: Placed | undefined, height: number, call: string, align: "left" | "center" | "right"): Shape {
   const layout: Layout = { pieces, height, call, align };
   const joined = (solids: Shape[]) => (solids.length === 1 ? solids[0] : union(...solids));
   // Each piece drawn in its own frame and moved there, so the same letter is the same subtree wherever it stands, which the kernel builds once.
@@ -411,7 +420,7 @@ function placePieces(pieces: Piece[], on: TextPlacement | undefined, height: num
   if (!on) return flat((piece) => ({ x: piece.s, y: piece.v, angle: 0 }));
   if (on instanceof Frame) return flat((piece) => ({ x: piece.s, y: piece.v, angle: 0 })).in(on);
   const kind = PLACEMENT_KINDS.find((k) => k in on)!;
-  const placement = PLACEMENTS[kind] as Placement<TextPlacement>;
+  const placement = PLACEMENTS[kind] as Placement<Placed>;
   if ("flat" in placement) return flat(placement.flat(on, layout));
   return wrap(placement.solid(on, layout), (on as { project?: string }).project === "parallel", layout);
 }

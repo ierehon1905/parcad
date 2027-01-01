@@ -10,6 +10,7 @@
 
 import type { FromHost, HostEvent, HostReply, RelayState, ToHost } from "./host-worker";
 import { run } from "./kernel";
+import { unpackMeshed } from "../meshed";
 
 /** Where the build put the host module. See `vite.config.ts`. */
 declare const __PARCAD_HOST__: { script: string; wasm: string };
@@ -145,7 +146,7 @@ export async function request(route: string, init: RequestInit = {}): Promise<Re
         headers: { "content-type": "application/json" },
       });
     case "meshed":
-      return new Response(JSON.stringify(unpackMeshed(reply.bytes)), { headers: { "content-type": "application/json" } });
+      return new Response(reply.bytes as BlobPart, { headers: { "content-type": "application/octet-stream" } });
   }
 }
 
@@ -163,19 +164,6 @@ export async function buildProject(name: string): Promise<unknown> {
   if (reply.kind === "refused") throw new Error(reply.error);
   if (reply.kind !== "meshed") throw new Error("the host answered a build without its mesh");
   return unpackMeshed(reply.bytes);
-}
-
-/** `meshed` in crates/parcad-host/src/page.rs: lengths, JSON, then the arrays. */
-function unpackMeshed(payload: Uint8Array) {
-  const buffer = payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.byteLength);
-  const [textLen, positionsLen, normalsLen, indicesLen] = new Uint32Array(buffer, 0, 4);
-  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 16, textLen)));
-  let at = 16 + Math.ceil(textLen / 4) * 4;
-  const take = (count: number) => buffer.slice(at, (at += 4 * count));
-  json.positions = new Float32Array(take(positionsLen));
-  json.normals = new Float32Array(take(normalsLen));
-  json.indices = new Uint32Array(take(indicesLen));
-  return json;
 }
 
 function download(blob: Blob, name: string) {

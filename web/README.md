@@ -17,7 +17,7 @@ Pinned, and everything installed outside the repository:
 | tool | version | from |
 |---|---|---|
 | Emscripten SDK | 6.0.9 | <https://github.com/emscripten-core/emsdk> (`./emsdk install 6.0.9 && ./emsdk activate 6.0.9`) |
-| Rust | 1.97.1 (`rust-toolchain.toml`) with the `wasm32-unknown-emscripten` target | `rustup target add wasm32-unknown-emscripten` |
+| Rust | 1.101.0 (`rust-toolchain.toml`) with the `wasm32-unknown-emscripten` target | `rustup target add wasm32-unknown-emscripten` |
 | Node | 22 | only to run the corpus against the build |
 
 ```bash
@@ -72,14 +72,14 @@ wrangler dev --port 8787` and `VITE_PARCAD_RELAY=http://127.0.0.1:8787`; its
 `PAGE_ORIGINS` already allows `localhost:1420` and `127.0.0.1:4173`. The viewer
 build puts `viewer.html` beside the site, which the tab hands its host so a chat
 client that speaks MCP Apps shows the part in 3D; a site without it offers no
-viewer. Restart the dev server after rebuilding either module (docs/GOTCHAS.md,
+viewer. Restart the dev server after rebuilding either module (docs/DEV_GOTCHAS.md,
 "New page script against an old host module reads nonsense").
 
 `prebuild.sh` evaluates the part ParCAD web opens first and writes the
 result to `target/web/`, which the build ships beside the kernel. A
 visitor then has the part on screen about 3 s after navigating, instead of
-waiting out the kernel's download *and* a build — the twisted planter is 5 s of
-geometry in a tab. Its mesh travels as Draco (`web/encode-draco.ts`, three's decoder beside
+waiting out the kernel's download *and* a build — the ruled star planter it
+opened on until 2026-12-29 took 5 s in a tab. Its mesh travels as Draco (`web/encode-draco.ts`, three's decoder beside
 it): 0.36 MB where the same triangles are 9.95 MB of JSON, so the whole
 recording is 0.6 MB against the kernel's own 6.3 MB. Draco quantises positions
 to 14 bits of the part's extent — 0.006 mm here, finer than the mesher's own
@@ -99,11 +99,12 @@ modules built somewhere other than `target/wasm/web`. The build copies both
 modules under `kernel/<content hash>/`, one hash over the four files, so a
 deploy never pairs one build's JavaScript with another's module, and ships
 `licenses/` (NOTICE.md says why).
-`.github/workflows/web.yml` does all of this on a manual dispatch — the
-corpus against the WebAssembly worker first — builds the landing page in
-`site/` beside it, and deploys both to parcad.dev: the landing page at the root,
-this app at `/app/` (`site/layout.sh` lays them out, `site/wrangler.toml` deploys
-them).
+`.github/workflows/web.yml` does all of this for every push to `main`, puts the
+corpus to the WebAssembly worker, and builds the landing page in `site/` beside
+it. A release deploys what passed to parcad.dev, or a dispatch by hand between
+releases: the landing page at the root, this app at `/app/` (`site/layout.sh` lays
+them out, `site/wrangler.toml` deploys them). A push that changes nothing the
+geometry depends on takes the kernel that passed and measures nothing again.
 
 What a visitor gets: 25 MB of files, of which the page itself is 1.2 MB of
 JavaScript (361 KB gzipped) and paints before the kernel starts downloading. The
@@ -127,6 +128,7 @@ drawing every change, `evaluate_part` on a small part answers in 20–40 ms and
 **A visitor can** open any of the seed parts, edit them with the real editor
 and op palette, see every change built by the exact kernel with the report,
 section view, edge and face inspection, and the gold treatment-target preview;
+look at it as a photo, traced on their own graphics card where the browser has WebGPU;
 read refusals that name the fix; save parts, make new ones and folders, rename
 and delete them, with snapshots, in that browser's storage; export STEP, 3MF and
 STL as downloads; and give an AI client a link, after which it has the app's
@@ -140,7 +142,13 @@ tab from an agent while the tab is closed, or run two shared windows on one
 session: the session lives in the tab, and a reload starts it again (a client
 re-initialises on the 404 it then gets). Scripts the visitor types run in the
 page as they do in the desktop editor; scripts an agent sends run in the host's
-QuickJS sandbox, never in the page.
+QuickJS sandbox, never in the page. Signed in, every script runs in a frame of its
+own that reaches neither the page nor the network, since a part copied from
+somebody's public link is a stranger's script (`app/src/part-apart.ts`).
+
+`?copy=<link>` is where "Make my own version" on a shared part's page leads: the
+app signs the visitor in if they are not, copies the part into their account and
+opens the copy.
 
 Parts the kernel-only page kept in IndexedDB (`parcad-playground`) move into
 the new folder on the first visit, with titles, thumbnails, and the seed parts
@@ -170,9 +178,10 @@ there and come back when the visitor signs out.
   (docs/HOSTING.md, "Limits"). The window therefore builds what the visitor
   opens or edits and draws no thumbnail it would have to build for
   (`backend.buildsAreCounted`).
-- **The list says what the server will do.** Its foot names the account, an
-  example the server gives every account is marked, and a part of the
-  account's own carries the day it is deleted unless used.
+- **The list says what the server will do.** Its foot names the account, the
+  examples the server gives every account are a folder of their own, and a
+  part of the account's own carries the day it is deleted unless used, in the
+  week before it.
 - **The visitor's parts come along.** The page that returns from a sign-in
   copies the browser's own parts into the account (`backend.broughtParts`):
   what the visitor made or changed, each once, under the names they had or
@@ -279,7 +288,7 @@ parcad serve --hosted --tokens $K/tokens --tenants-dir $K/tenants --port 4398 \
   Chrome 95, Firefox 100 and Safari 15.2.
 - **`OCC_CONVERT_SIGNALS` is undefined**: its `setjmp` inside a Wasm-EH `try`
   made clang emit a function V8 refuses. Nothing in parcad installs the signal
-  handler it serves, and wasm has no signals. docs/GOTCHAS.md has this and three
+  handler it serves, and wasm has no signals. docs/DEV_GOTCHAS.md has this and three
   other build traps found here.
 - **Single-threaded.** OCCT is built without TBB, and the worker never asks
   BRepMesh for parallelism, so there is no `SharedArrayBuffer` and no
@@ -287,7 +296,7 @@ parcad serve --hosted --tokens $K/tokens --tenants-dir $K/tenants --port 4398 \
   also why the host cannot block on the kernel and pauses its calls instead
   (docs/ARCHITECTURE.md).
 - **The host's QuickJS gets a 256 KB stack limit**, because under Emscripten the
-  engine's own stack runs out first (docs/GOTCHAS.md).
+  engine's own stack runs out first (docs/DEV_GOTCHAS.md).
 - **Memory** grows from 64 MB up to the 4 GB wasm32 ceiling; the shadow stack is
   16 MB because OpenCASCADE recurses deeply.
 
@@ -371,8 +380,8 @@ the WebAssembly corpus has not been recorded since.
 
 One case needed a tolerance: `re-entrant-loft`'s triangle count, whose planar
 walls mesh to two triangles natively and a few hundred here, with volume, area
-and topology exact in both. Its `why` says why, and docs/GOTCHAS.md, "A planar
-wall meshes two ways", has the instrumented trace behind it.
+and topology exact in both. Its `why` says why, and docs/DEV_GOTCHAS.md, "A planar
+wall meshed two ways", has the instrumented trace behind it.
 
 ## How big, how fast
 

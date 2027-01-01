@@ -124,7 +124,7 @@ of `lib`, `libd`, `libi` holds `TKernel`, for a fresh build and for
 
 ## Changes to OCCT itself
 
-Thirteen patches.
+Every patch in `patches/` has an entry here; that folder is the count.
 
 `patches/0013-skip-a-point-that-crowds-a-fixed-edge.patch`: the mesher skips a
 free point lying nearer a face's boundary edge than a fifth of that edge's
@@ -145,6 +145,16 @@ so it holds the same entries whenever it is read. Building and freeing it was
 0.2 mm into a plate: 9.3 k of 15.4 k samples), and every point-in-solid test
 goes through it. Measured: that label's build 424 ms against 361 ms, medians
 of five interleaved, and the corpus unchanged. Not yet reported upstream.
+
+`patches/0024-take-an-arc-of-constant-v-last.patch`: the same adaptive integral
+refines each boundary arc to `Eps` times the largest arc met so far. A wall's top
+and bottom edges run along V = const and contribute nothing; a boolean leaves
+their curves on the surface with rounding noise in V, and one of those met first
+was refined to a share of that noise, to the last subdivision. They are taken
+after the arcs that contribute, or left out where the strip they sweep is under a
+billionth of the face. Two letters let into a plate: 24 s to 4.4 s with the
+changes in `crates/parcad-occt/src/dropped_in.rs`, their volumes equal to 2e-14.
+Not yet reported upstream.
 
 `patches/0011-integrate-faces-side-by-side.patch`: `BRepGProp`'s adaptive
 `SurfaceProperties` and `VolumeProperties` integrate a shape face by face
@@ -213,8 +223,8 @@ measures every negated gap where it is read. Both reported nothing over the
 corpus and gave the same replies. The header also carries `Holds`, the same
 enclosures proving a piece inside a box, which `Shape_proven_within` in the
 sys crate uses. A pair that does meet and runs close on the way still pays
-for the failing searches; docs/GOTCHAS.md, "An edge that runs beside a
-B-spline face", has what was tried for those. Not yet reported upstream.
+for the failing searches; docs/DEV_GOTCHAS.md, "An edge beside a B-spline
+face cost a boolean thousands of searches", has what was tried for those. Not yet reported upstream.
 
 `patches/0008-offset-a-curve-past-a-re-entrant-corner.patch`:
 `BRepOffsetAPI_MakeOffset` with `GeomAbs_Intersection` joins failed, at
@@ -296,7 +306,7 @@ of it carries geometry (the hole's cylinder had kept the whole rim while the
 floor had its pieces). Measured on a 40 × 30 × 5 base, a fin, a Ø5 hole and
 a 2 mm fillet: 7303.330 mm³ touching and clear alike, 35 edges against 33,
 one vertex at the contact; held by `eval/cases/fillet-ends-on-a-hole-rim.json`
-and its two controls. The header carries the measurements; docs/GOTCHAS.md,
+and its two controls. The header carries the measurements; docs/DEV_GOTCHAS.md,
 "A fillet that ends exactly on a hole's rim", the mechanism. Not yet
 offered upstream.
 
@@ -320,7 +330,7 @@ sorted without losing one. The header has the table of what was measured, each
 part in 60 orientations with volumes the kernel did not supply, and what is
 still refused. Held by
 `a_foot_meeting_an_edge_a_corner_or_another_foot_builds_or_is_refused_as_documented`
-and the `eval/cases/*-touches-*` cases; docs/GOTCHAS.md, "A foot that touches
+and the `eval/cases/*-touches-*` cases; docs/DEV_GOTCHAS.md, "A foot that touches
 the plate's own edge", the mechanism. Not yet offered upstream.
 
 `patches/0015-separate-the-chords-of-curves-that-run-close.patch`: a fillet's
@@ -351,7 +361,7 @@ chamfer or fillet reaches it through 0014, which hands a face pinched at a
 vertex to `BOPAlgo_BuilderFace`; a second boolean reaches it with no treatment
 at all, in a file no other patch touches. The header has the counts. Held by
 `a_port_wall_pinched_on_its_seam_is_built_again_whole` and
-`eval/cases/lead-in-over-a-tangent-floor.json`; docs/GOTCHAS.md, "A vertex on
+`eval/cases/lead-in-over-a-tangent-floor.json`; docs/DEV_GOTCHAS.md, "A vertex on
 the seam that no seam edge reaches", the mechanism. Not yet offered upstream.
 
 `patches/0017-look-up-solved-sections-in-a-map.patch`,
@@ -366,8 +376,52 @@ again short of it (`ChFi3d_Builder::CompleteData`); and the corner's curve began
 on the seam of the fillet's own cylinder, and is now found again with the seam
 turned away where it came out a whole turn wrong (`ChFi3d_ComputeCurves`). 33 of
 150 builds were sound before and 150 are now. Held by
-`eval/cases/fillet-wherever-it-stands.json`; docs/GOTCHAS.md, "A fillet built or
+`eval/cases/fillet-wherever-it-stands.json`; docs/DEV_GOTCHAS.md, "A fillet built or
 refused by where the solid stood", the mechanism. Not yet offered upstream.
+
+`patches/0020-keep-build-state-per-thread.patch`: parcad's worker builds a
+part's bodies on several threads, and about twenty file-level variables that
+8.0 had left shared could be read by one build while another wrote them: the
+maps and flags `TopOpeBRepBuild` keeps while a fillet is put together, three
+tables in `FEmTool`, `BRepLib::Plane()` and the message texts of `BOPAlgo`. Each
+is now the thread's own, or made once before any thread can ask. One thread
+computes what it did. Held by `serve::ahead`'s tests and by
+`crates/parcad-occt/examples/side_by_side.rs`; docs/ARCHITECTURE.md, "Built side
+by side". Not yet offered upstream.
+
+`patches/0025-count-the-default-allocator-per-thread.patch`: every list, map and
+sequence made without an allocator of its own holds a handle to the one
+`NCollection_BaseAllocator::CommonBaseAllocator` returns, and that was one object
+for the process: threads that make collections waited in turn to count on it. It
+is each thread's own now, freed with the thread and the last collection made
+there; it holds no state, so any of them frees what another allocated. A part cut
+by many booleans took a quarter less wall time and half the CPU, one of a single
+body the same. Measured values are unchanged. Header inside the patch, with the
+figures; not yet offered upstream.
+
+`patches/0021-let-two-plate-boundaries-meet-at-their-ends.patch` and
+`patches/0022-carry-a-crease-round-a-corner-patch.patch`: a post's rounded corner
+under a wider cap, or over a wider foot, where the ledge between them stays sharp.
+`ChFi3d_Builder::PerformMoreThreeCorner` fills it with a `GeomPlate` surface.
+`GeomPlate_BuildPlateSurface::Intersect` missed, on the last bits, that two
+boundaries end at one point, and the plate's system was singular: one solid with
+one 1 mm fillet was sound on arm64 macOS and ran into itself on x86_64 Linux. Two
+ends that coincide now meet. The plate was also held tangent to a fillet at a
+point where its next boundary lies on the face across the sharp edge, which no
+surface can be, so it missed its boundary by a tenth of the radius everywhere; it
+is now held to that fillet's position only, and the crease goes on round the
+corner. Held by `eval/cases/rounds-under-a-flared-cap.json` and
+`eval/cases/rounds-over-a-tapered-foot.json`; docs/DEV_GOTCHAS.md, "A rounded
+corner beside a sharp ledge came out as anything". Not yet reported upstream.
+
+`patches/0023-cut-a-sharp-edge-where-its-chamfer-ends.patch`: the same corner with
+chamfers, which failed at every size tried. `PerformMoreThreeCorner` cut the ledge
+where the furthest strip ends, 0.0003 mm past the end of the chamfer beside it, and
+the boundary between the two was too short for the plate to follow. The ledge is
+cut at the chamfer's end when the gap is under a twentieth of the corner. 0022 also
+releases a plate held tangent to two chamfers that meet at an angle. Held by
+`eval/cases/chamfers-beside-a-sharp-ledge.json` and
+`eval/cases/refuse-chamfers-past-their-room.json`. Not yet reported upstream.
 
 `patches/0004-concat-closed-chain-appends.patch`: `Geom2dConvert::ConcatC1`
 joins each piece of a chain with `CompCurveToBSplineCurve::Add`, whose `After`
@@ -379,7 +433,7 @@ its 3D circle, and the bead was lost — loudly from 6° to 52°, and silently,
 0.19–0.76 mm off in a BRepCheck-valid solid, from 53° to 56°. The 3D twin
 `GeomConvert::ConcatC1` already passes `true` at the same step; the 2D copy now
 does too. Held by `eval/cases/beads-on-a-sphere.json`; the mechanism is in
-docs/GOTCHAS.md, "A closed chain of 2D curves concatenates starting at its last
+docs/DEV_GOTCHAS.md, "A closed chain of 2D curves concatenates starting at its last
 piece". Not yet offered upstream; present on master as of 2026-09-18.
 
 `patches/0003-mesh-deflection-at-the-foot.patch`: BRepMesh judges a B-spline
@@ -393,7 +447,7 @@ triangles for a gear a fitted flank meshes in 1916, now 1996. Over the eval
 corpus triangles fell 12.6 % and mesh time 11 %, no part's measured
 deviation from its surface grew, and seven parts the old check had left
 outside the 0.01 mm deflection are now inside it. The header carries the
-measurements; docs/GOTCHAS.md, "A curve that starts slowly meshed in ten
+measurements; docs/DEV_GOTCHAS.md, "A curve that starts slowly meshed in ten
 times the triangles", the mechanism. Not yet offered upstream.
 
 `patches/0005-split-edges-where-the-normal-turns.patch`: the edge
@@ -409,7 +463,7 @@ inside parcad's 0.001 mm weld, fused into one vertex, and
 shared by both faces by construction, and with the ruling's nodes within
 `AngleInterior` of each other no Delaunay triangle can reach from an apex
 near the ruling to a far ruling node. The header carries the measurements;
-docs/GOTCHAS.md, "A twisted wall's straight edge was one link", the
+docs/DEV_GOTCHAS.md, "A twisted wall's straight edge was one link", the
 mechanism. Not yet offered upstream.
 
 `patches/0002-unify-merge-must-not-abort.patch`: edge unification in
@@ -460,3 +514,67 @@ broken geometry for fillet failures outside this configuration — the open
 #900, #1177, #1371, #1427, #1430). parcad's own gates (`check_blend`, the
 worker's watertight backstop) stay, because they do not depend on knowing why a
 shape is wrong. The patch has not yet been offered upstream; it should be.
+
+`patches/0026` to `0034`: hollowing a part that has a blend across a sharp edge. The
+ball that makes the blend rests on the edge for a while and leaves a crease there, and
+five separate steps took such a part wrong: the crease was recorded as smooth (0026);
+the offset faces were taken in the order of their addresses, so one part built or
+failed from run to run (0027); a crease past the end of a face refused the face
+(0028); a line that ends where two faces turn tangent stopped short of its corner
+(0029); and a blend was pinched at its waist (0030). A sixth was in the question
+whether a point is inside the solid, which one sound part answered wrong (0031). With
+`MakeThickSolidByJoinSharp` crossing every pair of faces that can meet
+(`../opencascade-sys/PARCAD-CHANGES.md`, 0032), 222 of 243 positions of a tube on a
+cylinder or a box hollow to 1 mm through every check ParCAD makes, where 95 did.
+16 have no blend to begin with, one has a blend that is not a valid solid, and the
+last 4 fold over themselves, the blend being tighter than the wall is thick. Two more
+came of trying other bodies: on a cone the offset began beside its seam (0034, 32 of
+32 places where 2 did), and a surface that closes to a point stopped the process now
+and then when several threads read it (0033). 0027 is upstream's pull requests 1718
+and 1600; the others are not yet reported upstream.
+
+`patches/0035`: a union of equal shapes that mirror each other. Two such ellipsoids are
+tangent where they cross, at two points, and four arcs of the crossing meet at each. The
+arcs stopped up to 0.0006 mm short of one another, or one of them was missing, so the
+faces were never cut and an operand was dropped, or both came back whole. The arcs now
+end on the exact point. Where that point is a pole, as for shapes turned about their own
+middle, the walk threw and nothing was cut; and a closed crossing lost the piece between
+two seams that lie close together. Both are walked now. Not yet reported upstream.
+
+`patches/0036` to `0038`: the same part hollowed in less time. A steam top of three
+tubes blended to a bell took 5.9 s, and much of it worked the same patches of its
+B-spline faces out again: once for every row of a grid (0036), once for every step
+along a knot line (0037), and once more while a B-spline was fitted to every line the
+mesher looked at (0038). 0036 and 0037 return the same bits; 0038 reads the exact
+point where it read one within 1e-7. None is reported upstream yet.
+
+`patches/0039` to `0044`: a part built one feature at a time. The same-domain merge
+after every boolean could make a valid solid invalid or leave part of a face out, on
+round faces mostly, and it did not give the same result for the faces around a change
+as for the whole solid. 0039 to 0041 make it exact, which is what lets the wrapper
+merge only what a boolean changed (`../opencascade/PARCAD-CHANGES.md`, "A join costs
+what it touches"). 0042 to 0044 do the same for the question whether a point is inside
+the solid: nothing is prepared for a face that no ray comes to, and a ray is measured
+against a spline edge only where the poles of the edge come near it. None is reported
+upstream yet.
+
+`patches/0045` and `0046`: two wrong answers that came out while the above was compared
+with formulas. The line in which a plane met the inner wall of a bell ran past the tip of
+the wall and was 2 mm off there, so half a bell came out with both halves of its wall. And
+a ray that only touches a wall, or meets two at one place, gave a point the wrong side: a
+boolean picks what to keep by such points, and our own checks ask for them too.
+
+`patches/0047`: two holes of a merged face that touch in a corner stayed one wire where the
+merge began to follow the edges in that corner, and the mesher then left the face empty.
+Merging only what a boolean changed gives the edges in another order, which is how it came up.
+
+`patches/0048`: two upright pins that touch along a line came out as one solid with the second
+inside out, where each stands a little past the other. It came up in random parts, and was so
+before any of the above.
+
+`patches/0049`: a hole that touches the outline of its face in one point left the face without
+triangles, and the part was refused. Most of the random parts the kernel still refused were
+that: a wall tangent to the inside of a ring, or to its flat side.
+
+`patches/0050`: a boolean looked at other faces of a part that had been drawn than of one that
+had not, so an edit in a worker that keeps its parts could end in other bits than a new worker's.

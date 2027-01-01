@@ -1,14 +1,20 @@
 //! What an evaluate_part or edit_part reply is held to, whatever the part.
 //!
-//! A reply over 50,000 characters never reaches the model (docs/GOTCHAS.md,
-//! "A tool reply over 50,000 characters…"), and a part in many bodies passed
-//! that on its own: 31 bodies were 465 pairs in `between_bodies` and an
+//! A reply over 50,000 characters never reaches the model (docs/DEV_GOTCHAS.md,
+//! "A tool reply over 50,000 characters reaches the model as a 2 KB preview"),
+//! and a part in many bodies passed that on its own: 31 bodies were 465 pairs in `between_bodies` and an
 //! 87,631-character reply. So every list that grows with the part is ranked
 //! problems first and cut at a cap, and what was cut is counted beside it, in
 //! `<list>_unlisted`, with the argument that lists it. The window is handed
 //! the whole snapshot; this is only what a model's client is sent.
 
 use serde_json::{json, Map, Value};
+
+mod focus;
+#[cfg(test)]
+mod verdict_tests;
+pub use focus::Focus;
+use focus::group_sizes;
 
 /// The whole reply's text, at most, in characters as a client counts them:
 /// docs/WRITING_FOR_MODELS.md rule 1, which `read_docs` meets at 12,000, and
@@ -72,60 +78,11 @@ const FAILED_CHECKS: usize = 8;
 const MOTIONS: usize = 6;
 const MECHANISM_CHECKS: usize = 6;
 const JOINTS: usize = 8;
+const MOVEMENTS: usize = 8;
 const KNOTS: usize = 64;
 const REGIONS: usize = 16;
 /// Names, nodes or checks an `_unlisted` record spells out.
 const NAMES: usize = 24;
-
-/// What the caller asked to see in full: the `bodies` and `tags` arguments.
-#[derive(Debug, Default, Clone)]
-pub struct Focus {
-    pub bodies: Vec<String>,
-    pub tags: Vec<String>,
-}
-
-impl Focus {
-    pub fn new(bodies: Option<Vec<String>>, tags: Option<Vec<String>>) -> Self {
-        Self { bodies: bodies.unwrap_or_default(), tags: tags.unwrap_or_default() }
-    }
-
-    fn body(&self, name: &str) -> bool {
-        self.bodies.iter().any(|b| b == name)
-    }
-
-    fn tag(&self, name: &str) -> bool {
-        self.tags.iter().any(|t| t == name)
-    }
-
-    /// Refuse a name the part does not have, naming the ones it does, before
-    /// anything is drawn or written: a filter on a misspelt body would list
-    /// nothing and read as a part with nothing to say about it.
-    pub fn check(&self, bodies: &[&str], tags: &[&str]) -> Result<(), String> {
-        if !self.bodies.is_empty() && bodies.is_empty() {
-            return Err("`bodies` names bodies of a part that returns several, `return { base, lid }`; \
-                        this part is one solid, so leave `bodies` out"
-                .to_string());
-        }
-        if let Some(missing) = self.bodies.iter().find(|b| !bodies.contains(&b.as_str())) {
-            return Err(format!("this part has no body named `{missing}`; its bodies are {}", spelled(bodies)));
-        }
-        if let Some(missing) = self.tags.iter().find(|t| !tags.contains(&t.as_str())) {
-            return Err(if tags.is_empty() {
-                format!("this part has no tags, so none is named `{missing}`; leave `tags` out")
-            } else {
-                format!("this part has no tag named `{missing}`; its tags are {}", spelled(tags))
-            });
-        }
-        Ok(())
-    }
-
-    /// [`Focus::check`] against a part's measured snapshot.
-    pub fn check_snapshot(&self, snapshot: &parcad_evaluation::EvaluationSnapshot) -> Result<(), String> {
-        let bodies: Vec<&str> = snapshot.named_bodies.iter().map(|b| b.name.as_str()).collect();
-        let tags: Vec<&str> = snapshot.tags.iter().chain(&snapshot.unlocated_tags).map(String::as_str).collect();
-        self.check(&bodies, &tags)
-    }
-}
 
 /// The order lists give way in when a reply is still over its budget: each
 /// tier's caps start halving that many rounds in, so detail goes first and
@@ -192,6 +149,7 @@ pub fn hold(reply: &mut Value, focus: &Focus) {
             None => None,
         })
         .collect();
+    let focus = &focus.in_bodies(long.get("named_bodies").map_or(&[], Vec::as_slice));
     let trimmed = |rounds: &Rounds| {
         let mut held = whole.clone();
         trim(&mut held, &long, focus, rounds);
@@ -210,8 +168,9 @@ pub fn hold(reply: &mut Value, focus: &Focus) {
             held = trimmed(&rounds);
         }
         for (i, list) in EASED.into_iter().enumerate() {
-            let room = if i < OF_A_VERDICT { REPLY_BUDGET_CHARS } else { EASED_TO_CHARS };
-            for round in [0, rounds.common / 2] {
+            // What fails keeps as many as fit, down to its first: `flagged` with no flag to read is no answer.
+            let (room, tried) = if i < OF_A_VERDICT { (REPLY_BUDGET_CHARS, (0..rounds.common).collect()) } else { (EASED_TO_CHARS, vec![0, rounds.common / 2]) };
+            for round in tried {
                 let mut eased = rounds.clone();
                 eased.eased.push((list, round));
                 let more = trimmed(&eased);
@@ -275,7 +234,18 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
         if references > 0 {
             record.insert("references".into(), json!(references));
         }
-        record.insert("ask".into(), json!(format!("evaluate_part with bodies: {} lists those bodies", example(&names))));
+        // A few groups say what a long part is made of, where the first of its bodies do not.
+        // To a caller who named bodies the ones left out are the answer still owed.
+        let groups = if focus.bodies.is_empty() { group_sizes(long.get("named_bodies").map_or(&[], Vec::as_slice)) } else { Map::new() };
+        let largest = groups.iter().max_by_key(|(_, n)| n.as_u64()).map(|(group, _)| group.clone());
+        if !groups.is_empty() && groups.len() <= NAMES {
+            record.remove("names");
+            record.insert("groups".into(), Value::Object(groups));
+        }
+        record.insert("ask".into(), json!(match largest {
+            Some(group) => format!("evaluate_part with bodies: [\"{group}\"] lists the bodies of that group"),
+            None => format!("evaluate_part with bodies: {} lists those bodies", example(&names)),
+        }));
         record
     });
 
@@ -553,14 +523,26 @@ fn trim(reply: &mut Value, long: &Long, focus: &Focus, rounds: &Rounds) {
         }
     }
 
-    if let Some(mechanism) = top.get_mut("mechanism").and_then(Value::as_object_mut) {
+    held_list(top, "movements", None, cap("mechanism", MOVEMENTS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
+        let names: Vec<&str> = unlisted.iter().map(|m| name(m, "name")).collect();
+        counted(&names, cap("mechanism", NAMES, Tier::Detail))
+    });
+    let hold_joints = |mechanism: &mut Map<String, Value>, knots: usize| {
         held_list(mechanism, "joints", None, cap("mechanism", JOINTS, Tier::Detail), |_| false, |_| (0, 0.0), |unlisted| {
             let names: Vec<&str> = unlisted.iter().map(|j| name(j, "body")).collect();
             counted(&names, cap("mechanism", NAMES, Tier::Detail))
         });
         for joint in mechanism.get_mut("joints").and_then(Value::as_array_mut).into_iter().flatten() {
-            thin_knots(joint, cap("mechanism", KNOTS, Tier::Detail));
+            thin_knots(joint, cap("mechanism", knots, Tier::Detail));
         }
+    };
+    if let Some(mechanism) = top.get_mut("mechanism").and_then(Value::as_object_mut) {
+        hold_joints(mechanism, KNOTS);
+    }
+    if let Some(movements) = top.get_mut("movements").and_then(Value::as_array_mut) {
+        // The movements share the room one mechanism has.
+        let knots = KNOTS / movements.len().max(1);
+        movements.iter_mut().filter_map(Value::as_object_mut).for_each(|movement| hold_joints(movement, knots));
     }
 
     let tier = by_tag(Tier::Detail);
@@ -684,7 +666,7 @@ fn name<'a>(v: &'a Value, key: &str) -> &'a str {
 
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn body(i: usize, reference: bool) -> Value {
@@ -736,7 +718,7 @@ mod tests {
 
     /// A reply with `n` bodies, a third of them references, and every other
     /// list at its worst: the shapes are copied from real replies.
-    fn reply(n: usize) -> Value {
+    pub(super) fn reply(n: usize) -> Value {
         let pairs: Vec<Value> = (0..n).flat_map(|a| (a + 1..n).map(move |b| pair(a, b))).collect();
         let tags: Vec<String> = (0..n * 2).map(|i| format!("feature_number_{i}")).collect();
         let extent = |t: &String| json!({ "tag": t, "bounds_min": [-20.0, -10.0, -5.0], "bounds_max": [20.0, 10.0, 5.0],
@@ -755,6 +737,8 @@ mod tests {
             "named_bodies": (0..n).map(|i| body(i, i % 3 == 2)).collect::<Vec<_>>(),
             "between_bodies": pairs,
             "mechanism": { "drive": [0.0, 1.0], "joints": (0..n).map(|i| json!({ "body": format!("body{i}"), "kind": "slide", "knots": knots })).collect::<Vec<_>>() },
+            "movements": (0..n).map(|i| json!({ "name": format!("key {i}"), "drive": [0.0, 1.0],
+                                                "joints": (0..3).map(|j| json!({ "body": format!("body{i}_{j}"), "kind": "slide", "knots": knots })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
             "tags": tags,
             "tag_extents": tags.iter().map(extent).collect::<Vec<_>>(),
             "unlocated_tags": tags,
@@ -769,7 +753,7 @@ mod tests {
         })
     }
 
-    fn listed(reply: &Value, key: &str) -> usize {
+    pub(super) fn listed(reply: &Value, key: &str) -> usize {
         reply[key].as_array().map_or(0, Vec::len)
     }
 
@@ -794,7 +778,7 @@ mod tests {
     fn many_bodies_alone_are_cut_at_the_stated_caps() {
         let mut whole = reply(31);
         let top = whole.as_object_mut().unwrap();
-        for key in ["checks", "mechanism", "tag_extents", "unlocated_tags", "collisions", "treatments", "views"] {
+        for key in ["checks", "mechanism", "movements", "tag_extents", "unlocated_tags", "collisions", "treatments", "views"] {
             top.remove(key);
         }
         top["tags"] = json!(["shelf", "cleat"]);
@@ -890,33 +874,6 @@ mod tests {
         }
     }
 
-    /// A hundred tags and forty notes decide how far everything is halved; the
-    /// failing checks and the flags of a line each are then all given back.
-    #[test]
-    fn what_a_verdict_rests_on_is_not_cut_for_what_stands_beside_it() {
-        let failed = |i: usize| json!({ "check": format!("clear body{i}↔lid atLeast 0.4"), "measured_mm": 0.1, "why": "a lid that binds is forced and cracks" });
-        let trick = |i: usize| json!({ "kind": "trick", "what": format!("body `key{i}` carries a print trick: .teardropHoles() made 2 faces"), "fix": "f".repeat(260), "body": format!("key{i}") });
-        let flag = |i: usize| json!({ "kind": "pieces", "what": format!("body `body{i}` is 3 separate pieces"), "fix": "a cut ran through it, or two parts share one body", "body": format!("body{i}") });
-        let mut whole = reply(60);
-        for key in ["mechanism", "views", "unlocated_tags"] {
-            whole.as_object_mut().unwrap().remove(key);
-        }
-        whole["checks"]["failed"] = (0..5).map(failed).collect();
-        whole["print_check"]["failed"] = json!([]);
-        whole["print_check"]["flagged"] = (0..6).map(flag).collect();
-        whole["print_check"]["tricks"] = (0..9).map(trick).collect();
-        whole["notes"] = json!({ "source": "from the script, not measured", "values": (0..40).map(|i| json!({ "label": format!("the height of step {i}, mm"), "value": i })).collect::<Vec<_>>() });
-        let mut held = whole.clone();
-        hold(&mut held, &Focus::default());
-        assert!(chars(&held) <= REPLY_BUDGET_CHARS, "{}", chars(&held));
-        assert_eq!((listed(&held["checks"], "failed"), listed(&held["print_check"], "flagged")), (5, 6));
-        assert_eq!((held["print_check"]["flagged"][0]["fix"].as_str(), held["print_check"]["flagged"][1]["fix"].as_str()),
-                   (Some("a cut ran through it, or two parts share one body"), Some(AS_ABOVE)), "a fix is given once");
-        let tricks = &held["print_check"];
-        assert_eq!(listed(tricks, "tricks") + tricks["tricks_unlisted"]["unlisted"].as_u64().unwrap() as usize, 9);
-        assert!(held["notes"]["values_unlisted"]["ask"].as_str().unwrap().contains("read_project"));
-    }
-
     #[test]
     fn a_small_part_is_sent_whole() {
         let whole = json!({
@@ -985,13 +942,13 @@ mod tests {
     fn a_name_the_part_lacks_is_refused_with_the_ones_it_has() {
         let bodies = ["base", "lid", "coin"];
         let tags = ["rim", "slot"];
-        let refused = Focus::new(Some(vec!["shelf".into()]), None).check(&bodies, &tags).unwrap_err();
+        let refused = Focus::new(Some(vec!["shelf".into()]), None).check(&bodies, &[], &tags).unwrap_err();
         assert_eq!(refused, "this part has no body named `shelf`; its bodies are `base`, `lid`, `coin`");
-        let refused = Focus::new(None, Some(vec!["vent".into()])).check(&bodies, &tags).unwrap_err();
+        let refused = Focus::new(None, Some(vec!["vent".into()])).check(&bodies, &[], &tags).unwrap_err();
         assert_eq!(refused, "this part has no tag named `vent`; its tags are `rim`, `slot`");
-        let refused = Focus::new(Some(vec!["lid".into()]), None).check(&[], &tags).unwrap_err();
+        let refused = Focus::new(Some(vec!["lid".into()]), None).check(&[], &[], &tags).unwrap_err();
         assert!(refused.contains("this part is one solid"), "{refused}");
-        assert!(Focus::new(Some(vec!["lid".into()]), Some(vec!["slot".into()])).check(&bodies, &tags).is_ok());
+        assert!(Focus::new(Some(vec!["lid".into()]), Some(vec!["slot".into()])).check(&bodies, &[], &tags).is_ok());
     }
 
     /// Every list the budget holds is one the snapshot has, by the names it
@@ -1024,7 +981,7 @@ mod tests {
             &["print_check", "bodies", "bridges"], &["print_check", "failed", "pieces"], &["print_check", "flagged", "kind"],
             &["tag_extents", "tag"], &["tags"], &["unlocated_tags"], &["anchors", "name"], &["anchors", "body"], &["anchors", "off_surface_mm"], &["holes", "hole"], &["holes", "count"], &["holes", "note"], &["treatments", "node"], &["treatments", "mixed_corners"], &["uneven_finish", "kind"], &["uneven_finish", "what"],
             &["collisions", "feature"], &["collisions", "removed_mm3"], &["checks", "failed", "check"], &["checks", "motions", "verdict"],
-            &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
+            &["checks", "mechanism", "check"], &["mechanism", "joints", "knots"], &["movements", "name"], &["movements", "joints", "knots"], &["views", "regions", "tag"], &["views", "regions", "pixels"],
         ] {
             assert!(!field(&schema, path).is_null(), "EvaluationSnapshot has no {}", path.join("."));
         }
@@ -1131,8 +1088,12 @@ mod tests {
             for bodies in [vec![], vec![one.clone()], vec![one.clone(), two.clone()]] {
                 let exactly = Exactly { nearest: parcad_evaluation::NEAREST_PAIRS, bodies: bodies.clone(), pairs: vec![] };
                 let mut fits: Vec<BodyFit> = exact.iter().zip(&bounds).map(|(fit, at)| BodyFit::bounded(&fit.a, &fit.b, *at)).collect();
-                while let Some(k) = exactly.next(&fits, &reference) {
-                    fits[k] = exact[k].clone();
+                loop {
+                    let sure = exactly.sure(&fits, &reference);
+                    if sure.is_empty() {
+                        break;
+                    }
+                    sure.into_iter().for_each(|k| fits[k] = exact[k].clone());
                 }
                 let focus = Focus::new(Some(bodies.clone()), None);
                 assert_eq!(held(&fits, &focus), held(&exact, &focus), "{n} bodies, {references} references, naming {bodies:?}");

@@ -9,7 +9,15 @@ import type { Subprocess } from "bun";
 
 import { linkOf } from "../src/index";
 
-const PORT = 8790 + Math.floor(Math.random() * 100);
+/** A port the system says is free: one picked at random can belong to another checkout's server, and the tests then talk to that. */
+function freePort(): number {
+  const held = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+  const { port } = held;
+  held.stop(true);
+  return port!;
+}
+
+const PORT = freePort();
 const BASE = `http://127.0.0.1:${PORT}`;
 const ORIGIN = "http://localhost:1420";
 let relay: Subprocess;

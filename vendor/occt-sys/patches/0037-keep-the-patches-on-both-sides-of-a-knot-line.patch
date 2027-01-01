@@ -1,0 +1,60 @@
+Keep the patches of a B-spline surface on both sides of a knot line.
+
+What it changes
+  GeomAdaptor_Surface keeps the coefficients of the one patch, a U span by a V span,
+  it was last asked about. An intersection that walks along a knot line asks for the
+  patches on its two sides in turn, and each was worked out anew every time. The
+  adaptor now keeps the last four, which is as many as meet in a point. A copy of an
+  adaptor starts with none, as before.
+
+Measured
+  36 surfaces, 432000 points, D0, D1 and D2: the same bits. Along a knot line 93 ms
+  went to 55; points scattered over the whole surface take what they took. The part
+  of 0036: hollowing 0.84 s to 0.70, the check that its wall does not cross itself
+  1.3 s to 0.77.
+
+Upstream status: not yet reported.
+
+--- a/src/ModelingData/TKG3d/GeomAdaptor/GeomAdaptor_Surface.cxx
++++ b/src/ModelingData/TKG3d/GeomAdaptor/GeomAdaptor_Surface.cxx
+@@ -1149,6 +1149,20 @@
+     // Create cache for B-spline
+     auto&       aBSplData = std::get<BSplineData>(mySurfaceData);
+     const auto& aBSpl     = aBSplData.Surface;
++    // Move every cache one place back until the patch asked for comes to the front.
++    for (occ::handle<BSplSLib_Cache>& anEarlier : aBSplData.EarlierCaches)
++    {
++      if (aBSplData.Cache.IsNull())
++      {
++        break;
++      }
++      std::swap(aBSplData.Cache, anEarlier);
++      if (!aBSplData.Cache.IsNull() && aBSplData.Cache->IsCacheValid(theU, theV))
++      {
++        return;
++      }
++    }
++    // What is at the front now is the cache longest unused, or none.
+     if (aBSplData.Cache.IsNull())
+     {
+       aBSplData.Cache = new BSplSLib_Cache(aBSpl->UDegree(),
+--- a/src/ModelingData/TKG3d/GeomAdaptor/GeomAdaptor_Surface.hxx
++++ b/src/ModelingData/TKG3d/GeomAdaptor/GeomAdaptor_Surface.hxx
+@@ -33,6 +33,7 @@
+ #include <Standard_NullObject.hxx>
+ #include <NCollection_Array1.hxx>
+ 
++#include <array>
+ #include <variant>
+ 
+ class GeomAdaptor_Curve;
+@@ -97,6 +98,9 @@
+   {
+     occ::handle<Geom_BSplineSurface>           Surface; //!< BSpline surface to prevent downcasts
+     mutable occ::handle<BSplSLib_Cache>        Cache;   //!< Cached data for evaluation
++    //! Caches of the patches asked about before, the latest first. With the current one they
++    //! are as many as the patches that meet in a point.
++    mutable std::array<occ::handle<BSplSLib_Cache>, 3> EarlierCaches;
+     occ::handle<GeomEval_RepSurfaceDesc::Base> EvalRep; //!< Eval representation descriptor
+   };
+ 

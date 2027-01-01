@@ -14,9 +14,10 @@ import { useRef } from "preact/hooks";
 import { accountDoor, type AgentLink as Link, type McpStatus } from "../backend";
 import * as engine from "../engine";
 import * as S from "../state";
+import { count } from "../usage";
 import { Button } from "./components/Button";
 import { Copyable } from "./components/Copyable";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Icon } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
@@ -39,7 +40,7 @@ export function AgentLink() {
         type="button"
         class={
           chip.call
-            ? "flex items-center gap-1.5 px-2 py-1 bg-accent-deep text-ink border border-accent-edge rounded-md text-small cursor-pointer hover:border-accent"
+            ? "flex items-center gap-1.5 px-2 py-1 bg-accent-deep text-ink border border-accent-edge rounded-md text-small whitespace-nowrap cursor-pointer hover:border-accent"
             : `flex items-center gap-1.5 px-1 py-1 font-mono text-small cursor-pointer hover:text-ink ${chip.tone}`
         }
         {...(open.value ? {} : tip({ title: "Your AI, in this tab", text: chip.detail }))}
@@ -49,9 +50,9 @@ export function AgentLink() {
         <span>{chip.text}</span>
       </button>
       {open.value && (
-        <Glass variant="menu" layout="absolute top-full left-0 z-40 mt-1.5 w-[min(420px,92vw)] p-3.5">
+        <Popup from={host} layout="w-[420px] p-3.5">
           <Panel />
-        </Glass>
+        </Popup>
       )}
     </div>
   );
@@ -152,7 +153,14 @@ function Panel() {
 function Offer() {
   return (
     <div class="flex flex-col gap-2">
-      <Button variant="primary" layout="self-start" onClick={() => void engine.openToAgents()}>
+      <Button
+        variant="primary"
+        layout="self-start"
+        onClick={() => {
+          count("agent_link_opened");
+          void engine.openToAgents();
+        }}
+      >
         Create my link
       </Button>
       <p class="m-0 text-tiny leading-[1.5]">

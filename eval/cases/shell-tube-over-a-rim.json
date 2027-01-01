@@ -1,0 +1,31 @@
+{
+  "name": "shell-tube-over-a-rim",
+  "script": "eval/scripts/shell-tube-over-a-rim.js",
+  "why": "A round that rolls over a rim leaves a crease, and its inner side crosses that of the top, which it did not touch before it was moved. Until 2026-12-30 the kernel called the crease smooth and crossed only faces that were neighbours, and the open shell came back wrong or was refused (vendor/occt-sys/patches/0026, and every pair crossed in MakeThickSolidByJoinSharp). No closed form: the wall is measured, and 1 mm everywhere is the check.",
+  "brep": {
+    "size": [
+      58.33,
+      40.0,
+      55.52
+    ],
+    "volume_mm3": 7857.69,
+    "triangles": 9110,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 17,
+    "edges": 72,
+    "curves": 29,
+    "requires": [
+      "selector-v2",
+      "face-selectors",
+      "shell-open-faces"
+    ],
+    "perception": {
+      "thickness": {
+        "min_mm": 1.0,
+        "tolerance_mm": 0.001
+      }
+    }
+  }
+}

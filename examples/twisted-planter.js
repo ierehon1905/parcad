@@ -1,46 +1,42 @@
 // Twisted planter and its drip saucer, printed as two parts.
 //
-// The planter is a six-point star lofted through nine sections, each wider
-// and turned further than the last, so its walls come out as twisted facets.
+// The planter is one smooth surface lofted through 25 six-lobed sections, each
+// wider and turned further than the last, with an even 2 mm wall and a floor.
 // The saucer is a dish of domed bumps in rings of 1, 6, 12 and 18, each eased
 // into the floor with a curvature-continuous blend, which the planter stands on.
 
-const points = 6;
-const height = 90;
-const twist = 60; // degrees, base to rim
-const layers = 8;
-const wall = 3; // inset across the star; the facets' own wall measures 2.0 mm
-const floor = 3;
+const lobes = 6;
+const height = 80;
+const twist = 54; // degrees, base to rim
+const wall = 2; // square to the surface; the floor is as thick
+const levels = 25;
+const pointsPerRing = 144;
 
-// At height z: the star's tip radius, flaring fastest near the base, and its turn.
-const radiusAt = (z) => 34 + 18 * Math.sin((z / height) * (Math.PI / 2));
-const turnAt = (z) => (z / height) * twist;
+// At height z: the mean radius, flaring fastest near the base, and the turn in radians.
+const radiusAt = (z) => 30.5 + 14 * Math.sin((z / height) * (Math.PI / 2));
+const turnAt = (z) => ((z / height) * twist * Math.PI) / 180;
+const lobeDepth = 0.1; // share of the radius a lobe rises above it, and a valley falls below
 
-function star(z, inset) {
-  const outline = Array.from({ length: 2 * points }, (_, i) => {
-    const r = (i % 2 === 0 ? 1 : 0.78) * radiusAt(z) - inset;
-    const angle = ((i * 180) / points + turnAt(z)) * (Math.PI / 180);
-    return [r * Math.cos(angle), r * Math.sin(angle)];
+function ring(z) {
+  return Array.from({ length: pointsPerRing }, (_, i) => {
+    const angle = (2 * Math.PI * i) / pointsPerRing;
+    const r = radiusAt(z) * (1 + lobeDepth * Math.cos(lobes * angle));
+    return [r * Math.cos(angle + turnAt(z)), r * Math.sin(angle + turnAt(z))];
   });
-  return { z, outline };
 }
 
-// Section heights shared by the outside and the cavity, so their facets stay parallel.
-const levels = Array.from({ length: layers + 1 }, (_, i) => (i * height) / layers);
+const sections = Array.from({ length: levels }, (_, level) => {
+  const z = (level * height) / (levels - 1);
+  return { z, outline: [{ fit: ring(z), tolerance: 0.02 }] };
+});
+const pot = loft(sections, { smooth: true, wall: { thickness: wall, bottom: "closed" } });
 
-const outside = loft(levels.map((z) => star(z, 0)));
-const cavity = loft([floor, ...levels.filter((z) => z > floor), height + 1].map((z) => star(z, wall)));
+const drain = cylinder(2.5, 4 * wall);
 
-const drain = cylinder(2.5, 3 * floor);
+const drainSpots = polar(6, 14, { straddle: true }); // between the saucer's first ring of bumps
+const planter = pot.cut(...drainSpots.map(([x, y]) => drain.at(x, y))).tag("planter");
 
-const planter = outside
-  .cut(
-    cavity, // 1 mm past the rim, so the top opens cleanly
-    ...polar(6, 14, { straddle: true }).map(([x, y]) => drain.at(x, y)), // between the saucer's first ring of bumps
-  )
-  .tag("planter");
-
-// Wide enough that the 34 mm star base sits inside with room for runoff.
+// Wide enough that the 33.6 mm base sits inside with room for runoff.
 const saucerRadius = 42;
 const saucerFloor = 2;
 const bumpHeight = 2.4;
@@ -95,7 +91,9 @@ const saucer = dish
   .smooth(easeRadius);
 
 return {
-  planter: planter.at(0, 0, saucerFloor + bumpHeight),
-  saucer,
+  bodies: {
+    planter: planter.at(0, 0, saucerFloor + bumpHeight),
+    saucer,
+  },
   checks: [{ touching: ["planter", "saucer"], why: "the pot stands on the saucer's bumps" }],
 };

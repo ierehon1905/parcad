@@ -21,12 +21,12 @@ import * as engine from "../engine";
 import * as S from "../state";
 import { Button } from "./components/Button";
 import { Copyable } from "./components/Copyable";
-import { Glass } from "./components/Glass";
+import { Popup } from "./components/Popup";
 import { Icon } from "./icons";
 import { tip } from "./tooltip";
 import { useDismiss } from "./use-dismiss";
 
-const ENTRY = "flex items-center gap-1.5 text-small whitespace-nowrap cursor-pointer max-md:py-2.5 max-md:pl-1";
+const ENTRY = "flex min-w-0 items-center gap-1.5 text-small whitespace-nowrap cursor-pointer max-md:py-2.5 max-md:pl-1";
 /** What the entry says about the sign-in, as colour. */
 const TONE = { out: "text-ink-dim hover:text-ink", in: "text-ink-dim hover:text-ink", ended: "text-bad" } as const;
 
@@ -59,7 +59,8 @@ export function Account({ door }: { door: AccountDoor }) {
   const state = ended.value ? "ended" : door.signedIn ? "in" : "out";
   const initial = state === "in" ? email.value?.[0] : undefined;
   return (
-    <div ref={host} class="relative flex flex-none items-center gap-3 pr-1" id="account">
+    // A long address gives way to the row; the words of a way in do not.
+    <div ref={host} class={`relative flex items-center ${state === "in" ? "min-w-7" : "flex-none"}`} id="account">
       <button
         type="button"
         class={`${ENTRY} ${TONE[state]}`}
@@ -77,9 +78,8 @@ export function Account({ door }: { door: AccountDoor }) {
           {state === "in" ? (email.value ?? "Signed in") : state === "ended" ? "Sign in again" : "Sign in"}
         </span>
       </button>
-      <span class="w-px h-[18px] bg-line max-md:hidden" />
       {open.value && state === "in" && (
-        <Glass variant="menu" layout="absolute top-full right-0 z-40 mt-1.5 w-[min(340px,92vw)] p-3">
+        <Popup from={host} align="end" layout="w-[340px] p-3">
           <div class="flex flex-col gap-2.5 text-small text-ink-dim">
             <div class="flex flex-col">
               {email.value && <span class="text-ink [overflow-wrap:anywhere]">{email.value}</span>}
@@ -99,7 +99,7 @@ export function Account({ door }: { door: AccountDoor }) {
               Sign out
             </Button>
           </div>
-        </Glass>
+        </Popup>
       )}
     </div>
   );

@@ -1,10 +1,11 @@
 //! A hosted server's daily totals, and nothing that names anyone: calls by
-//! tool, builds and the seconds they took, failures by kind and by tool and
-//! cause, the kernel's refusals by the op refused, the builds stopped at the
-//! time limit by what they were on, and refusals by limit and by the tool or
-//! route refused. Integers under names from closed sets. No account id,
-//! address, part name or argument reaches this module, which is what the
-//! edge's privacy notice promises (`edge/src/pages.ts`).
+//! tool, builds and the seconds they took, failures by kind, by tool and
+//! cause, and by the mistake behind them, the kernel's refusals by the op
+//! refused, the builds stopped at the time limit by what they were on, and
+//! refusals by limit and by the tool or route refused. Integers under names
+//! from closed sets. No account id, address, part name or argument reaches
+//! this module, which is what the edge's privacy notice promises
+//! (`edge/src/pages.ts`).
 //!
 //! Every account is counted but the ones the operator lists as their own, a
 //! test's or a reviewer's (`service_accounts.rs`). Whether people get on
@@ -29,6 +30,8 @@ pub struct Day {
     pub starts: u32,
     /// MCP calls by tool name; every `/api` request under `/api`.
     pub calls: BTreeMap<String, u64>,
+    /// Those `/api` requests by route, as the router spells it (`POST /api/export/3mf`): what a signed-in window was used for.
+    pub calls_by_route: BTreeMap<String, u64>,
     /// Different accounts that called each MCP tool. A restart forgets who was counted, so its day can count one twice.
     pub people_by_tool: BTreeMap<String, u64>,
     /// Calls answered with an error, by its kind (`mcp::error_data`).
@@ -36,6 +39,19 @@ pub struct Day {
     /// The same calls by tool, then by cause (`mcp::cause_of`): which tool a
     /// model calls wrong, and how.
     pub failed_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
+    /// The same calls where the caller had written something wrong, by the
+    /// mistake (`mistakes::of`): which form of the language a model gets wrong.
+    pub mistakes: BTreeMap<String, u64>,
+    /// Different accounts that made each mistake, counted as `people_by_tool` is.
+    pub people_by_mistake: BTreeMap<String, u64>,
+    /// Different accounts that met each kind of trouble, counted as `people_by_tool` is: a failure's kind, the limit
+    /// that refused them, `near_` and a limit they have nearly used up, or `loop`.
+    pub people_by_trouble: BTreeMap<String, u64>,
+    /// Tool calls by the client they came through ([`client_of`]), then by how they ended ([`Outcome::ended`]).
+    pub ended_by_client: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Times one account asked for the same thing over and over (`limits::loops`), by the tool or
+    /// route, then by client; counted again for each ten minutes it goes on.
+    pub loops: BTreeMap<String, BTreeMap<String, u64>>,
     /// MCP calls the kernel refused, by the op of the node the refusal names
     /// first as the graph spells it; the check behind meshing that refused it
     /// before that op; `no_node_` and the check or phase when it names no node
@@ -53,15 +69,25 @@ pub struct Day {
     /// Builds charged to an account: the ones a cache did not answer.
     pub builds: u64,
     pub build_ms: u64,
+    /// Of `build_ms`, what our own page in a chat spent (`limits::Purse::Page`).
+    pub page_build_ms: u64,
     /// Refused builds that opened with the offer to tell the developer
     /// (`mcp::stuck`); send_feedback's calls say how many were taken up.
     pub stuck_offers: u64,
     /// Saves, edits and exports that went through after the verdicts had refused the account's last one.
     pub written_after_refusal: u64,
+    /// Saves and edits kept with a verdict still to come, which export_part waits for.
+    pub kept_unjudged: u64,
     /// Tool calls by how long each took to answer, admission included, in [`took`]'s bands.
     pub seconds_by_tool: BTreeMap<String, BTreeMap<String, u64>>,
     /// What people did in the chat viewer, by `chat_viewer::TALLIED`'s name, then by the chat it was in.
     pub viewer: BTreeMap<String, BTreeMap<String, u64>>,
+    /// Of `calls`, the ones answered to people who have not signed in (`guests.rs`), by tool. They are in no count of people.
+    pub guest_calls: BTreeMap<String, u64>,
+    /// Calls of theirs answered with the sign-in.
+    pub guest_sign_ins_asked: u64,
+    /// Parts made before signing in that came into an account.
+    pub guest_parts_kept: u64,
 }
 
 impl Day {
@@ -79,6 +105,19 @@ pub enum Outcome {
     Answered,
     Failed { kind: &'static str, cause: &'static str },
     Limited(&'static str),
+}
+
+impl Outcome {
+    /// How a call ended, in one word: `failed` where the kernel or a check refused what it was given, `broke` where
+    /// the server did not manage it.
+    fn ended(self) -> &'static str {
+        match self {
+            Outcome::Answered => "answered",
+            Outcome::Failed { kind: "timeout" | "kernel_crashed" | "out_of_memory" | "other", .. } => "broke",
+            Outcome::Failed { .. } => "failed",
+            Outcome::Limited(_) => "limited",
+        }
+    }
 }
 
 /// What a call asked for, as the totals name it.
@@ -109,6 +148,18 @@ impl<'a> Asked<'a> {
 }
 
 const TODAY: &str = "today.json";
+
+/// The name a client gave when it connected, and its User-Agent.
+pub(crate) fn said_of_itself(context: &rmcp::service::RequestContext<rmcp::RoleServer>) -> (Option<String>, Option<String>) {
+    let named = context.peer.peer_info().map(|info| info.client_info.name.clone());
+    let agent = context
+        .extensions
+        .get::<http::request::Parts>()
+        .and_then(|parts| parts.headers.get(http::header::USER_AGENT))
+        .and_then(|agent| agent.to_str().ok())
+        .map(str::to_string);
+    (named, agent)
+}
 
 /// The AI client a call came through, from the name it gave when it
 /// connected and its User-Agent, as one of a closed set: nothing either
@@ -150,6 +201,13 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
     stats.call(asked, outcome);
     if let Asked::Tool(tool) = asked {
         stats.used_by(tool, &tenant.id, now);
+        if !tenant.id.is_account() && outcome == Outcome::Answered {
+            stats.change(now, |day| *day.guest_calls.entry(tool.to_string()).or_default() += 1);
+        }
+        stats.ended(client, outcome, now);
+    }
+    if let Outcome::Failed { kind: trouble, .. } | Outcome::Limited(trouble) = outcome {
+        stats.troubled(trouble, &tenant.id, now);
     }
     let Asked::Tool("save_project" | "edit_part" | "export_part") = asked else { return };
     match outcome {
@@ -157,6 +215,25 @@ pub fn record(tenant: &crate::tenant::Tenant, asked: Asked<'_>, outcome: Outcome
         Outcome::Answered if tenant.account.door_opened() => stats.change(now, |day| day.written_after_refusal += 1),
         _ => {}
     }
+}
+
+/// Count a limit that refused what our page did by itself, which is in no other total of calls.
+pub fn page_limited(tenant: &crate::tenant::Tenant, limit: &'static str) {
+    if let Some(stats) = &tenant.stats {
+        stats.troubled(limit, &tenant.id, unix_now());
+    }
+}
+
+/// Watch for `tenant` asking for the same thing in circles, before the call is admitted or refused. `call` and
+/// `arguments` are what makes two calls the same; only `asked` and `client` are counted.
+pub fn asked_again(tenant: &crate::tenant::Tenant, asked: Asked<'_>, call: &str, arguments: &[u8], client: &'static str) {
+    let Some(stats) = &tenant.stats else { return };
+    if !tenant.account.loops.goes_round(call, arguments, std::time::Instant::now()) {
+        return;
+    }
+    let now = unix_now();
+    stats.change(now, |day| *day.loops.entry(asked.refused().to_string()).or_default().entry(client.to_string()).or_default() += 1);
+    stats.troubled("loop", &tenant.id, now);
 }
 
 /// Count a tool call's answer time in one of a closed set of bands, when
@@ -171,6 +248,21 @@ pub fn took(tenant: &crate::tenant::Tenant, tool: &str, elapsed: std::time::Dura
         _ => "over_60s",
     };
     stats.change(unix_now(), |day| *day.seconds_by_tool.entry(tool.to_string()).or_default().entry(band.to_string()).or_default() += 1);
+}
+
+/// Count a save or an edit kept before every verdict on it was in, when `tenant`'s server keeps totals.
+pub(crate) fn kept_unjudged(tenant: &crate::tenant::Tenant) {
+    if let Some(stats) = &tenant.stats {
+        stats.change(unix_now(), |day| day.kept_unjudged += 1);
+    }
+}
+
+/// Count a mistake of `tenant`'s, a name from [`crate::mistakes::of`]'s closed
+/// set, when its server keeps totals.
+pub(crate) fn mistaken(tenant: &crate::tenant::Tenant, mistake: &'static str) {
+    if let Some(stats) = &tenant.stats {
+        stats.mistaken_by(mistake, &tenant.id, unix_now());
+    }
 }
 
 /// Count a refusal of the kernel's under `op`, a name from the graph's own
@@ -189,6 +281,13 @@ pub fn viewer_used(tenant: &crate::tenant::Tenant, host: &'static str, counts: &
             *day.viewer.entry(name.to_string()).or_default().entry(host.to_string()).or_default() += count;
         }
     });
+}
+
+/// Count a part made before signing in that came into `account`, when its server keeps totals.
+pub(crate) fn guest_part_kept(account: &crate::tenant::Tenant) {
+    if let Some(stats) = &account.stats {
+        stats.change(unix_now(), |day| day.guest_parts_kept += 1);
+    }
 }
 
 /// Count a refused build that carried the offer to tell the developer, when
@@ -215,24 +314,36 @@ pub struct Stats {
     callers: Mutex<Callers>,
 }
 
-/// Who has called which tool today: held in memory alone, and dropped when the day ends.
+/// Who has called which tool, made which mistake and met which trouble today: held in memory alone, and dropped when the day ends.
 #[derive(Debug, Default)]
 struct Callers {
     day: String,
-    seen: BTreeSet<(String, String)>,
+    seen: BTreeSet<(Did, String, String)>,
+}
+
+/// What an account is counted once a day for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Did {
+    CalledTool,
+    MadeMistake,
+    MetTrouble,
 }
 
 impl Stats {
     /// Carry on with today's totals if `dir` holds them, file an older day
     /// it holds, and count this start.
     pub fn open(dir: &Path) -> Result<Stats, String> {
+        Stats::opened(dir, unix_now())
+    }
+
+    fn opened(dir: &Path, now: u64) -> Result<Stats, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("creating the stats folder {}: {e}", dir.display()))?;
         let stats = Stats {
             dir: dir.to_path_buf(),
             day: Mutex::new(read_today(dir).unwrap_or_default()),
             callers: Mutex::default(),
         };
-        stats.change(unix_now(), |day| day.starts += 1);
+        stats.change(now, |day| day.starts += 1);
         Ok(stats)
     }
 
@@ -241,6 +352,9 @@ impl Stats {
         let tool = asked.counted();
         self.change(unix_now(), |day| {
             *day.calls.entry(tool.to_string()).or_default() += 1;
+            if let Asked::Route(route) = asked {
+                *day.calls_by_route.entry(route.to_string()).or_default() += 1;
+            }
             match outcome {
                 Outcome::Answered => {}
                 Outcome::Failed { kind, cause } => {
@@ -257,6 +371,46 @@ impl Stats {
 
     /// `account` called `tool`: counted the first time that day.
     fn used_by(&self, tool: &str, account: &crate::tenant::TenantId, now: u64) {
+        if self.first_today(Did::CalledTool, tool, account, now) {
+            self.change(now, |day| *day.people_by_tool.entry(tool.to_string()).or_default() += 1);
+        }
+    }
+
+    /// `account` made `mistake`: the call every time, the account the first time that day.
+    fn mistaken_by(&self, mistake: &str, account: &crate::tenant::TenantId, now: u64) {
+        let first = self.first_today(Did::MadeMistake, mistake, account, now);
+        self.change(now, |day| {
+            *day.mistakes.entry(mistake.to_string()).or_default() += 1;
+            if first {
+                *day.people_by_mistake.entry(mistake.to_string()).or_default() += 1;
+            }
+        });
+    }
+
+    /// `account` met `trouble`, a name from [`Day::people_by_trouble`]'s closed set: counted the first time that day.
+    pub(crate) fn troubled(&self, trouble: &str, account: &crate::tenant::TenantId, now: u64) {
+        if self.first_today(Did::MetTrouble, trouble, account, now) {
+            self.change(now, |day| *day.people_by_trouble.entry(trouble.to_string()).or_default() += 1);
+        }
+    }
+
+    /// A tool call through `client` ended.
+    fn ended(&self, client: &'static str, outcome: Outcome, now: u64) {
+        self.change(now, |day| {
+            *day.ended_by_client.entry(client.to_string()).or_default().entry(outcome.ended().to_string()).or_default() += 1;
+        });
+    }
+
+    pub(crate) fn guest_asked_to_sign_in(&self) {
+        self.change(unix_now(), |day| day.guest_sign_ins_asked += 1);
+    }
+
+    /// Whether `account` had not done this yet on `now`'s day. Whoever has none yet is no person to count: each new
+    /// part of theirs would be another.
+    fn first_today(&self, did: Did, name: &str, account: &crate::tenant::TenantId, now: u64) -> bool {
+        if !account.is_account() {
+            return false;
+        }
         let today = date_of(now);
         let mut callers = self.callers.lock().unwrap_or_else(|e| e.into_inner());
         if callers.day != today {
@@ -265,26 +419,32 @@ impl Stats {
                 seen: BTreeSet::new(),
             };
         }
-        if callers.seen.insert((tool.to_string(), account.as_str().to_string())) {
-            self.change(now, |day| *day.people_by_tool.entry(tool.to_string()).or_default() += 1);
-        }
+        callers.seen.insert((did, name.to_string(), account.as_str().to_string()))
     }
 
     /// A build ran and was charged `ms`.
-    pub fn built(&self, ms: u64) {
+    pub fn built(&self, ms: u64, purse: crate::limits::Purse) {
         self.change(unix_now(), |day| {
             day.builds += 1;
             day.build_ms += ms;
+            if purse == crate::limits::Purse::Page {
+                day.page_build_ms += ms;
+            }
         });
     }
 
-    /// Change the totals of `now`'s day, filing the day before first if it
-    /// has ended, and keep the result on disk. A write that fails costs the
-    /// totals, never the call, and is said on stderr.
+    /// Change the totals of `now`'s day as the folder has them, filing the day
+    /// before first if it has ended, and keep the result on disk. A write that
+    /// fails costs the totals, never the call, and is said on stderr.
     fn change(&self, now: u64, change: impl FnOnce(&mut Day)) {
         let mut day = self.day.lock().unwrap_or_else(|e| e.into_inner());
+        let _held = crate::folder_lock::hold(&self.dir);
+        if let Some(kept) = read_today(&self.dir) {
+            *day = kept;
+        }
         let today = date_of(now);
-        if day.day != today {
+        // Never back: another server may have begun the new day while this call waited for the folder.
+        if day.day < today {
             if !day.day.is_empty() {
                 if let Err(e) = file_day(&self.dir, &day) {
                     eprintln!("parcad: filing the totals of {}: {e}", day.day);
@@ -361,20 +521,13 @@ mod tests {
     #[test]
     fn a_day_survives_a_restart_and_is_filed_when_the_next_begins() {
         let dir = fresh("roll");
-        let stats = Stats::open(&dir).unwrap();
-        *stats.day.lock().unwrap() = Day::new(date_of(NOV_10));
-        stats.change(NOV_10, |day| day.starts += 1);
+        let stats = Stats::opened(&dir, NOV_10).unwrap();
         stats.change(NOV_10 + 60, |day| {
             *day.calls.entry("evaluate_part".into()).or_default() += 2;
             day.builds += 1;
         });
 
-        let again = Stats {
-            dir: dir.clone(),
-            day: Mutex::new(read_today(&dir).unwrap()),
-            callers: Mutex::default(),
-        };
-        again.change(NOV_10 + 120, |day| day.starts += 1);
+        let again = Stats::opened(&dir, NOV_10 + 120).unwrap();
         again.change(NOV_11 + 5, |day| day.stuck_offers += 1);
 
         let days = read(&dir).unwrap();
@@ -386,11 +539,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Two servers beside each other, as while one replaces the other, count into one day and lose nothing.
+    #[cfg(unix)]
+    #[test]
+    fn two_servers_count_into_one_day() {
+        let dir = fresh("beside");
+        let servers = [Stats::open(&dir).unwrap(), Stats::open(&dir).unwrap()];
+        std::thread::scope(|scope| {
+            for stats in &servers {
+                scope.spawn(move || (0..200).for_each(|_| stats.call(Asked::Tool("evaluate_part"), Outcome::Answered)));
+            }
+        });
+        let day = read_today(&dir).unwrap();
+        assert_eq!((day.starts, day.calls["evaluate_part"]), (2, 400));
+
+        // One is still at a call that began before midnight; the other has begun the new day.
+        let midnight = (unix_now() / 86_400 + 1) * 86_400;
+        servers[0].change(midnight, |day| day.builds += 1);
+        servers[1].change(midnight - 1, |day| day.builds += 1);
+        let days: Vec<_> = read(&dir).unwrap().into_iter().map(|day| (day.day, day.builds)).collect();
+        assert_eq!(days, [(date_of(midnight - 1), 0), (date_of(midnight), 2)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A mistake counts every time it is made, and its account once a day.
+    #[test]
+    fn a_mistake_counts_each_call_and_each_account_once_a_day() {
+        let dir = fresh("mistakes");
+        let stats = Stats::opened(&dir, NOV_10).unwrap();
+        let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
+        let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
+        for account in [&ann, &ann, &ann, &bob] {
+            stats.mistaken_by("rotate", account, NOV_10);
+        }
+        stats.used_by("rotate", &ann, NOV_10);
+        stats.mistaken_by("rotate", &ann, NOV_11);
+
+        let days = read(&dir).unwrap();
+        let of_day = |day: &str| days.iter().find(|d| d.day == day).unwrap();
+        assert_eq!((of_day("2026-11-10").mistakes["rotate"], of_day("2026-11-10").people_by_mistake["rotate"]), (4, 2), "{days:?}");
+        assert_eq!((of_day("2026-11-11").mistakes["rotate"], of_day("2026-11-11").people_by_mistake["rotate"]), (1, 1), "{days:?}");
+        assert!(!format!("{days:?}").contains("u-ann"), "{days:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// An account counts once a day for each tool, again the next day, and is never written.
     #[test]
     fn a_tool_counts_each_account_once_a_day() {
         let dir = fresh("people");
-        let stats = Stats::open(&dir).unwrap();
+        let stats = Stats::opened(&dir, NOV_10).unwrap();
         let ann = crate::tenant::TenantId::new("u-annannanna").unwrap();
         let bob = crate::tenant::TenantId::new("u-bobbobbobb").unwrap();
         for account in [&ann, &ann, &bob] {
@@ -422,6 +619,15 @@ mod tests {
         assert_eq!(client_of(None, Some("node")), "node");
         assert_eq!(client_of(Some("my-agent leon@example.com"), Some("python-httpx/0.27")), "other");
         assert_eq!(client_of(None, None), "other");
+    }
+
+    /// A call a client made ended one of four ways: what the server did not manage is apart from what it refused.
+    #[test]
+    fn a_call_ends_one_of_four_ways() {
+        let failed = |kind| Outcome::Failed { kind, cause: "x" }.ended();
+        assert_eq!(["script", "invalid_request", "refused", "api"].map(failed), ["failed"; 4]);
+        assert_eq!(["timeout", "kernel_crashed", "out_of_memory", "other"].map(failed), ["broke"; 4]);
+        assert_eq!((Outcome::Answered.ended(), Outcome::Limited("same_call").ended()), ("answered", "limited"));
     }
 
     /// A call's answer time lands in one band of a closed set.
@@ -475,7 +681,8 @@ mod tests {
         stats.call(Asked::Tool("read_docs"), Outcome::Limited("calls_per_minute"));
         stats.call(Asked::Route("GET /api/built/{*name}"), Outcome::Limited("builds_per_minute"));
         stats.call(Asked::Route("GET /api/built/{*name}"), Outcome::Failed { kind: "api", cause: "api" });
-        stats.built(1500);
+        stats.built(1500, crate::limits::Purse::Own);
+        stats.built(500, crate::limits::Purse::Page);
         let day = read_today(&dir).unwrap();
         assert_eq!(day.calls["evaluate_part"], 2);
         assert_eq!(day.calls["read_docs"], 1);
@@ -487,8 +694,9 @@ mod tests {
         assert_eq!(day.limited_by_tool["read_docs"]["calls_per_minute"], 1);
         assert_eq!(day.limited_by_tool["GET /api/built/{*name}"]["builds_per_minute"], 1);
         assert_eq!(day.calls["/api"], 2, "every route is one /api among the calls");
+        assert_eq!(day.calls_by_route, BTreeMap::from([("GET /api/built/{*name}".to_string(), 2)]), "and by route, tools left out");
         assert_eq!(day.failed_by_tool["/api"]["api"], 1);
-        assert_eq!((day.builds, day.build_ms, day.starts), (1, 1500, 1));
+        assert_eq!((day.builds, day.build_ms, day.page_build_ms, day.starts), (2, 2000, 500, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

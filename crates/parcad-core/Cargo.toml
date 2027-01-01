@@ -16,3 +16,5 @@ image = { version = "0.25", default-features = false, features = ["png", "webp"]
 # The 3MF package is a deflated ZIP; both are already in the lockfile, via png.
 flate2 = "1.1"
 crc32fast = "1.5"
+# A mesh is welded through maps of a few hundred thousand points; already in the lockfile, via the window's.
+rustc-hash = "2.1"

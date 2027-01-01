@@ -1,12 +1,11 @@
 //! The openings whose size nothing reads: what "passed" leaves unsaid until
-//! the reply names it. docs/PERCEPTION.md §49.
+//! the reply names it. docs/PERCEPTION.md §54.
 
 use crate::holes::{hole_reports, walls_of, Built};
 use crate::loosest::gaps_of_the_fit;
 use crate::{round_mm, EvaluationSnapshot, SizedHole};
 use parcad_core::checks::{Check, HolesCheck, MATCH_MM};
 use parcad_core::graph::{Doc, Op};
-use parcad_core::mechanism::Linkage;
 use parcad_core::view::Axis;
 use parcad_occt::protocol::{FaceSummary, LoosestGap, OpeningMeasure, WidestGap, FITS_FROM};
 use serde::Serialize;
@@ -51,9 +50,11 @@ impl OpeningsReport {
         let bought = |o: &OpeningMeasure| doc.bodies().is_some_and(|bodies| bodies.iter().any(|b| b.bought.is_some() && Some(&b.name) == o.body.as_ref()));
         let fits: Vec<&OpeningMeasure> =
             openings.iter().filter(|o| (o.through || o.depth_mm >= SHALLOW_MM) && !threaded(doc, o, faces) && !bought(o)).collect();
-        let linkage = doc.mechanism.as_ref().and_then(|mechanism| mechanism.resolve().ok());
+        let names = doc.names();
+        let linkages = doc.linkages().unwrap_or_default();
+        let reads = doc.checks.iter().map(|check| check.pairs_read(&names, &linkages, &doc.checks)).collect();
         let helped = walls_of(doc, faces, &sized.iter().flat_map(|hole| hole.nodes.iter().copied()).collect::<Vec<_>>());
-        let part = Part { doc, faces, openings: &fits, loosest, linkage, helped };
+        let part = Part { doc, faces, openings: &fits, loosest, reads, helped };
         let mut unread: Vec<(&OpeningMeasure, Unread)> = fits.iter().filter_map(|o| Some((*o, part.leaves(o)?))).collect();
         if unread.is_empty() {
             return None;
@@ -184,7 +185,8 @@ struct Part<'a> {
     faces: &'a [FaceSummary],
     openings: &'a [&'a OpeningMeasure],
     loosest: &'a [LoosestGap],
-    linkage: Option<Linkage>,
+    /// The pairs of bodies each check measures against each other, check by check.
+    reads: Vec<Vec<[String; 2]>>,
     /// The faces the hole helpers' own cutters left.
     helped: BTreeSet<usize>,
 }
@@ -194,7 +196,7 @@ impl Part<'_> {
     fn leaves(&self, opening: &OpeningMeasure) -> Option<Unread> {
         let reads = |of: Of| {
             let width = if of == Of::Width { opening.across_mm[0] } else { opening.bar_mm };
-            self.sized(opening, width) || self.doc.checks.iter().any(|check| self.checks(check, opening, of))
+            self.sized(opening, width) || self.doc.checks.iter().zip(&self.reads).any(|(check, pairs)| self.checks(check, pairs, opening, of))
         };
         match reads(Of::Width) {
             false => Some(self.loose_in(opening).map_or(Unread::Size, Unread::Loose)),
@@ -204,7 +206,7 @@ impl Part<'_> {
     }
 
     /// Whether `check` fails when that measure of this opening is another.
-    fn checks(&self, check: &Check, opening: &OpeningMeasure, of: Of) -> bool {
+    fn checks(&self, check: &Check, pairs: &[[String; 2]], opening: &OpeningMeasure, of: Of) -> bool {
         if let Some(holes) = &check.holes {
             let is_the_bar = |size: Option<f64>| size.is_some_and(|size| (size - opening.bar_mm).abs() <= MATCH_MM);
             let read = match of {
@@ -224,11 +226,11 @@ impl Part<'_> {
                 && self.faces.iter().filter(|face| carries(face)).count() == walls(opening, self.faces).filter(|face| carries(face)).count();
         }
         let Some(own) = &opening.body else { return false };
-        let bodies: Vec<&str> = std::iter::once(own.as_str()).chain(opening.holds.iter().map(String::as_str)).collect();
+        let reads = |held: &str| pairs.iter().any(|[a, b]| (a == own && b == held) || (a == held && b == own));
         opening
             .holds
             .iter()
-            .filter(|held| check.reads_pair(own, held, &bodies, self.linkage.as_ref(), &self.doc.checks))
+            .filter(|held| reads(held))
             .any(|held| self.holds_the_widest(check, opening, held))
     }
 

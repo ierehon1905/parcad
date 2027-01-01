@@ -1,0 +1,40 @@
+# The compiled objects of OpenCASCADE that the server's build goes on from when a
+# patch changes (.github/actions/kernel), made here where main has none: before the
+# first patch, after another compiler, and when GitHub has dropped them. From nothing
+# they are 25 minutes, which a release with a patch in it would otherwise wait for.
+name: occt-objects
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: occt-objects
+
+jobs:
+  objects:
+    # hosted.yml's kernel job: the same machine, folder and settings, or cargo names the objects' folder otherwise.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # Fetched, not only asked for: GitHub drops first what was read longest ago.
+      - name: Whether main has them
+        id: kept
+        uses: actions/cache/restore@v4
+        with:
+          path: target/release/build/occt-sys
+          key: occt-objects-x86_64-unknown-linux-gnu-${{ hashFiles('cmake/occt-toolchain.cmake', '.cargo/config.toml', 'vendor/occt-sys/build.rs', 'rust-toolchain.toml') }}-
+          restore-keys: occt-objects-x86_64-unknown-linux-gnu-${{ hashFiles('cmake/occt-toolchain.cmake', '.cargo/config.toml', 'vendor/occt-sys/build.rs', 'rust-toolchain.toml') }}-
+      - uses: ./.github/actions/kept-build
+        if: steps.kept.outputs.cache-matched-key == ''
+        with:
+          name: kernel
+      - uses: ./.github/actions/kernel
+        if: steps.kept.outputs.cache-matched-key == ''
+        with:
+          triple: x86_64-unknown-linux-gnu
+          objects: make

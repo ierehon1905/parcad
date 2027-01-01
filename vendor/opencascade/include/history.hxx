@@ -5,7 +5,6 @@
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
-#include <BRepAlgoAPI_BuilderAlgo.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepFilletAPI_MakeChamfer.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -17,24 +16,20 @@
 // it; this is the NCollection template it named as the replacement.
 #include <NCollection_List.hxx>
 
+#include "local_boolean.hxx"
 #include "rust/cxx.h"
+#include "unify.hxx"
 
 #include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
-#include <BRepTools_History.hxx>
-#include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
-#include <BRepBuilderAPI_MakeFace.hxx>
-#include <BRepTools_ReShape.hxx>
-#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
 #include <ChFi3d_FilletShape.hxx>
 #include <ChFiDS_ErrorStatus.hxx>
 #include <Geom2d_Curve.hxx>
-#include <Geom_Surface.hxx>
 #include <Precision.hxx>
 #include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
@@ -43,51 +38,67 @@
 #include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Face.hxx>
-#include <TopoDS_Iterator.hxx>
-#include <TopoDS_Wire.hxx>
 #include <gp_Pnt2d.hxx>
 
+// A cut, a fuse or a common of `base` and every tool added, with its history.
+//
+// The faces no tool can reach are carried over (local_boolean.hxx), so what one
+// costs is what it changes and not how large the part is. Where that is not a
+// boolean it can do, the kernel's own algorithm does the whole.
 class ParcadBoolean {
  public:
-  // The (base, tool) constructors run the boolean themselves, so building
-  // after them did the whole operation twice; start empty and build once.
-  ParcadBoolean(const TopoDS_Shape& base, std::unique_ptr<BRepAlgoAPI_BooleanOperation> algorithm)
-      : algorithm_(std::move(algorithm)) {
-    arguments_.Append(base);
-  }
+  ParcadBoolean(const TopoDS_Shape& base, BOPAlgo_Operation operation) : base_(base), operation_(operation) {}
 
   // Several tools are one boolean against the group of them: base minus
   // their union for a cut, all of them fused for a fuse. Tools may overlap.
   void add_tool(const TopoDS_Shape& tool) { tools_.Append(tool); }
 
   void build() {
-    algorithm_->SetArguments(arguments_);
-    algorithm_->SetTools(tools_);
-    algorithm_->SetToFillHistory(true);
+    try {
+      local_.reset(new ParcadLocalBoolean(operation_));
+      if (local_->Combine(base_, tools_)) return;
+    } catch (const Standard_Failure&) {
+    }
+    local_.reset();
+    if (operation_ == BOPAlgo_CUT) whole_.reset(new BRepAlgoAPI_Cut());
+    else if (operation_ == BOPAlgo_FUSE) whole_.reset(new BRepAlgoAPI_Fuse());
+    else whole_.reset(new BRepAlgoAPI_Common());
+    NCollection_List<TopoDS_Shape> arguments;
+    arguments.Append(base_);
+    whole_->SetArguments(arguments);
+    whole_->SetTools(tools_);
+    whole_->SetToFillHistory(true);
     // OCCT's global default is serial; the face/face and edge/face loops are
     // written for OSD_Parallel, and matched serial on every part measured.
-    algorithm_->SetRunParallel(true);
-    algorithm_->Build();
+    whole_->SetRunParallel(true);
+    whole_->Build();
   }
 
-  const TopoDS_Shape& result() const { return algorithm_->Shape(); }
+  const TopoDS_Shape& result() const { return local_ ? local_->Shape() : whole_->Shape(); }
 
   std::unique_ptr<std::vector<TopoDS_Shape>> section_edges() const {
-    return shapes(algorithm_->SectionEdges());
+    return shapes(local_ ? local_->SectionEdges() : whole_->SectionEdges());
   }
 
   std::unique_ptr<std::vector<TopoDS_Shape>> modified(const TopoDS_Shape& original) const {
-    return shapes(algorithm_->Modified(original));
+    return shapes(local_ ? local_->Modified(original) : whole_->Modified(original));
   }
 
-  bool is_deleted(const TopoDS_Shape& original) const { return algorithm_->IsDeleted(original); }
+  bool is_deleted(const TopoDS_Shape& original) const {
+    return local_ ? local_->Removed(original) : whole_->IsDeleted(original);
+  }
 
   // The kernel's own errors and warnings, one alert name per line; empty when
   // it raised none. A result is returned either way.
   rust::String alerts() const {
     std::ostringstream out;
-    algorithm_->DumpErrors(out);
-    algorithm_->DumpWarnings(out);
+    if (local_) {
+      local_->DumpErrors(out);
+      local_->DumpWarnings(out);
+    } else {
+      whole_->DumpErrors(out);
+      whole_->DumpWarnings(out);
+    }
     return out.str();
   }
 
@@ -97,22 +108,21 @@ class ParcadBoolean {
         new std::vector<TopoDS_Shape>(shapes.begin(), shapes.end()));
   }
 
-  std::unique_ptr<BRepAlgoAPI_BooleanOperation> algorithm_;
-  NCollection_List<TopoDS_Shape> arguments_, tools_;
+  TopoDS_Shape base_;
+  BOPAlgo_Operation operation_;
+  NCollection_List<TopoDS_Shape> tools_;
+  std::unique_ptr<ParcadLocalBoolean> local_;
+  std::unique_ptr<BRepAlgoAPI_BooleanOperation> whole_;
 };
 
 inline std::unique_ptr<ParcadBoolean> parcad_boolean_with_history(const TopoDS_Shape& base, bool is_cut) {
-  std::unique_ptr<BRepAlgoAPI_BooleanOperation> algorithm;
-  if (is_cut) algorithm.reset(new BRepAlgoAPI_Cut());
-  else algorithm.reset(new BRepAlgoAPI_Fuse());
-  return std::unique_ptr<ParcadBoolean>(new ParcadBoolean(base, std::move(algorithm)));
+  return std::unique_ptr<ParcadBoolean>(new ParcadBoolean(base, is_cut ? BOPAlgo_CUT : BOPAlgo_FUSE));
 }
 
 // What `base` and every tool added have in common, with the same history a
 // cut or a fuse keeps.
 inline std::unique_ptr<ParcadBoolean> parcad_common_with_history(const TopoDS_Shape& base) {
-  return std::unique_ptr<ParcadBoolean>(
-      new ParcadBoolean(base, std::unique_ptr<BRepAlgoAPI_BooleanOperation>(new BRepAlgoAPI_Common())));
+  return std::unique_ptr<ParcadBoolean>(new ParcadBoolean(base, BOPAlgo_COMMON));
 }
 
 inline std::unique_ptr<ParcadBoolean> parcad_cut_with_history(const TopoDS_Shape& base, const TopoDS_Shape& tool) {
@@ -129,19 +139,12 @@ inline std::unique_ptr<ParcadBoolean> parcad_fuse_with_history(const TopoDS_Shap
   return boolean;
 }
 
-// What two shapes share. `BRepAlgoAPI_Common(a, b)` builds in its constructor,
-// on one thread; this is the same operation with the pair loops in parallel,
-// as the cut and the fuse above run.
+// What two shapes share, when nobody asks what became of them.
 inline std::unique_ptr<TopoDS_Shape> parcad_common(const TopoDS_Shape& base, const TopoDS_Shape& tool) {
-  NCollection_List<TopoDS_Shape> arguments, tools;
-  arguments.Append(base);
-  tools.Append(tool);
-  BRepAlgoAPI_Common common;
-  common.SetArguments(arguments);
-  common.SetTools(tools);
-  common.SetRunParallel(true);
-  common.Build();
-  return std::unique_ptr<TopoDS_Shape>(new TopoDS_Shape(common.Shape()));
+  ParcadBoolean common(base, BOPAlgo_COMMON);
+  common.add_tool(tool);
+  common.build();
+  return std::unique_ptr<TopoDS_Shape>(new TopoDS_Shape(common.result()));
 }
 
 // The local-operation API has the same history contract as booleans: it can
@@ -410,120 +413,6 @@ inline std::unique_ptr<ParcadEdgeTreatment> parcad_chamfer_with_history(const To
   return std::unique_ptr<ParcadEdgeTreatment>(new ParcadEdgeTreatment(base, true, false));
 }
 
-// Two face representations BRepMesh cannot triangulate, rewritten without
-// touching geometry, with what became of each face and edge in `history`.
-//
-// - INTERNAL edges: a union of two operands sharing one curved surface (a
-//   sphere and its rotated copy) keeps the copy's seam imprinted on the result
-//   face as an internal wire. It bounds no material, but BRepMesh meshes only
-//   the region it cuts off: 4188.79 mm³ of sphere as a closed 727.70 mm³ piece.
-// - No wires at all: UnifySameDomain welds two halves of a torus into a face
-//   of the whole surface with no boundary, which BRepMesh skips entirely.
-//   Rebuilt with the surface's natural bounds (its seams).
-//
-// Returns `shape` itself when neither occurs. See docs/GOTCHAS.md, "A correct
-// solid can mesh as a closed fragment of itself". Added for parcad.
-inline TopoDS_Shape parcad_tidy_faces(const TopoDS_Shape& shape, BRepTools_History& history) {
-  BRepTools_ReShape reshape;
-  BRep_Builder builder;
-  bool changed = false;
-  for (TopExp_Explorer f(shape, TopAbs_FACE); f.More(); f.Next()) {
-    const TopoDS_Face face = TopoDS::Face(f.Current().Oriented(TopAbs_FORWARD));
-    if (reshape.IsRecorded(face)) {
-      continue;
-    }
-    if (!TopoDS_Iterator(face).More()) {
-      Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
-      double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
-      surface->Bounds(u0, u1, v0, v1);
-      if (Precision::IsInfinite(u0) || Precision::IsInfinite(u1) || Precision::IsInfinite(v0) ||
-          Precision::IsInfinite(v1)) {
-        continue;
-      }
-      BRepBuilderAPI_MakeFace bounded(surface, u0, u1, v0, v1, BRep_Tool::Tolerance(face));
-      if (!bounded.IsDone()) {
-        continue;
-      }
-      reshape.Replace(face, bounded.Face());
-      history.AddModified(face, bounded.Face());
-      changed = true;
-      continue;
-    }
-    bool has_internal = false;
-    for (TopExp_Explorer e(face, TopAbs_EDGE); e.More() && !has_internal; e.Next()) {
-      TopAbs_Orientation o = e.Current().Orientation();
-      has_internal = o == TopAbs_INTERNAL || o == TopAbs_EXTERNAL;
-    }
-    if (!has_internal) {
-      continue;
-    }
-    TopoDS_Face rebuilt = TopoDS::Face(face.EmptyCopied());
-    for (TopoDS_Iterator w(face); w.More(); w.Next()) {
-      if (w.Value().ShapeType() != TopAbs_WIRE) {
-        builder.Add(rebuilt, w.Value());
-        continue;
-      }
-      TopoDS_Wire wire;
-      builder.MakeWire(wire);
-      bool kept = false;
-      for (TopoDS_Iterator e(w.Value()); e.More(); e.Next()) {
-        TopAbs_Orientation o = e.Value().Orientation();
-        if (o == TopAbs_INTERNAL || o == TopAbs_EXTERNAL) {
-          history.Remove(e.Value());
-          continue;
-        }
-        builder.Add(wire, e.Value());
-        kept = true;
-      }
-      if (kept) {
-        wire.Orientation(w.Value().Orientation());
-        wire.Closed(w.Value().Closed());
-        builder.Add(rebuilt, wire);
-      }
-    }
-    reshape.Replace(face, rebuilt);
-    history.AddModified(face, rebuilt);
-    changed = true;
-  }
-  return changed ? reshape.Apply(shape) : shape;
-}
-
-// The same-domain unify pass parcad runs after every boolean, with its
-// history kept. Merging the coplanar faces a fuse leaves behind is what makes
-// a union read as one part, and it is also where a named face used to vanish:
-// the boolean's history stops at the boolean, and the merged face is new.
-// Settings match `Shape::clean` exactly; the pcurve pre-pass is the caller's.
-class ParcadUnify {
- public:
-  explicit ParcadUnify(const TopoDS_Shape& shape) : unify_(shape, true, true, true) {
-    unify_.AllowInternalEdges(false);
-    unify_.SetLinearTolerance(1.0e-4);
-    unify_.SetAngularTolerance(1.0e-4);
-    unify_.Build();
-    BRepTools_History tidied;
-    result_ = parcad_tidy_faces(unify_.Shape(), tidied);
-    unify_.History()->Merge(tidied);
-  }
-
-  const TopoDS_Shape& result() const { return result_; }
-
-  std::unique_ptr<std::vector<TopoDS_Shape>> modified(const TopoDS_Shape& original) const {
-    const NCollection_List<TopoDS_Shape>& list = unify_.History()->Modified(original);
-    return std::unique_ptr<std::vector<TopoDS_Shape>>(new std::vector<TopoDS_Shape>(list.begin(), list.end()));
-  }
-
-  bool is_deleted(const TopoDS_Shape& original) const { return unify_.History()->IsRemoved(original); }
-
- private:
-  ShapeUpgrade_UnifySameDomain unify_;
-  TopoDS_Shape result_;
-};
-
 inline std::unique_ptr<ParcadUnify> parcad_unify_with_history(const TopoDS_Shape& shape) {
   return std::unique_ptr<ParcadUnify>(new ParcadUnify(shape));
-}
-
-inline std::unique_ptr<TopoDS_Shape> parcad_tidy_faces_of(const TopoDS_Shape& shape) {
-  BRepTools_History unused;
-  return std::unique_ptr<TopoDS_Shape>(new TopoDS_Shape(parcad_tidy_faces(shape, unused)));
 }

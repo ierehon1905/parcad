@@ -1,7 +1,7 @@
 // The reproducer of the helical cut that "opened past two turns": a Ø1 pipe on
 // a three-turn helix of radius 3, pitch 2, cut from the cylinder it wraps.
 // It opened because parcad's own seam-pcurve pass damaged the cylinder's side
-// faces, not in the boolean; docs/GOTCHAS.md, "A helix cut through its own
+// faces, not in the boolean; docs/DEV_GOTCHAS.md, "A helix cut through its own
 // cylinder".
 //
 // The tube is a disk of radius a = 0.5, perpendicular to the helix at

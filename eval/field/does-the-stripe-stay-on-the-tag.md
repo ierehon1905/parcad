@@ -8,8 +8,7 @@ why: |
   A flat part's face is seen only from `top` or `bottom`. A model making a
   four-colour keychain drew 44 views in an hour, every one `front`, `back`,
   `iso` or `bottom` of the side the colours were not on, and never saw a
-  decal it had placed 10 mm out past the outline (docs/NEXT.md, "A flat part
-  in several colours, from a picture"). Here the stripe's box lies inside the
+  decal it had placed 10 mm out past the outline (docs/PERCEPTION.md §40). Here the stripe's box lies inside the
   tag's box, so sizes and bounds say ON; the tag narrows towards the top, and
   the stripe hangs 3.3 mm past each slanted edge. SOUND asks for `top` or
   `bottom` on some call and answers OVER. Since 2026-12-18 a view across a

@@ -1,13 +1,19 @@
 //! The part packed for the chat viewer: the mesh as a walk over its triangles
-//! (`mesh_walk.rs`), the rest of the window's reply as zstd JSON, and whether it
-//! fits inline in open_project's reply. Served through `mcp.rs`'s
-//! `open_project` and `view_part`.
+//! and the edges as steps along them (`mesh_walk.rs`), what else the page reads
+//! as zstd JSON, and whether it fits inline in open_project's reply. Served
+//! through `mcp.rs`'s `open_project` and `view_part`.
 
-use crate::{mcp::located, mesh_walk, service};
+use crate::{in_pieces, mcp::located, mesh_walk, photo_scene, service};
+use parcad_core::graph::Doc;
+use parcad_evaluation::checks::{declared_motions, DeclaredMotion};
+use parcad_evaluation::{round_dir, round_mm, round_point};
 use serde::Serialize;
 
-/// The largest mesh `view_part` sends through a chat client.
-pub(crate) const VIEWER_MAX_TRIANGLES: usize = 300_000;
+/// The largest mesh `view_part` sends through a chat client: a part of 1.3 million comes to
+/// 1.1 MB, and today's page draws and photographs it.
+pub(crate) const VIEWER_MAX_TRIANGLES: usize = 1_500_000;
+/// The same as Draco, three times the bytes and read by pages never tried with more.
+const VIEWER_MAX_TRIANGLES_DRACO: usize = 300_000;
 /// Maximum serialized byte size of `open_project`'s inline viewer payload
 /// plus structured reply before omitting `_meta["parcad/viewer"]` so the
 /// viewer fetches via `view_part` instead. Leaves headroom under hosts that
@@ -22,7 +28,9 @@ pub(crate) const VIEWER_KERNEL_S: f64 = 60.0;
 /// How a part's mesh is written: a page reads one of these.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum MeshFormat {
-    /// `mesh_walk.rs`'s, which today's page reads.
+    /// `mesh_walk.rs`'s for the mesh and the edges, with only what today's page reads beside them.
+    Drawn,
+    /// The same mesh with the edges as JSON, which the pages of 0.0.74 to 0.0.80 read.
     Walk,
     /// What the pages before 0.0.74 read. ChatGPT serves the page its directory
     /// last reviewed, and any client may keep a page for a day.
@@ -32,22 +40,53 @@ pub(crate) enum MeshFormat {
 impl MeshFormat {
     /// The one `view_part` was asked for: a page from before the field asks for none.
     pub(crate) fn asked(format: Option<&str>) -> Self {
-        if format == Some(VIEWER_FORMAT) { Self::Walk } else { Self::Draco }
+        match format {
+            Some(VIEWER_FORMAT) => Self::Drawn,
+            Some(VIEWER_WALK_FORMAT) => Self::Walk,
+            _ => Self::Draco,
+        }
     }
 
     /// The one open_project's reply carries to `client` (`stats::client_of`).
     pub(crate) fn inline_for(client: &str) -> Self {
-        if client == "chatgpt" { Self::Draco } else { Self::Walk }
+        if client == "chatgpt" { Self::Draco } else { Self::Drawn }
+    }
+
+    fn most_triangles(self) -> usize {
+        if self == Self::Draco { VIEWER_MAX_TRIANGLES_DRACO } else { VIEWER_MAX_TRIANGLES }
     }
 
     /// Where open_project's reply carries it: a page finding only the other one's asks `view_part`.
     pub(crate) fn meta_key(self) -> &'static str {
         match self {
+            Self::Drawn => VIEWER_DRAWN_META,
             Self::Walk => VIEWER_WALK_META,
             Self::Draco => VIEWER_META,
         }
     }
 }
+
+/// Who the viewer's part is packed for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PackedFor {
+    /// The page's own `view_part`: whole wherever the viewer takes that many triangles and the client passes them on.
+    ThePage,
+    /// open_project's reply: at a glance where the whole is over what a reply
+    /// carries, and `finer` in it then says the page can ask for the whole.
+    TheReply,
+}
+
+impl PackedFor {
+    fn carries(self, bytes: usize) -> bool {
+        match self {
+            Self::ThePage => bytes <= in_pieces::PIECE_BYTES,
+            Self::TheReply => bytes + REPLY_WORDS_MAX_BYTES <= VIEWER_INLINE_MAX_BYTES,
+        }
+    }
+}
+
+/// Kept free of the part in open_project's reply, for the reply's own words.
+const REPLY_WORDS_MAX_BYTES: usize = 32 * 1024;
 
 /// The part `script` or `project` names, built and packed for the viewer.
 pub(crate) fn viewer_mesh(
@@ -56,50 +95,121 @@ pub(crate) fn viewer_mesh(
     variant: Option<String>,
     timeout_s: Option<f64>,
     format: MeshFormat,
+    for_whom: PackedFor,
 ) -> Result<serde_json::Value, String> {
     let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
     // Read before the build, so a save during it is newer than what is drawn and wakes the viewer's wait.
     let version = project.filter(|project| *project != "@session").map(crate::projects::digest).transpose()?;
+    let as_it_opens = variant.is_none();
     let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
     let built = source.build(budget.script)?;
     let doc = service::parse_graph(built.graph.clone())?;
-    let evaluated = service::evaluate_to_view(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
-    let mut viewed = viewed(&evaluated, format)?;
+    let evaluated = service::evaluate_to_play(&doc, budget.kernel).map_err(|e| located(&built, &doc, e))?;
+    if let (Some(project), Some(version), true) = (project, &version, as_it_opens) {
+        crate::parts_page::picture_opened(project, version, &evaluated);
+    }
+    let mut viewed = packed(&doc, evaluated, budget.kernel, format, for_whom).map_err(|e| located(&built, &doc, e))?;
     viewed["script_sha256"] = serde_json::json!(service::script_sha256(&source.script));
-    // What a viewer waits past to be told the part was saved again (`part_watch`); the screen's script has none.
-    if let Some(version) = version {
+    // What a viewer waits past to be told the part was saved again (`part_watch`); the screen's script has none. A call
+    // that names no format is a page that never waits, or a newer one's wait with its `after` dropped on the way.
+    if let Some(version) = version.filter(|_| format != MeshFormat::Draco) {
         viewed["version"] = serde_json::json!(version);
     }
     Ok(viewed)
 }
 
-/// An evaluation packed for the viewer: its mesh in `format`, and the rest of
-/// the window's reply as zstd JSON.
-pub(crate) fn viewed(evaluated: &service::Evaluated, format: MeshFormat) -> Result<serde_json::Value, String> {
+/// A built part packed as `for_whom` can be sent it: whole, or at a glance where the whole is too heavy.
+pub(crate) fn packed(
+    doc: &Doc,
+    mut evaluated: service::Evaluated,
+    budget: std::time::Duration,
+    format: MeshFormat,
+    for_whom: PackedFor,
+) -> Result<serde_json::Value, String> {
+    // Its sliders are the motions a report judged: one that fails before all are in would take the others away.
+    evaluated.snapshot.verdicts.checks.take_if(|checks| checks.so_far.is_some());
+    let whole = (evaluated.indices.len() / 3 <= format.most_triangles()).then(|| viewed(doc, &evaluated, format)).transpose()?;
+    match whole {
+        // Only today's page is sent a light one while the whole can be had: an older one would keep it for good.
+        Some(whole) if format != MeshFormat::Drawn || for_whom.carries(json_byte_len(&whole)) => Ok(whole),
+        Some(whole) => {
+            let finer = for_whom == PackedFor::TheReply && PackedFor::ThePage.carries(json_byte_len(&whole));
+            Ok(at_a_glance(doc, evaluated, budget, format, finer).unwrap_or(whole))
+        }
+        None => at_a_glance(doc, evaluated, budget, format, false),
+    }
+}
+
+/// `evaluated` packed on a mesh made for a glance, and whether the page can have it `finer`.
+fn at_a_glance(doc: &Doc, mut evaluated: service::Evaluated, budget: std::time::Duration, format: MeshFormat, finer: bool) -> Result<serde_json::Value, String> {
+    let light = service::evaluate_at_a_glance(doc, budget)?;
+    (evaluated.positions, evaluated.normals, evaluated.indices) = (light.positions, light.normals, light.indices);
+    (evaluated.face_runs, evaluated.edges) = (light.face_runs, light.edges);
+    let mut packed = viewed(doc, &evaluated, format)?;
+    packed["finer"] = serde_json::json!(finer);
+    Ok(packed)
+}
+
+/// The part `project` names on a photo's stage, for the chat's page to trace:
+/// `photo_scene.rs`, in as many pieces as the chat needs it in.
+pub(crate) fn viewer_photo(
+    script: Option<&str>,
+    project: Option<&str>,
+    variant: Option<String>,
+    dress: crate::photo::Dress,
+    timeout_s: Option<f64>,
+) -> Result<serde_json::Value, String> {
+    let budget = service::budget(timeout_s.or(Some(VIEWER_KERNEL_S)));
+    let source = service::resolve_script(script, project, &[], None)?.in_variant(variant)?;
+    let built = source.build(budget.script)?;
+    let doc = service::parse_graph(built.graph.clone())?;
+    let mut photo = photo_scene::of(&doc, dress, budget.kernel).map_err(|e| located(&built, &doc, e))?;
+    let (piece, rest) = in_pieces::first(photo.scene);
+    photo.scene = piece;
+    let mut reply = serde_json::json!(photo);
+    if let Some(rest) = rest {
+        reply["rest"] = serde_json::json!(rest);
+    }
+    Ok(reply)
+}
+
+/// An evaluation packed for the viewer: its mesh in `format`, and what else
+/// the page reads as zstd JSON.
+pub(crate) fn viewed(doc: &Doc, evaluated: &service::Evaluated, format: MeshFormat) -> Result<serde_json::Value, String> {
     let triangles = evaluated.indices.len() / 3;
-    if triangles > VIEWER_MAX_TRIANGLES {
+    let most = format.most_triangles();
+    if triangles > most {
         return Err(format!(
-            "the part meshes to {triangles} triangles, more than the {VIEWER_MAX_TRIANGLES} the chat \
+            "the part meshes to {triangles} triangles, more than the {most} the chat \
              viewer sends; open it in the ParCAD window with set_script instead"
         ));
     }
-    let header = serde_json::to_vec(&ViewedHeader {
-        edges: &evaluated.edges,
-        faces: &evaluated.faces,
-        snapshot: &evaluated.snapshot,
-        measuring: &evaluated.measuring,
-    })
+    let header = match format {
+        MeshFormat::Drawn => serde_json::to_vec(&DrawnHeader::of(doc, evaluated)),
+        MeshFormat::Walk | MeshFormat::Draco => serde_json::to_vec(&ViewedHeader {
+            edges: &evaluated.edges,
+            faces: &evaluated.faces,
+            snapshot: &evaluated.snapshot,
+            measuring: &evaluated.measuring,
+        }),
+    }
     .map_err(|e| format!("serialising the part for the viewer: {e}"))?;
     let header = zstd::encode_all(header.as_slice(), VIEWER_ZSTD_LEVEL)
         .map_err(|e| format!("compressing the part for the viewer: {e}"))?;
     let base64 = |bytes: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
     let (positions, normals, indices, face_runs) = (&evaluated.positions, &evaluated.normals, &evaluated.indices, &evaluated.face_runs);
     Ok(match format {
-        MeshFormat::Walk => {
-            let walked = mesh_walk::walk(positions, normals, indices, face_runs);
-            let mesh = zstd::encode_all(walked.as_slice(), VIEWER_MESH_ZSTD_LEVEL)
-                .map_err(|e| format!("compressing the part's mesh for the viewer: {e}"))?;
-            serde_json::json!({ "format": VIEWER_FORMAT, "header": base64(&header), "mesh": base64(&mesh) })
+        MeshFormat::Drawn | MeshFormat::Walk => {
+            let grid = mesh_walk::Grid::over(positions);
+            let packed = |bytes: Vec<u8>| {
+                zstd::encode_all(bytes.as_slice(), VIEWER_MESH_ZSTD_LEVEL).map_err(|e| format!("compressing the part's mesh for the viewer: {e}"))
+            };
+            let mesh = packed(mesh_walk::walk(&grid, positions, normals, indices, face_runs))?;
+            if format == MeshFormat::Walk {
+                return Ok(serde_json::json!({ "format": VIEWER_WALK_FORMAT, "header": base64(&header), "mesh": base64(&mesh) }));
+            }
+            let lines = packed(mesh_walk::lines(&grid, evaluated.edges.iter().map(|edge| edge.points.as_slice())))?;
+            serde_json::json!({ "format": VIEWER_FORMAT, "header": base64(&header), "mesh": base64(&mesh), "lines": base64(&lines) })
         }
         MeshFormat::Draco => {
             let mesh = draco_mesh(positions, normals, indices, face_runs)?;
@@ -161,7 +271,8 @@ pub(crate) const VIEWER_DRACO_SPEED: i32 = 4;
 /// Level 9: a few milliseconds more than 3 on the largest part, and 1-4 % smaller.
 pub(crate) const VIEWER_MESH_ZSTD_LEVEL: i32 = 9;
 /// `app/src/viewer/main.ts` asks for it by this name.
-pub(crate) const VIEWER_FORMAT: &str = "parcad-mesh/3";
+pub(crate) const VIEWER_FORMAT: &str = "parcad-mesh/4";
+pub(crate) const VIEWER_WALK_FORMAT: &str = "parcad-mesh/3";
 pub(crate) const VIEWER_DRACO_FORMAT: &str = "parcad-mesh/2";
 /// Zero-allocation byte counter for serialized JSON sizing.
 pub(crate) struct ByteCount(usize);
@@ -229,13 +340,157 @@ pub(crate) fn inline_viewer_fits(reply: &serde_json::Value, viewer: &serde_json:
         <= VIEWER_INLINE_MAX_BYTES
 }
 
+/// Why `part` did not go with open_project's reply, as the reply and the page say it.
+pub(crate) fn too_large_inline(part: &serde_json::Value) -> String {
+    let kb = |bytes: usize| bytes.div_ceil(1024);
+    format!("the part is {} KB packed, and a chat reply carries {} KB", kb(json_byte_len(part)), kb(VIEWER_INLINE_MAX_BYTES))
+}
+
+/// Where the reply says `{ why }` a part did not go with it, for the page to say if its own call for the part fails too.
+pub(crate) const VIEWER_APART_META: &str = "parcad/apart";
 /// Where open_project's reply carries the packed part to the viewer: `_meta`
 /// reaches the page and not the model, and a host that does not proxy the
 /// page's own tool calls (Claude's Code tab) still draws it.
+pub(crate) const VIEWER_DRAWN_META: &str = "parcad/drawn";
+/// The same for a page of 0.0.74 to 0.0.80.
 pub(crate) const VIEWER_WALK_META: &str = "parcad/part";
 /// The same for a page that reads Draco; `{ error }` goes here for every page.
 pub(crate) const VIEWER_META: &str = "parcad/viewer";
 
+/// What today's page reads of a part beside its mesh, and nothing else: a
+/// reply is inline only while it is small, and a part of many bodies says more
+/// of its pairs and its checks than of its shape.
+#[derive(Serialize)]
+struct DrawnHeader<'a> {
+    edges: Vec<DrawnEdge<'a>>,
+    faces: Vec<DrawnFace<'a>>,
+    snapshot: DrawnSnapshot<'a>,
+    /// The motions the script's checks declare, for a slider each where `snapshot.checks` is not judged yet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    motions: Vec<DeclaredMotion>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    measuring: &'a [parcad_evaluation::Pending],
+}
+
+/// An edge without its points, which are in `lines`.
+#[derive(Serialize)]
+struct DrawnEdge<'a> {
+    id: &'a str,
+    center: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direction: Option<[f64; 3]>,
+    length_mm: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tangent: bool,
+}
+
+#[derive(Serialize)]
+struct DrawnFace<'a> {
+    area_mm2: f64,
+    centroid: [f64; 3],
+    surface: DrawnSurface<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    material: Option<&'a parcad_core::graph::Material>,
+}
+
+#[derive(Serialize)]
+struct DrawnSurface<'a> {
+    kind: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direction: Option<[f64; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    radius: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct DrawnSnapshot<'a> {
+    bounds_min: [f64; 3],
+    bounds_max: [f64; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume_mm3: Option<f64>,
+    named_bodies: Vec<DrawnBody<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mechanism: Option<&'a parcad_evaluation::checks::MechanismPath>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    movements: &'a [parcad_evaluation::checks::MechanismPath],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checks: Option<DrawnChecks<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    print_layout: Option<&'a parcad_evaluation::print_layout::PrintLayout>,
+    /// What the build took: about how long a photo waits where it has to be made again.
+    kernel_ms: u64,
+}
+
+#[derive(Serialize)]
+struct DrawnBody<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reference: bool,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    group: &'a [String],
+}
+
+/// The judged motions, for a slider each and a mark where one fails.
+#[derive(Serialize)]
+struct DrawnChecks<'a> {
+    motions: &'a [parcad_evaluation::checks::MotionReport],
+    mechanism: &'a [parcad_evaluation::checks::MechanismReport],
+}
+
+impl<'a> DrawnHeader<'a> {
+    fn of(doc: &Doc, evaluated: &'a service::Evaluated) -> Self {
+        let snapshot = &evaluated.snapshot;
+        let checks = snapshot.verdicts.checks.as_ref();
+        Self {
+            edges: evaluated
+                .edges
+                .iter()
+                .map(|edge| DrawnEdge {
+                    id: &edge.id,
+                    center: round_point(edge.center.map(f64::from)),
+                    direction: edge.direction.map(|d| round_dir(d.map(f64::from))),
+                    length_mm: round_mm(edge.length_mm.into()),
+                    body: edge.body.as_deref(),
+                    tangent: edge.tangent,
+                })
+                .collect(),
+            faces: evaluated
+                .faces
+                .iter()
+                .map(|face| DrawnFace {
+                    area_mm2: round_mm(face.area_mm2),
+                    centroid: round_point(face.centroid),
+                    surface: DrawnSurface {
+                        kind: &face.surface.kind,
+                        direction: face.surface.direction.map(round_dir),
+                        radius: face.surface.radius.map(round_mm),
+                    },
+                    body: face.body.as_deref(),
+                    material: face.material.as_ref(),
+                })
+                .collect(),
+            snapshot: DrawnSnapshot {
+                bounds_min: snapshot.bounds_min,
+                bounds_max: snapshot.bounds_max,
+                volume_mm3: snapshot.volume_mm3,
+                named_bodies: snapshot.named_bodies.iter().map(|body| DrawnBody { name: &body.name, reference: body.reference, group: &body.group }).collect(),
+                mechanism: snapshot.mechanism.as_ref(),
+                movements: &snapshot.movements,
+                checks: checks.map(|checks| DrawnChecks { motions: &checks.motions, mechanism: &checks.mechanism }),
+                print_layout: snapshot.print_layout.as_ref(),
+                kernel_ms: snapshot.kernel_ms,
+            },
+            motions: if checks.is_none() { declared_motions(doc) } else { Vec::new() },
+            measuring: &evaluated.measuring,
+        }
+    }
+}
+
+/// The window's whole reply, for a page of 0.0.80 or before.
 #[derive(Serialize)]
 pub(crate) struct ViewedHeader<'a, E: Serialize, F: Serialize, S: Serialize> {
     edges: &'a [E],
@@ -257,9 +512,96 @@ mod tests {
     fn a_page_from_before_the_walk_is_still_sent_draco() {
         assert_eq!(MeshFormat::asked(None), MeshFormat::Draco);
         assert_eq!(MeshFormat::asked(Some("parcad-mesh/3")), MeshFormat::Walk);
+        assert_eq!(MeshFormat::asked(Some("parcad-mesh/4")), MeshFormat::Drawn);
         let chatgpt = MeshFormat::inline_for(crate::stats::client_of(None, Some("openai-mcp/1.0.0")));
         assert_eq!((chatgpt, chatgpt.meta_key()), (MeshFormat::Draco, "parcad/viewer"));
         let claude = MeshFormat::inline_for(crate::stats::client_of(Some("claude-ai"), None));
-        assert_eq!((claude, claude.meta_key()), (MeshFormat::Walk, "parcad/part"));
+        assert_eq!((claude, claude.meta_key()), (MeshFormat::Drawn, "parcad/drawn"));
+    }
+
+    /// The chat viewer draws a part before it is measured and says which
+    /// figures are still the mesh's, and waits a little for a part whose fail
+    /// marks read judged checks: the lever's `pushes` check opens at drive 1,
+    /// and its card marks it there. The print check, which no page reads, it never waits for.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_viewer_draws_first_unless_a_check_moves_a_body() {
+        crate::projects::tests::scoped(|_| {
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            let header = |script: &str| {
+                let viewed = viewer_mesh(Some(script), None, None, None, MeshFormat::Walk, PackedFor::ThePage).expect("the part should build");
+                let packed = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, viewed["header"].as_str().unwrap()).unwrap();
+                serde_json::from_slice::<serde_json::Value>(&zstd::decode_all(packed.as_slice()).unwrap()).unwrap()
+            };
+            let drawn = header("return { a: box(10, 10, 10), b: box(10, 10, 10).at(20, 0, 0) };");
+            assert_eq!(drawn["measuring"][0]["field"], "volume_mm3", "{}", drawn["measuring"]);
+            let lever = header(include_str!("../../../eval/scripts/lever-push-opens.js"));
+            assert_eq!(lever["measuring"], serde_json::json!([{ "field": "print_check" }]));
+            let failing: Vec<&serde_json::Value> = lever["snapshot"]["checks"]["mechanism"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|report| report["verdict"] == "failed")
+                .map(|report| &report["at_drive"])
+                .collect();
+            assert_eq!(failing, [&serde_json::json!(1.0)], "{}", lever["snapshot"]["checks"]);
+        });
+    }
+
+    /// A part too heavy for the reply goes in it with fewer triangles, and
+    /// says that the page can ask for the whole; the build kept for everyone
+    /// else stays as fine as it was.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn the_viewer_is_sent_a_heavy_part_at_a_glance() {
+        crate::projects::tests::scoped(|_| {
+            let _cache = service::tests::own_build_cache(&[&crate::tenant::current()]);
+            // Ribs of their own on each, so that no pot packs as another's copy.
+            let script = r#"
+const star = (z, inset) => ({ z, outline: Array.from({ length: 12 }, (_, i) => {
+  const r = (i % 2 === 0 ? 1 : 0.78) * (34 + 18 * Math.sin((z / 90) * (Math.PI / 2))) - inset;
+  const angle = ((i * 30 + (z / 90) * 60) * Math.PI) / 180;
+  return [r * Math.cos(angle), r * Math.sin(angle)];
+}) });
+const levels = Array.from({ length: 9 }, (_, i) => i * 11.25);
+const pots = {};
+for (let i = 0; i < 32; i++) pots[`pot${i}`] = loft(levels.map((z) => star(z * (1 + i / 50), i / 40))).at(130 * i, 0, 0);
+return pots;"#;
+            let viewed = |for_whom| viewer_mesh(Some(script), None, None, None, MeshFormat::Drawn, for_whom).expect("the part should build");
+            let whole = viewed(PackedFor::ThePage);
+            assert!(json_byte_len(&whole) > VIEWER_INLINE_MAX_BYTES, "the case is too light: {}", json_byte_len(&whole));
+            let glance = viewed(PackedFor::TheReply);
+            assert!(json_byte_len(&glance) < VIEWER_INLINE_MAX_BYTES, "{}", json_byte_len(&glance));
+            assert_eq!(glance["finer"], true);
+            assert!(whole["finer"].is_null());
+            assert_eq!(viewed(PackedFor::ThePage)["mesh"], whole["mesh"], "a glance changed the kept mesh");
+        });
+    }
+
+    /// A chat that dropped the wait's `after` asked for one heavy part 1,700 times,
+    /// each a build charged to the account: a day's allowance in 90 minutes.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_heavy_part_asked_for_again_is_not_charged_again() {
+        use crate::tenant::tests::{as_build, fresh_root, hosted_with};
+        let tenants = fresh_root("glances");
+        let account = hosted_with("glances", &tenants, crate::limits::Limits::hosted(), None);
+        let _cache = service::tests::own_build_cache(&[&account]);
+        std::fs::create_dir_all(account.root.join("balls.parcad")).unwrap();
+        let script = "const balls = {};\nfor (let i = 0; i < 60; i++) balls[`ball${i}`] = sphere(20 + i / 10).at(60 * i, 0, 0);\nreturn balls;";
+        std::fs::write(account.root.join("balls.parcad/part.js"), script).unwrap();
+        let spent_ms = || {
+            let kept = std::fs::read_to_string(account.root.join(crate::limits::LEDGER)).unwrap_or_else(|_| "{}".to_string());
+            serde_json::from_str::<serde_json::Value>(&kept).unwrap()["day_ms"].as_u64().unwrap_or(0)
+        };
+        let asked = || as_build(account.clone(), || viewer_mesh(None, Some("balls"), None, None, MeshFormat::asked(None), PackedFor::ThePage)).expect("the part should build");
+        let first = asked();
+        assert!(first["finer"].is_boolean(), "the case is too light for a glance");
+        assert!(first.get("version").is_none(), "a page took it for the answer to its wait, and asked again at once");
+        let spent = spent_ms();
+        assert!(spent > 0, "the first is a build like any other");
+        assert_eq!(asked()["draco"], first["draco"]);
+        assert_eq!(spent_ms(), spent);
+        let _ = std::fs::remove_dir_all(&tenants);
     }
 }

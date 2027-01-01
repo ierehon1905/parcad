@@ -11,38 +11,46 @@
  */
 
 import { App, type McpUiDisplayMode } from "@modelcontextprotocol/ext-apps";
-import { decompress } from "fzstd";
+import { effect, signal } from "@preact/signals";
+import { h, render } from "preact";
 
 import "../style.css";
 import { slidersOf, travelPoses } from "../motion";
-import type { EvaluationSnapshot, FaceSummary, Pending } from "../state";
-import { bodySpans, VIEWS, Viewport, type EdgeCurve, type FaceMaterial } from "../viewport";
-import { frameResized, mountControls, setDisplayMode, showPart } from "./controls";
+import { VIEWS, Viewport } from "../viewport";
+import type { ProjectEntry, ProjectPart } from "../projects";
+import { OutOfFocus } from "../ui/components/OutOfFocus";
+import { EN, measured, said, words as spoken, type Said, type Words } from "../words";
+import { startClock, stopClock } from "./build-clock";
+import type { Drawn } from "./card-drawing";
+import { frameResized, hidePart, mountControls, narrow, type PhotoWaits, setDisplayMode, showPart, toList } from "./controls";
 import { heard, markOn, mountMarks } from "./marks";
-import { readMesh } from "./mesh";
+import { MESH_FORMAT, unpacked } from "./packed";
+import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
+import type { DressOffer } from "../ui/photo-dress";
+import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
+import { Refused, whole } from "./pieces";
+import { lastTold, serverSays, shareThrough, sharePart, type Told } from "./share";
+import { ofThisPage } from "./sight";
+import { askThrough, guest } from "./sign-in";
+import { askedFor, wordsOf } from "./speaking";
+import { pause, Wait, type Waited } from "./wait";
 import { count, reportWith } from "./tally";
-
-/** The mesh this page reads, by `viewer_pack.rs`'s name for it. */
-const MESH_FORMAT = "parcad-mesh/3";
-
-/** What `view_part` packs beside the mesh: the window's reply, less its arrays. */
-interface ViewedHeader {
-  edges: EdgeCurve[];
-  /** By kernel face number; `body` names the face's body in a part of several. */
-  faces?: (FaceSummary & { material?: FaceMaterial })[];
-  snapshot: EvaluationSnapshot;
-  /** What the snapshot does not say yet: a part drawn before it was measured has only its mesh's volume. */
-  measuring?: Pending[];
-}
 
 const status = document.getElementById("status")!;
 const loading = document.getElementById("loading")!;
 const loadingText = document.getElementById("loading-text")!;
 const spinner = document.getElementById("spinner")!;
+const arriving = document.getElementById("arriving")!;
 // The window's own scene, so a part in a chat looks as it does in ParCAD.
 const viewport = new Viewport(document.getElementById("viewport")!, {}, true);
 // Handle for poking at the scene from the console, as the window has.
 (window as unknown as Record<string, unknown>).__viewport = viewport;
+/** Whether a hand has turned the part since it was drawn: one part looked at is one count, however long the look. */
+let turned = false;
+viewport.onTurned(() => {
+  if (!turned) count("turned");
+  turned = true;
+});
 /** What `view_part` builds from: the project opened, or a script when the reply carried one. */
 type Source = { project: string } | { script: string };
 /** The part as open_project's `_meta` and `view_part` both carry it, or why it did not build. */
@@ -50,10 +58,13 @@ interface Packed {
   format?: string;
   header?: string;
   mesh?: string;
+  lines?: string;
   script_sha256?: string;
   /** The saved project's digest when it was built; a project drawn with one is watched for the next save. */
   version?: string;
-  error?: string;
+  /** Said of a part drawn at a glance: whether `view_part` has the finer mesh. */
+  finer?: boolean;
+  error?: Said;
 }
 /** open_project's reply, as much of it as this page reads. */
 interface Opened {
@@ -62,36 +73,55 @@ interface Opened {
   viewers?: unknown;
 }
 let shown: string | undefined;
+/** The version of the part on screen, or its script's digest where nothing saved it: the same for its light and its whole mesh. */
+let drawnAs: string | undefined;
+/** What the part on screen was built from, for a photo of it. */
+let drawnFrom: Source | undefined;
+/** The longest any build of the part on screen took: what one from nothing may take again. */
+let longestBuildMs: number | undefined;
 /** The project `open_project` was called with, for a result that arrives without its structured half. */
 let requested: string | undefined;
+/** Why the part did not come with the reply, in the server's words. */
+let apart: string | undefined;
 /** The part this card is for, as the reply or the call named it. */
 let named: string | undefined;
 
-function bytesOf(base64: string): Uint8Array {
-  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-}
+/** What the line under the part and the overlay say, kept as what was meant: the chat may name its language after the first of it. */
+const line = signal<Said>("");
+const overlay = signal<Said>("");
+effect(() => void (status.textContent = said(line.value, spoken.value)));
+effect(() => void (loadingText.textContent = said(overlay.value, spoken.value)));
 
-function say(message: string, bad = false) {
-  status.textContent = message;
+function say(message: Said, bad = false) {
+  line.value = message;
   status.dataset.bad = String(bad);
 }
 
+/** Stand the part's picture in for it until it is drawn; none leaves the spinner and its words. */
+function pictured(url: string | undefined) {
+  loading.dataset.pictured = String(url !== undefined);
+  render(url === undefined ? null : h(OutOfFocus, { url }), arriving);
+}
+
 /** The overlay over the view: a stage while working, the reason when it failed. */
-function progress(message: string) {
+function progress(message: Said) {
   loading.hidden = false;
   spinner.hidden = false;
-  loadingText.textContent = message;
+  overlay.value = message;
   loadingText.dataset.bad = "false";
   say("");
 }
 
-function fail(message: string) {
+/** Say why there is no part to see. `again` is a redraw of one already drawn, which is no view that failed to open. */
+function fail(message: Said, again = false) {
+  pictured(undefined);
   loading.hidden = false;
   spinner.hidden = true;
-  loadingText.textContent = message;
+  overlay.value = message;
   loadingText.dataset.bad = "true";
   say(message, true);
-  tell(`did not draw ${partName()}: ${message}`);
+  if (!again) count("not_drawn");
+  tell(`did not draw ${partName()}: ${said(message, EN)}`);
 }
 
 function partName() {
@@ -117,16 +147,17 @@ let markPicture: string | undefined;
 /** A host keeps only the latest context, so what was drawn and what is marked go together. */
 function sendContext() {
   if (!app.getHostCapabilities()?.updateModelContext) return;
-  const text = `ParCAD's viewer beside the open_project call ${drawnWords}${markWords ? ` ${markWords}` : ""}`;
+  const text = `${hasListing() ? "ParCAD's My parts page" : "ParCAD's viewer beside the open_project call"} ${drawnWords}${markWords ? ` ${markWords}` : ""}`;
   const picture = markPicture ? [{ type: "image" as const, data: markPicture.slice(markPicture.indexOf(",") + 1), mimeType: "image/png" }] : [];
   app.updateModelContext({ content: [{ type: "text", text }, ...picture] }).catch(() => {});
 }
 
 /** The overlay with no part behind it and nothing wrong with the part. */
-function note(message: string) {
+function note(message: Said) {
+  pictured(undefined);
   loading.hidden = false;
   spinner.hidden = true;
-  loadingText.textContent = message;
+  overlay.value = message;
   loadingText.dataset.bad = "false";
   say("");
 }
@@ -134,213 +165,251 @@ function note(message: string) {
 /** Said when the chat would not pass the page's request for the part on to the server. */
 function notPassed(reply: Opened | undefined) {
   const onScreen = Array.isArray(reply?.viewers) && reply.viewers.length > 0;
-  note(onScreen ? "This chat did not pass the part to its viewer. It is open in ParCAD." : "This chat did not pass the part to its viewer.");
-  tell(`did not draw ${partName()}: the chat passed it neither the part nor the viewer's request for it.`);
+  const why = apart ? `${sentence(apart)} ` : "";
+  note(({ notPassed, openInApp }) => `${why}${notPassed}${onScreen ? ` ${openInApp}` : ""}`);
+  tell(`did not draw ${partName()}: ${apart ? `${apart}, and ` : ""}the chat passed it neither the part nor the viewer's request for it.`);
 }
+
+const sentence = (words: string) => `${words[0]!.toUpperCase()}${words.slice(1)}.`;
+
+/** The most a part's build is waited for: past the server's own limit, so that its reason arrives and not the SDK's minute. */
+const BUILD_WAIT_MS = 180_000;
 
 /** The part from the server, for a reply that arrived without it. */
 async function fetchPart(source: Source, reply: Opened | undefined, quietly = false): Promise<Packed | undefined> {
+  const asked = shown;
+  let arrived = () => {};
   // Redrawing quietly, a call that fails leaves the part on screen as it was.
   const lost = () => {
     if (!quietly) notPassed(reply);
     return undefined;
   };
   if (!app.getHostCapabilities()?.serverTools) return lost();
-  if (!quietly) progress("Building the part…");
+  if (!quietly) {
+    progress(({ building }) => building);
+    arrived = startClock((seconds) => {
+      if (shown !== asked) return;
+      const waited: Said = ({ buildingFor }) => buildingFor(seconds);
+      // Under the picture where there is one: nothing is said over it.
+      if (loading.dataset.pictured === "true") say(waited);
+      else overlay.value = waited;
+    });
+    tell(`is still building ${partName()}, and shows no part yet.`);
+  }
   let result;
   try {
-    result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: MESH_FORMAT } });
+    result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: MESH_FORMAT } }, { timeout: BUILD_WAIT_MS });
   } catch {
     return lost();
+  } finally {
+    arrived();
   }
   if (result.isError) {
     // parcad's own refusals carry `parcad/refusal` or `parcad/limit`; a host that would not forward the call writes neither.
     if (!result._meta?.["parcad/refusal"] && !result._meta?.["parcad/limit"]) return lost();
     const text = result.content.find((block) => block.type === "text");
-    return { error: text && "text" in text ? text.text : "The part did not build." };
+    return { error: text && "text" in text ? text.text : ({ notBuilt }) => notBuilt };
   }
-  return result.structuredContent as Packed | undefined;
+  // Some chats answer the call and leave its content out.
+  return (result.structuredContent as Packed | undefined) ?? lost();
 }
 
+/** Why a part is drawn: opened; the same project after a save; or the finer mesh of one shown at a glance. */
+type Why = "opened" | "saved" | "finer";
+
 /**
- * Draw a part. `again` is the same project redrawn after a save: the view,
- * the section and what is hidden stay as the person left them. Says whether
- * the part was drawn, refused with its reason shown, or never arrived.
+ * Draw a part. After a save, or with its finer mesh, the view, the section
+ * and what is hidden stay as the person left them. Says whether the part was
+ * drawn, refused with its reason shown, or never arrived.
  */
-async function show(key: string, load: () => Promise<Packed | undefined>, project?: string, again = false): Promise<"drawn" | "refused" | "lost"> {
+async function show(key: string, load: () => Promise<Packed | undefined>, project?: string, why: Why = "opened"): Promise<"drawn" | "refused" | "lost"> {
   if (key === shown) return "lost";
+  const again = why !== "opened";
+  const before = shown;
   shown = key;
   const reply = await load();
   if (key !== shown) return "lost";
+  // A finer mesh that does not come leaves the light one, which is the same part.
+  if (why === "finer" && (!reply || reply.error !== undefined)) {
+    shown = before;
+    return "lost";
+  }
   if (!reply) {
     shown = undefined;
     return "lost";
   }
   if (reply.error !== undefined) {
-    fail(reply.error);
+    fail(reply.error, again);
     return "refused";
   }
-  if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh) {
-    fail(`The server sent a part this viewer cannot read (${reply?.format ?? "no format"}); update ParCAD.`);
+  if (reply.format !== MESH_FORMAT || !reply.header || !reply.mesh || !reply.lines) {
+    fail(({ unreadable }) => unreadable(reply.format ?? "no format"), again);
     return "refused";
   }
   if (!again) {
-    progress("Unpacking the mesh…");
+    progress(({ unpacking }) => unpacking);
     // Decoding does not yield, so give the message a frame to paint first.
     await new Promise((resolve) => requestAnimationFrame(resolve));
+    if (key !== shown) return "lost";
   }
-  const header = JSON.parse(new TextDecoder().decode(decompress(bytesOf(reply.header)))) as ViewedHeader;
+  const { header, geometry, bounds } = unpacked({ header: reply.header, mesh: reply.mesh, lines: reply.lines });
   const snapshot = header.snapshot;
+  longestBuildMs = Math.max(again ? (longestBuildMs ?? 0) : 0, snapshot.kernel_ms ?? 0);
   const named = snapshot.named_bodies ?? [];
-  const bodyOfFace = (header.faces ?? []).map((face) => named.findIndex((body) => body.name === face.body));
-  const mesh = readMesh(decompress(bytesOf(reply.mesh)), (face) => bodyOfFace[face] ?? -1);
-  const v = ([x, y, z]: [number, number, number]) => ({ x, y, z });
-  const bounds = { min: v(snapshot.bounds_min), max: v(snapshot.bounds_max) };
-  const motions = slidersOf(snapshot);
-  const shownBodies = named.map((body) => ({ name: body.name, reference: body.reference === true }));
-  viewport.setGeometry(
-    {
-      ...mesh,
-      edges: header.edges,
-      faceMaterials: header.faces?.map((face) => face.material),
-      bodies: bodySpans(mesh.faceRuns, (face) => named[bodyOfFace[face] ?? -1]?.name),
-    },
-    bounds,
-  );
+  const motions = slidersOf(snapshot, header.motions);
+  const shownBodies = named.map((body) => ({
+    name: body.name,
+    reference: body.reference === true,
+    group: body.group,
+  }));
+  viewport.setGeometry(geometry, bounds);
   viewport.setTravel(travelPoses(motions));
   if (!again) viewport.look(VIEWS.threeQuarter, false);
-  showPart(shownBodies, motions, snapshot.print_layout, bounds, again);
-  markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
-  count(again ? "redrawn_live" : "drawn");
+  showPart(openedName(), shownBodies, motions, snapshot.print_layout, bounds, again);
+  const same = drawnAs;
+  drawnAs = reply.version ?? reply.script_sha256;
+  // The finer mesh has the same faces under the same numbers: what was marked on the light one stands.
+  if (why !== "finer" || drawnAs !== same) markOn(openedName(), header.faces, Math.hypot(...snapshot.bounds_max.map((hi, i) => hi - snapshot.bounds_min[i]!)));
+  if (why !== "finer") {
+    count(again ? "redrawn_live" : "drawn");
+    // The project it was drawn from, and none for a script: only a saved part has a link.
+    sharePart(drawnFrom && "project" in drawnFrom ? drawnFrom.project : undefined);
+  }
+  if (!again) turned = false;
   if (!again && document.body.dataset.fill === "true") count("drawn_beside");
-  const size = snapshot.bounds_max.map((hi, i) => (hi - snapshot.bounds_min[i]).toFixed(1)).join(" × ");
-  const measured = !header.measuring?.some((pending) => pending.field === "volume_mm3");
-  const volume = snapshot.volume_mm3 == null || !measured ? "" : ` · ${snapshot.volume_mm3.toFixed(1)} mm³`;
+  const unmeasured = header.measuring?.some((pending) => pending.field === "volume_mm3");
+  const volume = unmeasured ? undefined : snapshot.volume_mm3;
+  const sizes = (language: Words, whole = true) => {
+    const size = snapshot.bounds_max.map((hi, i) => measured(hi - snapshot.bounds_min[i]!, 1, language)).join(" × ");
+    return `${size} ${language.mm}${volume == null || !whole ? "" : ` · ${measured(volume, 1, language)} ${language.mm3}`}`;
+  };
   loading.hidden = true;
-  say(`${size} mm${volume}`);
-  tell(again ? `redrew ${partName()} after it was saved again, as the user now sees it: ${size} mm${volume}.` : `drew ${partName()} for the user: ${size} mm${volume}.`);
-  if (project && reply.version) watch(project, reply.version);
+  pictured(undefined);
+  const finer = reply.finer === true && drawnFrom !== undefined && app.getHostCapabilities()?.serverTools !== undefined;
+  const title = hasListing() && partTitle ? `${partTitle} · ` : "";
+  // On a phone the volume would leave no room to say that a tap marks a spot.
+  const words = (language: Words) => `${title}${sizes(language, !narrow.value)}`;
+  say((language) => {
+    if (reply.finer === undefined) return words(language);
+    return `${words(language)} · ${finer ? language.addingDetail : language.simplified}`;
+  });
+  tell(why === "saved" ? `redrew ${partName()} after it was saved again, as the user now sees it: ${sizes(EN)}.` : `drew ${partName()} for the user: ${sizes(EN)}.`);
+  if (finer) void sharpen(drawnFrom!, key, project, reply, words);
+  else if (project && reply.version) void wait.on(project, reply.version);
   return "drawn";
 }
 
-/** A failed wait is asked again after this long, each time longer up to the most: a server restarting or a laptop waking comes back. */
-const WAIT_RETRY_MS = 2_000;
-const WAIT_RETRY_MOST_MS = 30_000;
-/** Given up after this many in a row where none was ever answered: a chat that refuses the call refuses it every time. */
-const WAIT_GIVE_UP = 4;
-/** A wait answered "unchanged" sooner than this came from a host with no clock to wait on: ask again only after it. */
-const WAIT_FLOOR_MS = 1_500;
-let watching = 0;
-/** Whether this chat has ever passed a wait on and brought its answer back. */
-let waitAnswered = false;
-
-/**
- * Whether the page is where a person can see it: a side pane slid shut or a
- * chat tab in the background leaves the page alive but out of sight, and a
- * view out of sight must not be the one a change is left to.
- */
-const sight = new EventTarget();
-let laidOut = true;
-let inView = true;
-function lookAgain() {
-  const now = laidOut && document.visibilityState === "visible";
-  if (now === inView) return;
-  inView = now;
-  sight.dispatchEvent(new Event("change"));
-}
-new IntersectionObserver(([entry]) => {
-  laidOut = !!entry && entry.isIntersecting && entry.intersectionRect.width > 0;
-  lookAgain();
-}).observe(document.body);
-document.addEventListener("visibilitychange", lookAgain);
-
-/** Settles once the page is in sight, at once if it is. */
-function inSight(): Promise<void> {
-  if (inView) return Promise.resolve();
-  return new Promise((resolve) => {
-    const back = () => {
-      if (!inView) return;
-      sight.removeEventListener("change", back);
-      resolve();
-    };
-    sight.addEventListener("change", back);
+/** The whole mesh of a part shown at a glance, swapped in under the same view; then the part is watched. */
+async function sharpen(source: Source, key: string, project: string | undefined, light: Packed, words: (language: Words) => string) {
+  const sharper = `${key}+finer`;
+  const outcome = await show(sharper, () => fetchPart(source, undefined, true), project, "finer").catch(() => {
+    if (shown === sharper) shown = key;
+    return "lost" as const;
   });
+  if (outcome === "drawn" || shown !== key) return;
+  say((language) => `${words(language)} · ${language.simplified}`);
+  if (project && light.version) void wait.on(project, light.version);
 }
 
-let letGo = () => {};
-let ahead: Promise<unknown> = Promise.resolve();
-/**
- * Make a call without queueing behind the wait: a chat that relays a page's
- * calls one at a time would hold it until the wait ends. The wait is let go,
- * and asked again once this call has answered.
- */
-function aheadOfTheWait<T>(call: () => Promise<T>): Promise<T> {
-  letGo();
-  const answer = call();
-  ahead = answer.catch(() => undefined);
-  return answer;
-}
+const sight = ofThisPage();
+const wait = new Wait(sight, {
+  async ask(project, version, signal) {
+    if (!app.getHostCapabilities()?.serverTools) return undefined;
+    const answer = await app.callServerTool({ name: "watch_part", arguments: { project, after: version, known: lastTold() } }, { signal }).catch(() => undefined);
+    const reply = answer?.structuredContent as Partial<Waited> | undefined;
+    const whole = !answer?.isError && typeof reply?.changed === "boolean" && typeof reply.version === "string";
+    return whole ? (reply as Waited) : undefined;
+  },
+  heard: serverSays,
+  redraw(project, version) {
+    const source = { project };
+    return show(`${JSON.stringify(source)}@${version}`, () => fetchPart(source, undefined, true), project, "saved").catch((e: unknown) => {
+      fail(e instanceof Error ? e.message : String(e), true);
+      return "refused" as const;
+    });
+  },
+});
 
-/**
- * Keep the drawn project live: ask the server to answer once it is saved
- * again, which it does the moment the save lands, and redraw in place. The
- * wait is let go while the page is out of sight, so the server can tell the
- * model nobody is looking, and asked again on coming back, which catches up at
- * once on a save made meanwhile. One wait at a time, and none once another
- * part is shown.
- */
-async function watch(project: string, version: string) {
-  const run = ++watching;
-  let failed = 0;
-  const pauseAfterFailure = () => {
-    failed += 1;
-    return pause(Math.min(WAIT_RETRY_MS * 2 ** (failed - 1), WAIT_RETRY_MOST_MS));
+/** The scenes this page has, newest last: one photographed again after a look at the model is not fetched again. */
+const photos = new Map<string, Promise<PackedPhoto>>();
+const PHOTOS_KEPT = 3;
+
+/** A piece is made already and only has to be brought: one not here by then was lost. */
+const PIECE_WAIT_MS = 30_000;
+
+function photoOf(source: Source, dress: Dress, says: (share: number) => void): Promise<PackedPhoto> {
+  const key = `${drawnAs}|${JSON.stringify(dress)}`;
+  const kept = photos.get(key);
+  if (kept) return kept;
+  const send = async (what: Record<string, unknown>, timeout: number) => {
+    const result = await app.callServerTool({ name: "view_part", arguments: { ...source, format: PHOTO_FORMAT, ...what } }, { timeout });
+    const text = result.content.find((block) => block.type === "text");
+    if (!result.isError) return result.structuredContent;
+    const said = text && "text" in text ? text.text : "the server gave no reason.";
+    throw result._meta?.["parcad/refusal"] || result._meta?.["parcad/limit"] ? new Refused(said) : new Error(said);
   };
-  while (run === watching && (waitAnswered || failed < WAIT_GIVE_UP) && app.getHostCapabilities()?.serverTools) {
-    await inSight();
-    await ahead;
-    if (run !== watching) return;
-    const leave = new AbortController();
-    letGo = () => leave.abort();
-    const gone = () => {
-      if (!inView) leave.abort();
-    };
-    sight.addEventListener("change", gone);
-    const asked = Date.now();
-    const answer = await app
-      .callServerTool({ name: "view_part", arguments: { project, after: version } }, { signal: leave.signal })
-      .catch(() => undefined);
-    sight.removeEventListener("change", gone);
-    if (run !== watching) return;
-    if (leave.signal.aborted) continue;
-    const reply = answer?.structuredContent as { changed?: boolean; version?: string } | undefined;
-    if (!answer || answer.isError || typeof reply?.version !== "string") {
-      await pauseAfterFailure();
-      continue;
-    }
-    waitAnswered = true;
-    if (reply.changed) {
-      const source = { project };
-      const outcome = await show(`${JSON.stringify(source)}@${reply.version}`, () => fetchPart(source, undefined, true), project, true).catch((e: unknown) => {
-        fail(e instanceof Error ? e.message : String(e));
-        return "refused" as const;
-      });
-      // Drawn, the part is watched by a wait of its own. A save that does not build is waited past: the next one may.
-      if (run !== watching) return;
-      if (outcome === "refused") version = reply.version;
-      if (outcome === "lost") {
-        await pauseAfterFailure();
-      }
-      continue;
-    }
-    failed = 0;
-    const quick = Date.now() - asked;
-    if (quick < WAIT_FLOOR_MS) await pause(WAIT_FLOOR_MS - quick);
-  }
+  const asked = wait.ahead(() =>
+    whole({
+      async first() {
+        const photo = (await send({ photo: dress }, BUILD_WAIT_MS)) as PackedPhoto | undefined;
+        if (photo?.format !== PHOTO_FORMAT) throw new Refused("this ParCAD takes no photo in a chat; update it.");
+        return photo;
+      },
+      async piece(of, at) {
+        const sent = (await send({ piece: { of, at } }, PIECE_WAIT_MS)) as { piece?: string } | undefined;
+        if (sent?.piece === undefined) throw new Error("the chat brought an empty answer.");
+        return sent.piece;
+      },
+      inSight: () => sight.inSight(),
+      pause,
+      says,
+    }),
+  );
+  photos.set(key, asked);
+  asked.catch(() => photos.delete(key));
+  if (photos.size > PHOTOS_KEPT) photos.delete(photos.keys().next().value!);
+  return asked;
 }
 
-function pause(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function photograph(canvas: HTMLCanvasElement, says: (what: Said | PhotoWaits | undefined) => void, offers: (what: DressOffer) => void): Photographer {
+  let asked = 0;
+  let following: Following | undefined;
+  async function take(dress: Dress) {
+    const mine = ++asked;
+    says({ photo: mine, buildMs: longestBuildMs });
+    try {
+      const gpu = await card();
+      if (!gpu) throw new Error("this page has no graphics card to draw on.");
+      if (!drawnFrom) throw new Error("there is no part yet.");
+      const photo = await photoOf(drawnFrom, dress, (share) => {
+        if (mine === asked && share < 1) says(({ photoLoading }) => photoLoading(Math.round(100 * share)));
+      });
+      if (mine !== asked) return;
+      offers(photo.offers);
+      // The photo before stays on screen until this one's first picture.
+      if (following) following.wear(photo);
+      else {
+        following = follow(gpu, photo, viewport, canvas, {
+          inSight: () => sight.inSight(),
+          failed(why) {
+            following = undefined;
+            says(({ noPhoto }) => noPhoto(why));
+          },
+        });
+      }
+      says(undefined);
+      (window as unknown as Record<string, unknown>).__photo = following;
+    } catch (err) {
+      if (mine === asked) says(({ noPhoto, photoAgain }) => `${noPhoto(err instanceof Error ? err.message : String(err))} ${photoAgain}`);
+    }
+  }
+  return {
+    take: (dress) => void take(dress),
+    stop() {
+      asked++;
+      following?.stop();
+    },
+  };
 }
 
 const SUPPORTED_DISPLAY_MODES: McpUiDisplayMode[] = ["inline", "fullscreen"];
@@ -349,6 +418,86 @@ function isDisplayMode(value: unknown): value is McpUiDisplayMode {
 }
 const app = new App({ name: "ParCAD viewer", version: __PARCAD_VERSION__ }, { availableDisplayModes: SUPPORTED_DISPLAY_MODES });
 let modeRequestSeq = 0;
+
+/** The list as `my_parts` and `parts_page` carry it, by `parts_page.rs`. */
+const PARTS_META = "parcad/parts";
+interface Listed {
+  tree?: ProjectEntry[];
+  guest?: boolean;
+}
+/** The part the assistant opened. A person who has not signed in is found by it, so every call for the list names it. */
+let ofTheChat: string | undefined;
+/** How soon a guest's list is read again: the page has no wait while it shows the list. */
+const LIST_AGAIN_MS = 15_000;
+let listShown = 0;
+/** The title of the part opened from the list, for the line under it. */
+let partTitle: string | undefined;
+
+/** The list in place of the part: nothing is built, and no save is waited for, until one is opened. */
+function showParts() {
+  shown = undefined;
+  wait.stop();
+  stopClock();
+  drawing.resume();
+  hidePart();
+  markOn("", undefined, 0);
+  document.body.dataset.page = "parts";
+  tell("shows the user the list of their saved parts; no part is open in it.");
+  void readUntilSignedIn();
+}
+
+async function readParts(): Promise<Listed | undefined> {
+  const answer = await wait.ahead(() => app.callServerTool({ name: "parts_page", arguments: { link: ofTheChat, list: true } })).catch(() => undefined);
+  return answer?.isError ? undefined : (answer?.structuredContent as Listed | undefined);
+}
+
+/** A guest who signs in meanwhile finds their own list in place of this one. */
+async function readUntilSignedIn() {
+  const run = ++listShown;
+  while (guest.value) {
+    await pause(LIST_AGAIN_MS);
+    await sight.inSight();
+    if (run !== listShown || document.body.dataset.page !== "parts") return;
+    const now = await readParts();
+    if (now?.tree && !now.guest) showListing(now.tree);
+  }
+}
+
+function openPart(part: ProjectPart) {
+  named = part.path;
+  partTitle = part.title;
+  drawing.hold();
+  pictured(pictureOf(part));
+  document.body.dataset.page = "part";
+  toList.value = () => {
+    count("back_to_parts");
+    showParts();
+    // The part may have been saved meanwhile, and has its picture now.
+    void readParts().then((now) => now?.tree && showListing(now.tree, now.guest));
+  };
+  const source = { project: part.path };
+  drawnFrom = source;
+  show(JSON.stringify(source), () => fetchPart(source, undefined), part.path).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
+}
+
+/** The list from a part the assistant opened: read first, so a chat that does not pass it on keeps the part. */
+async function listFromPart() {
+  const listed = await readParts();
+  if (!listed?.tree) return say(({ listNotPassed }) => listNotPassed);
+  count("back_to_parts");
+  await openList(listed);
+}
+
+async function openList(listed: Listed | undefined) {
+  if (!listed?.tree) progress(({ readingParts }) => readingParts);
+  const { tree, guest } = listed?.tree ? listed : ((await readParts()) ?? {});
+  await speaking;
+  if (!tree) return note(({ listNotPassed }) => listNotPassed);
+  loading.hidden = true;
+  showListing(tree, guest);
+  showParts();
+  count("parts_listed");
+}
 /** Our tokens the chat's own colours stand in for, on the strips around the part; the part and its glass keep ours. */
 const HOST_COLOURS: [ours: string, theirs: string][] = [
   ["--color-bg", "--color-background-primary"],
@@ -357,6 +506,7 @@ const HOST_COLOURS: [ours: string, theirs: string][] = [
   ["--color-ink", "--color-text-primary"],
   ["--color-ink-dim", "--color-text-secondary"],
   ["--color-line", "--color-border-primary"],
+  ["--color-well", "--color-background-secondary"],
 ];
 /** Wear the chat's colours where the card meets the chat, so it reads as part of the page around it. */
 function wearHostColours() {
@@ -378,6 +528,18 @@ function syncDisplayMode(bumpSeq = true) {
   const current = isDisplayMode(ctx?.displayMode) ? ctx.displayMode : undefined;
   const available = ctx?.availableDisplayModes?.filter(isDisplayMode);
   setDisplayMode(current, available, heightFixed(ctx?.containerDimensions, available));
+  coverBottom(coveredBottom(ctx));
+}
+/** How far up from the bottom ChatGPT's own message field lies over the page. */
+function coveredBottom(context: object | undefined): number {
+  const rects = (context as Record<string, unknown> | undefined)?.["openai/occludingRects"];
+  if (!Array.isArray(rects)) return 0;
+  const tops = rects.flatMap((rect: { top?: unknown; y?: unknown }) => {
+    const top = Number(rect?.top ?? rect?.y);
+    // One over the upper half is the chat's title, which nothing of ours is under.
+    return top > innerHeight / 2 ? [innerHeight - top] : [];
+  });
+  return Math.max(0, ...tops);
 }
 let pageHeight = 0;
 // A host that says nothing of its frame and has nowhere to expand it to (Antigravity's pane beside the chat) has sized it itself.
@@ -392,7 +554,7 @@ addEventListener("resize", () => {
   syncDisplayMode(false);
   frameResized();
 });
-mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, (mode) => {
+function requestMode(mode: McpUiDisplayMode) {
   count(mode === "inline" ? "back_to_chat" : "expanded");
   const seq = ++modeRequestSeq;
   app
@@ -405,8 +567,50 @@ mountControls(viewport, document.getElementById("on-view")!, document.getElement
     .catch((err: unknown) => {
       console.warn("ParCAD viewer display-mode request failed:", err);
     });
+}
+mountParts(document.getElementById("parts")!, {
+  open: openPart,
+  pictures: async (paths) => {
+    const answer = await app.callServerTool({ name: "parts_page", arguments: { pictures: paths, link: ofTheChat } });
+    const { pictures } = (answer.structuredContent ?? {}) as { pictures?: Record<string, string> };
+    if (answer.isError || !pictures) throw new Error("no pictures came");
+    return pictures;
+  },
+  draw: async (paths, signal) => {
+    const answer = await app.callServerTool({ name: "view_part", arguments: { draw: paths } }, { signal, timeout: BUILD_WAIT_MS });
+    if (answer.isError || !answer.structuredContent) throw new Error("no pictures came");
+    return answer.structuredContent as Drawn;
+  },
+  inSight: () => sight.inSight(),
+  send: () =>
+    app.getHostCapabilities()?.message
+      ? async (text) => !(await app.sendMessage({ role: "user", content: [{ type: "text", text }] })).isError
+      : undefined,
+  resize: requestMode,
 });
+askThrough(async (text) => {
+  if (!app.getHostCapabilities()?.message) return false;
+  return !(await app.sendMessage({ role: "user", content: [{ type: "text", text }] })).isError;
+});
+shareThrough({
+  async read(project) {
+    if (!app.getHostCapabilities()?.serverTools) return undefined;
+    const answer = await wait.ahead(() => app.callServerTool({ name: "parts_page", arguments: { link: project } }));
+    if (answer.isError) throw undefined;
+    return answer.structuredContent as Told | undefined;
+  },
+  async change(project, stop) {
+    const answer = await wait.ahead(() => app.callServerTool({ name: "share_part", arguments: { project, ...(stop && { stop }) } }, { timeout: BUILD_WAIT_MS })).catch(() => undefined);
+    const reply = answer?.structuredContent as { url?: string; open?: boolean } | undefined;
+    if (answer && !answer.isError && reply?.url) return { url: reply.url, open: reply.open === true, changed_since: false };
+    const text = answer?.content?.find((block) => block.type === "text");
+    // The server's own words where it refused, and the page's where the chat did.
+    throw answer?._meta?.["parcad/refusal"] || answer?._meta?.["parcad/limit"] ? new Error(text && "text" in text ? text.text : "") : undefined;
+  },
+});
+mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, requestMode, photograph);
 app.addEventListener("hostcontextchanged", (params) => {
+  void learnWords();
   syncDisplayMode(params.displayMode !== undefined);
 });
 app.addEventListener("toolinput", (input) => {
@@ -416,15 +620,24 @@ app.addEventListener("toolinput", (input) => {
 app.addEventListener("toolresult", (result) => {
   if (result.isError) {
     const text = result.content?.find((block) => block.type === "text");
-    fail(text && "text" in text ? text.text : "The part did not open.");
+    fail(text && "text" in text ? text.text : ({ notOpened }) => notOpened);
     return;
   }
-  const reply = (result.structuredContent ?? replyText(result.content)) as Opened | undefined;
+  const reply = (result.structuredContent ?? replyText(result.content)) as (Opened & { recent?: unknown }) | undefined;
+  const listed = result._meta?.[PARTS_META] as Listed | undefined;
+  if (listed || Array.isArray(reply?.recent)) {
+    void openList(listed);
+    return;
+  }
   named = typeof reply?.name === "string" ? reply.name : requested;
+  ofTheChat = named;
+  apart = (result._meta?.["parcad/apart"] as { why?: string } | undefined)?.why;
+  if (app.getHostCapabilities()?.serverTools) toList.value = () => void listFromPart();
   // "parcad/viewer" is also where a page from before this format finds its mesh.
   const other = result._meta?.["parcad/viewer"] as Packed | undefined;
-  const packed = (result._meta?.["parcad/part"] as Packed | undefined) ?? (other?.error !== undefined ? other : undefined);
+  const packed = (result._meta?.["parcad/drawn"] as Packed | undefined) ?? (other?.error !== undefined ? other : undefined);
   if (packed) {
+    drawnFrom = named === undefined ? undefined : { project: named };
     show(`mesh:${packed.script_sha256 ?? packed.error}`, async () => packed, named).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
     return;
   }
@@ -432,13 +645,13 @@ app.addEventListener("toolresult", (result) => {
   // it names is what the server builds from otherwise. A chat reloaded from
   // history may deliver the result without either (claude-ai-mcp #1158); the
   // project the call asked for is then what to build.
-  const source: Source | undefined =
+  const source: Source | undefined = drawnFrom =
     typeof reply?.script === "string" ? { script: reply.script }
     : typeof reply?.name === "string" ? { project: reply.name }
     : requested !== undefined ? { project: requested }
     : undefined;
   if (!source) {
-    fail("The server sent neither a project name nor a script with the part; update ParCAD.");
+    fail(({ unnamed }) => unnamed);
     return;
   }
   show(JSON.stringify(source), () => fetchPart(source, reply), "project" in source ? source.project : undefined).catch((e: unknown) => fail(e instanceof Error ? e.message : String(e)));
@@ -466,17 +679,42 @@ mountMarks(viewport, document.getElementById("viewport")!.parentElement!, async 
   // A picture of the marks only where the chat takes pictures and can ask the host for one: the words carry the ids either way.
   if (!picture || !named || !app.getHostCapabilities()?.updateModelContext?.image || !app.getHostCapabilities()?.serverTools) return;
   const asked = { project: named, marks: { ...picture } };
-  const drawn = await aheadOfTheWait(() => app.callServerTool({ name: "view_part", arguments: asked })).catch(() => undefined);
+  const drawn = await wait.ahead(() => app.callServerTool({ name: "view_part", arguments: asked })).catch(() => undefined);
   const image = drawn?.content?.find((block) => block.type === "image");
   if (turn !== told || !image || !("data" in image)) return;
   markPicture = `data:image/png;base64,${image.data}`;
   sendContext();
 });
-progress("Waiting for the part…");
+
+/** The page says nothing until it knows in which language, or this long: English that turns into another is a blink. */
+const QUIET_MS = 1500;
+let speakUp = () => {};
+const speaking = new Promise<void>((resolve) => (speakUp = resolve));
+void speaking.then(() => (document.body.dataset.quiet = "false"));
+setTimeout(speakUp, QUIET_MS);
+/** The languages the words on screen were asked for: the chat tells of itself again at every change of its frame. */
+let learntFor: string | undefined;
+/** Ask the server for the page's words in the person's language; they are put in place whenever they come. */
+async function learnWords() {
+  const named = [app.getHostContext()?.locale, (window as { openai?: { locale?: unknown } }).openai?.locale];
+  const locales = named.filter((locale) => typeof locale === "string");
+  const asked = askedFor({ name: app.getHostVersion()?.name, locales }, navigator.languages);
+  const learning = asked.join();
+  if (learning === learntFor) return;
+  learntFor = learning;
+  const ask = asked.length > 0 && app.getHostCapabilities()?.serverTools;
+  const answer = ask ? await app.callServerTool({ name: "parts_page", arguments: { words: asked } }).catch(() => undefined) : undefined;
+  if (learning !== learntFor) return;
+  const { language, words } = (answer?.structuredContent ?? {}) as { language?: string; words?: unknown };
+  spoken.value = language ? wordsOf(language, words) : EN;
+  document.documentElement.lang = language ?? "en";
+}
+progress(({ waiting }) => waiting);
 app
   .connect()
   .then(() => {
     heard.value = app.getHostCapabilities()?.updateModelContext !== undefined;
+    void learnWords().then(speakUp);
     syncDisplayMode(true);
     const theme = app.getHostContext()?.theme;
     if (theme) count(theme === "light" ? "theme_light" : "theme_dark");
@@ -484,4 +722,7 @@ app
       reportWith((counts) => app.callServerTool({ name: "view_part", arguments: { tally: { host: app.getHostVersion()?.name, counts } } }));
     }
   })
-  .catch((e: unknown) => fail(`Could not reach the chat client: ${e}`));
+  .catch((e: unknown) => {
+    speakUp();
+    fail(({ noChat }) => noChat(String(e)));
+  });

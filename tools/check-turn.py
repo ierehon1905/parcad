@@ -38,10 +38,13 @@ HELD = "PARCAD_CHECK_TURN"
 MAX_RUN = float(os.environ.get("PARCAD_CHECK_MAX_MIN", "60")) * 60
 # The toolchain is part of what passed, but not everything a machine holds is.
 PASS_LASTS = 7 * 24 * 3600
-# What `taskpolicy -c utility` caps a process at; a normal one shows 31. See docs/GOTCHAS.md.
+# What `taskpolicy -c utility` caps a process at; a normal one shows 31. See docs/DEV_GOTCHAS.md.
 UTILITY_PRIORITY = 20
 LOOK_EVERY = 0.5
 SAY_EVERY = 60
+COPY = "parcad-content."
+# How long a copy whose maker left no lock file is taken to be still in the making.
+COPY_LASTS = 3600
 
 # Read by the fast pass only when edited: see fast_rust_lane in tools/check.sh.
 SERVED = ["app/src/dsl.ts", "app/src/dsl", "docs/DSL_GAPS.md", "docs/GOTCHAS.md", "docs/OP_ROADMAP.md", "docs/styles/field-instrument.md"]
@@ -86,13 +89,47 @@ def kind_of(mode):
     return mode
 
 
+def leave_when_told():
+    """Ends this process by an exception, so what it holds is cleared, where a signal would skip that."""
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda number, _: sys.exit(128 + number))
+
+
+@contextmanager
+def copy_of_new_files():
+    """A folder for what git would add, gigabytes in a checkout with untracked videos.
+
+    Its owner keeps a file in it locked, so one left by a killed check is known at once and cleared here.
+    """
+    for left in Path(tempfile.gettempdir()).glob(f"{COPY}*"):
+        try:
+            with open(left / "owner") as owner:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            try:
+                if time.time() - left.stat().st_mtime < COPY_LASTS:
+                    continue
+            except OSError:
+                continue  # its owner cleared it first
+        except OSError:
+            continue  # in use, or not ours to read
+        shutil.rmtree(left, ignore_errors=True)
+    scratch = Path(tempfile.mkdtemp(prefix=COPY))
+    try:
+        with open(scratch / "owner", "w") as owner:
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            yield scratch
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
 def content():
     """A name for every file git would add, and for the tools that read them; None if it cannot be told."""
-    with tempfile.TemporaryDirectory(prefix="parcad-content.") as scratch:
-        try:
-            index = Path(scratch) / "index"
+    try:
+        with copy_of_new_files() as scratch:
+            index = scratch / "index"
             shutil.copyfile(output_of("git", "rev-parse", "--path-format=absolute", "--git-path", "index"), index)
-            objects = Path(scratch) / "objects"
+            objects = scratch / "objects"
             objects.mkdir()
             aside = {
                 **os.environ,
@@ -105,8 +142,8 @@ def content():
             # OpenCASCADE's own .gitignore hides a new source from git, so its cache key speaks for it.
             kernel = output_of("tools/occt-cache.sh", "--key") if Path("tools/occt-cache.sh").exists() else ""
             tools = [kernel, output_of("rustc", "-V"), output_of("bun", "--version"), str(shutil.which("cargo-nextest"))]
-        except (OSError, subprocess.CalledProcessError):
-            return None
+    except (OSError, subprocess.CalledProcessError):
+        return None
     switches = [f"{name}={os.environ.get(name, '')}" for name in ("PARCAD_NO_NEXTEST", "PARCAD_OCCT_PREBUILT", "RUSTFLAGS", "EMSDK")]
     return hashlib.sha256("\n".join([tree, *tools, *switches]).encode()).hexdigest()[:32]
 
@@ -264,11 +301,14 @@ def run(command):
         except subprocess.TimeoutExpired:
             child.kill()
         return 124
+    finally:
+        leave_when_told()
     return code if code >= 0 else 128 - code
 
 
 def main():
     mode, command = sys.argv[1], sys.argv[2:]
+    leave_when_told()
     if held_back():
         say(
             "started under `taskpolicy`, where the corpus takes 7 times as long. One check runs at a time and leaves"

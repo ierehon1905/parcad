@@ -1,0 +1,74 @@
+{
+  "name": "blind-holes-from-both-ends",
+  "script": "eval/scripts/blind-holes-from-both-ends.js",
+  "why": "Holes on one axis with material between them. A user's report, 2026-12-28: two coaxial blind holes from opposite ends were grouped by radius and axis line into one, its two outermost rims are the two mouths, both open, and a right part was refused as having a through hole. Now a line of rims is parted wherever a plug just under the hole's width would touch the part between two rims that share no wall, so the block has two blind Ø6 and, at both ends of its Ø4 through hole, two blind Ø8 counterbores, which read as one Ø8 through hole the same way. The last two checks fail on purpose: the old reading, and one place named for two holes, whose failure says to name it twice. The volume is the closed form: 24,000 less 452.389 for the blind holes and 678.584 for the counterbored one, 22,869.027 mm³.",
+  "brep": {
+    "size": [
+      40.0,
+      20.0,
+      30.0
+    ],
+    "volume_mm3": 22869.027,
+    "area_mm2": 5953.982,
+    "triangles": 1140,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 721.605,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 15,
+    "edges": 54,
+    "curves": 22,
+    "tangent_curves": 0,
+    "requires": [
+      "part-checks",
+      "request-checks"
+    ],
+    "named_bodies": {
+      "block": {
+        "size": [
+          40.0,
+          20.0,
+          30.0
+        ],
+        "volume_mm3": 22869.027,
+        "faces": 15,
+        "edges": 54,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "checks": {
+      "passed": 4,
+      "failed": [
+        {
+          "check": "holes Ø6 ×1 through along z",
+          "mismatch": "2 Ø6 holes along z, not 1; the one at (-10, 0) is blind"
+        },
+        {
+          "check": "holes Ø6 ×1 along z at (-10, 0)",
+          "mismatch": "2 Ø6 holes along z, not 1; 2 at (-10, 0), one behind the other and not joined: each is a hole, so list its place once for each"
+        }
+      ]
+    },
+    "overhang": {
+      "block": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 65.869,
+        "bed_mm2": 721.605,
+        "faces": 2,
+        "bridges": 2,
+        "hanging_mm2": 18.021,
+        "split_mm2": 28.213,
+        "split_pieces": 2,
+        "split_joint_mm2": 721.605,
+        "support_mm3": 376.991
+      }
+    }
+  }
+}

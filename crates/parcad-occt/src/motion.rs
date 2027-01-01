@@ -38,6 +38,11 @@
 //! comb — a lid's top with its knuckles on it — does not drag the whole
 //! sweep down to the 0.5 mm its teeth keep from the other body's teeth.
 //!
+//! A face the turn carries onto itself ([`round`]) needs no steps: what one
+//! pose measures of it holds at every pose. And the kernel is asked only what
+//! the meshes cannot settle ([`nearby`]): whether a step is held, where they
+//! hold it, and otherwise the distance to the few pieces that could be nearest.
+//!
 //! When both bodies of a pair move on chains of their own there is no
 //! invariant to read a footprint off, and the pieces that need posing are
 //! chosen per step instead: a piece's box at the step's middle, grown by its
@@ -55,8 +60,9 @@
 //! a worker keeps it under the two bodies' build keys (`serve::MeasureCache`)
 //! and sweeps the rest side by side, and the check is folded from them in the
 //! order it names its bodies.
+//!
+//! docs/ARCHITECTURE.md, "One worker serves many requests".
 
-use crate::backend::surfaces::{kind_of, Kind};
 use crate::backend::{self, BuiltPart};
 use crate::protocol::{
     MechanismCheck, MechanismMeasure, MechanismSpec, Motion, MotionClearance, MotionInterference, MotionMeasure, MotionReading,
@@ -69,10 +75,24 @@ use opencascade::primitives::{Compound, Edge, Face, Shape, Wire};
 use parcad_core::mechanism::{JointKind, Linkage, Pose};
 use std::cell::OnceCell;
 use std::sync::atomic::AtomicUsize;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
+
+mod frontier;
+mod nearby;
+mod reach;
+mod round;
+#[cfg(test)]
+mod tests;
+mod triangles;
+
+pub use frontier::{Frontier, Prior};
+use frontier::{is_out_of_time, sort_todo, Among, ByBound, ClearState, State, StateKind, Step};
+use nearby::{Nearby, Skin, STRAY_MM};
+use reach::{CatchState, PushState};
+use round::Axis;
+use triangles::triangle_distance;
 
 /// Distances one pair's sweep may measure before it refuses. Two triangles are
 /// measured here in closed form at a few hundred nanoseconds; a pair with a
@@ -82,6 +102,8 @@ use std::collections::{BinaryHeap, HashMap};
 const CERTIFY_BUDGET: usize = 400_000;
 /// What a kernel measurement costs against a closed-form one, in the budget.
 const KERNEL_WEIGHT: usize = 100;
+/// What holding a step by the meshes alone costs against a closed-form one.
+const MESH_WEIGHT: usize = 10;
 /// What a boolean measuring a bite's depth costs against a closed-form one.
 const DEPTH_WEIGHT: usize = 1000;
 /// Spent after the range is held, locating the least clearance.
@@ -188,17 +210,24 @@ impl Pair<'_> {
     }
 }
 
-/// What one [`Pair`]'s sweep found, kept as it is folded, and how long it took.
+/// What one [`Pair`]'s sweep found, kept as it is folded, how long it took,
+/// and whether it failed its check.
 #[derive(Clone)]
 pub struct Swept {
     found: Found,
     ms: u64,
+    failed: bool,
 }
 
 impl Swept {
     /// The sweep's wall time on its thread: what orders the next request's units.
     pub fn ms(&self) -> u64 {
         self.ms
+    }
+
+    /// Whether this unit failed its check: what schedules it first on the next build.
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     /// Whether this pair decides its check whatever the pairs after it find:
@@ -217,12 +246,25 @@ impl Swept {
 pub struct Within {
     soft: Instant,
     hard: Instant,
+    #[cfg(test)]
+    pub(crate) stop_after: Option<usize>,
 }
 
 impl Within {
     /// `within` counted from `arrived`, when the request reached the worker.
     pub fn of(arrived: Instant, within: MotionsWithin) -> Self {
-        Self { soft: arrived + Duration::from_millis(within.soft_ms), hard: arrived + Duration::from_millis(within.hard_ms) }
+        Self {
+            soft: arrived + Duration::from_millis(within.soft_ms),
+            hard: arrived + Duration::from_millis(within.hard_ms),
+            #[cfg(test)]
+            stop_after: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn after_measurements(limit: usize) -> Self {
+        let far = Instant::now() + Duration::from_secs(600);
+        Self { soft: far, hard: far, stop_after: Some(limit) }
     }
 }
 
@@ -250,18 +292,46 @@ struct Stop {
     within: Option<Within>,
     /// The request's first pair not yet in, which goes on to the hard deadline.
     first: bool,
+    failing: Arc<Failing>,
+}
+
+/// How long a request with a deadline sweeps on, at the least, once a pair
+/// has failed its check: a check of a few seconds is still read whole.
+const ON_AFTER_FAILING: Duration = Duration::from_secs(2);
+
+/// When the first pair to fail its check in this request did: the part fails
+/// whatever the others find, so the caller waits for them only as long again.
+struct Failing {
+    started: Instant,
+    stops: OnceLock<Instant>,
+}
+
+impl Failing {
+    fn found(&self) {
+        let found = Instant::now();
+        let _ = self.stops.set(found + (found - self.started).max(ON_AFTER_FAILING));
+    }
+
+    fn reached(&self) -> bool {
+        self.stops.get().is_some_and(|stops| Instant::now() >= *stops)
+    }
 }
 
 impl Stop {
-    fn reached(&self) -> Result<()> {
+    fn reached(&self, slice_measurements: usize) -> Result<()> {
         if self.decided[self.check].load(std::sync::atomic::Ordering::Relaxed) < self.index {
             bail!("stopped: a pair before this one decided its check");
         }
         if let Some(within) = self.within {
-            if Instant::now() >= if self.first { within.hard } else { within.soft } {
+            #[cfg(test)]
+            if within.stop_after.is_some_and(|limit| slice_measurements >= limit) {
+                return Err(OutOfTime.into());
+            }
+            if self.failing.reached() || Instant::now() >= if self.first { within.hard } else { within.soft } {
                 return Err(OutOfTime.into());
             }
         }
+        let _ = slice_measurements;
         Ok(())
     }
 
@@ -278,10 +348,10 @@ enum Found {
     Pushes(MechanismMeasure),
 }
 
-/// Every unit the motion checks in `specs` and the mechanism's checks are
+/// Every unit the motion checks in `specs` and each mechanism's checks are
 /// folded from, in the order [`fold`] reads them: each pair, and a long
 /// clearance pair in [`spans`].
-pub fn pairs<'a>(part: &BuiltPart, specs: &'a [MotionSpec], mechanism: Option<&'a MechanismSpec>) -> Vec<Pair<'a>> {
+pub fn pairs<'a>(part: &BuiltPart, specs: &'a [MotionSpec], mechanisms: &'a [MechanismSpec]) -> Vec<Pair<'a>> {
     let mut out = Vec::new();
     for (check, spec) in specs.iter().enumerate() {
         // A catches reading names exactly one body; `fold` refuses any other, so none is swept.
@@ -294,7 +364,7 @@ pub fn pairs<'a>(part: &BuiltPart, specs: &'a [MotionSpec], mechanism: Option<&'
             out.push(Pair { check, index, of: Of::Motion { spec, against }, span });
         }
     }
-    let mechanism_checks = mechanism.into_iter().flat_map(|spec| spec.checks.iter().map(|check| (&spec.linkage, check)));
+    let mechanism_checks = mechanisms.iter().flat_map(|spec| spec.checks.iter().map(|check| (&spec.linkage, check)));
     for (offset, (linkage, check)) in mechanism_checks.enumerate() {
         let pairs: &[[String; 2]] = match check {
             MechanismCheck::Moves { pairs, .. } => pairs,
@@ -396,15 +466,17 @@ fn joint_between<'a>(linkage: &Linkage, a: &'a str, b: &'a str) -> Option<JointB
 /// finished; so is one still sweeping past `within`, which [`fold`] reads as
 /// not in yet.
 ///
-/// The units are started longest first, by `took`, what each took the last
-/// time it was swept, and those never swept before any: the slowest unit
-/// then starts at once rather than after the quick ones, and the order
-/// changes when an answer arrives, never what it is.
+/// The units are started previously-failing first, then units carrying a
+/// paused frontier, then longest first by `prior` (and those never swept
+/// before any): the order changes when an answer arrives, never what it is.
+/// Units stopped by `within` leave their updated [`Frontier`] in `frontiers`
+/// so the next request resumes from where they paused.
 pub fn sweep(
     part: &BuiltPart,
     pairs: &[Pair],
     kept: Vec<Option<Swept>>,
-    took: &[Option<u64>],
+    frontiers: &mut [Option<Frontier>],
+    prior: &[Option<Prior>],
     within: Option<Within>,
     drawn: &mut HashMap<String, Shape>,
 ) -> Vec<Result<Swept>> {
@@ -426,7 +498,7 @@ pub fn sweep(
         }
     }
     let settings = opencascade::mesh::MeshSettings { deflection: SHOWN_DEFLECTION_MM, ..Default::default() };
-    // A finished shape is only read here, and OCCT reads one from many threads: docs/GOTCHAS.md, "A sweep reads one shape from every core".
+    // A finished shape is only read here, and OCCT reads one from many threads: docs/DEV_GOTCHAS.md, "A sweep reads one shape from every core".
     struct Read<'a>(&'a BuiltPart);
     unsafe impl Sync for Read<'_> {}
     impl Read<'_> {
@@ -456,7 +528,7 @@ pub fn sweep(
     struct Sweeping<'a>(&'a BuiltPart, &'a HashMap<String, Shape>, &'a HashMap<&'a str, String>);
     unsafe impl Sync for Sweeping<'_> {}
     impl Sweeping<'_> {
-        fn sweep(&self, pair: &Pair, stop: Stop) -> Result<Swept> {
+        fn sweep(&self, pair: &Pair, stop: Stop, frontier: &mut Option<Frontier>) -> Result<Swept> {
             let copy_of = |name: &str| -> Result<Shape> {
                 body_of(self.0, name)?;
                 if let Some(why) = self.2.get(name) {
@@ -464,89 +536,165 @@ pub fn sweep(
                 }
                 self.1[name].private_copy().map_err(|why| anyhow::anyhow!("the kernel could not copy body \"{name}\" to sweep it: {why}"))
             };
-            let swept = sweep_pair(&copy_of, pair, &stop);
-            if swept.as_ref().map_or(true, Swept::decides) {
+            let swept = sweep_pair(&copy_of, pair, &stop, frontier);
+            let decides = match &swept {
+                Ok(swept) => swept.decides(),
+                Err(e) => !is_out_of_time(e),
+            };
+            if decides {
                 stop.decide();
+            }
+            if swept.as_ref().is_ok_and(Swept::failed) {
+                stop.failing.found();
             }
             swept
         }
     }
     let part = Sweeping(part, drawn, &unmeshed);
+    sort_todo(&mut todo, frontiers, prior);
     let first = todo
         .iter()
         .find(|(_, pair)| decided[pair.check].load(std::sync::atomic::Ordering::Relaxed) >= pair.index)
         .map(|(unit, _)| *unit);
-    todo.sort_by_key(|(unit, _)| took[*unit].map(std::cmp::Reverse));
-    let swept = parcad_core::par::map_with(&todo, || (), |_, (unit, pair)| {
+    let failing = Arc::new(Failing { started: Instant::now(), stops: OnceLock::new() });
+    let work: Vec<(usize, &Pair, Mutex<Option<Frontier>>)> =
+        todo.into_iter().map(|(unit, pair)| (unit, pair, Mutex::new(frontiers[unit].take()))).collect();
+    let swept = parcad_core::par::map_with(&work, || (), |_, (unit, pair, slot)| {
+        let mut frontier = slot.lock().expect("frontier slot uncontended").take();
         let first = first == Some(*unit);
-        // A unit that took longer last time than the request has left would be stopped anyway.
-        let late = |within: Within| took[*unit].is_some_and(|ms| Instant::now() + Duration::from_millis(ms) > within.soft);
-        if !first && within.is_some_and(late) {
-            return Err(OutOfTime.into());
+        // Past the soft deadline already, non-first units return without copying
+        // shapes and keep any prior frontier untouched. Before it, every unit
+        // runs and saves its frontier on `OutOfTime` so parallel progress is kept.
+        if within.is_some_and(|within| failing.reached() || (!first && Instant::now() >= within.soft)) {
+            return (Err(OutOfTime.into()), frontier);
         }
-        part.sweep(pair, Stop { decided: decided.clone(), check: pair.check, index: pair.index, within, first })
+        let stop = Stop { decided: decided.clone(), check: pair.check, index: pair.index, within, first, failing: failing.clone() };
+        let result = part.sweep(pair, stop, &mut frontier);
+        (result, frontier)
     });
     let mut fresh: Vec<Option<Result<Swept>>> = (0..pairs.len()).map(|_| None).collect();
-    for ((unit, _), swept) in todo.iter().zip(swept) {
+    for ((unit, _, _), (swept, frontier)) in work.iter().zip(swept) {
         fresh[*unit] = Some(swept);
+        frontiers[*unit] = frontier;
     }
     kept.into_iter().zip(fresh).map(|(kept, fresh)| kept.map_or_else(|| fresh.expect("a sweep for every unit not kept"), Ok)).collect()
 }
 
-/// One unit swept on copies `copy_of` makes of its two bodies.
-fn sweep_pair(copy_of: &dyn Fn(&str) -> Result<Shape>, pair: &Pair, stop: &Stop) -> Result<Swept> {
-    stop.reached()?;
+/// One unit swept on copies `copy_of` makes of its two bodies, resuming
+/// `frontier` when compatible and persisting an updated frontier on
+/// [`OutOfTime`].
+fn sweep_pair(copy_of: &dyn Fn(&str) -> Result<Shape>, pair: &Pair, stop: &Stop, frontier: &mut Option<Frontier>) -> Result<Swept> {
+    stop.reached(0)?;
     let started = Instant::now();
-    match pair.of {
+    let (mut sweep, fixed, kind) = match pair.of {
         Of::Motion { spec, against } => {
             let relative = Relative::Single(Frame::new(&spec.motion));
             let unit = match spec.motion {
                 Motion::Turn { .. } => Unit::Degrees,
                 Motion::Slide { .. } => Unit::Mm,
             };
-            let mut sweep = Sweep {
+            let sweep = Sweep {
                 moving: Body::new(&spec.body, &copy_of(&spec.body)?, &relative, Side::Moving)?,
                 relative,
                 range: pair.span.of_range(spec.motion.range()),
                 unit,
                 measurements: 0,
                 spent: 0,
+                #[cfg(test)]
+                slice_measurements: 0,
                 stop: Some(stop),
             };
             let fixed = Body::new(against, &copy_of(against)?, &sweep.relative, Side::Fixed)?;
-            let found = match spec.reading {
-                MotionReading::Clear { at_least_mm } => Found::Clear(sweep.clear(&fixed, at_least_mm)?, sweep.measurements),
-                MotionReading::Catches { deeper_than_mm } => Found::Caught(sweep.catches(&fixed, deeper_than_mm)?, sweep.measurements),
+            let kind = match spec.reading {
+                MotionReading::Clear { .. } => StateKind::Clear,
+                MotionReading::Catches { .. } => StateKind::Catches,
             };
-            Ok(Swept { found, ms: started.elapsed().as_millis() as u64 })
+            (sweep, fixed, kind)
         }
         Of::Mechanism { linkage, check, pair: [a, b] } => {
-            let (mut sweep, fixed) = pair_sweep(copy_of, linkage, [a, b], pair.span, stop)?;
-            let found = match check {
-                MechanismCheck::Moves { at_least_mm, .. } => {
-                    let clear = sweep.clear(&fixed, *at_least_mm)?;
-                    Found::Moves {
-                        least: clear.least.as_ref().map(|least| sweep.pair_clearance(a, b, least)),
-                        certified_above_mm: clear.certified_above_mm,
-                        deepest: clear.deepest.as_ref().map(|deep| sweep.pair_interference(a, b, deep)),
-                        uncertified: clear.uncertified,
-                        measurements: sweep.measurements,
-                    }
-                }
-                MechanismCheck::Pushes { within_mm, .. } => {
-                    let pushed = sweep.pushes(&fixed, *within_mm)?;
-                    Found::Pushes(MechanismMeasure {
-                        widest_gap: pushed.widest.map(|gap| sweep.pair_clearance(a, b, &gap)),
-                        deepest: pushed.deepest.map(|deep| sweep.pair_interference(a, b, &deep)),
-                        certified_gap_below_mm: pushed.certified_gap_below_mm,
-                        certified_depth_below_mm: pushed.certified_depth_below_mm,
-                        uncertified: pushed.uncertified,
-                        measurements: sweep.measurements,
-                        ..MechanismMeasure::default()
-                    })
-                }
+            let (sweep, fixed) = pair_sweep(copy_of, linkage, [a, b], pair.span, stop)?;
+            let kind = match check {
+                MechanismCheck::Moves { .. } => StateKind::Clear,
+                MechanismCheck::Pushes { .. } => StateKind::Pushes,
             };
-            Ok(Swept { found, ms: started.elapsed().as_millis() as u64 })
+            (sweep, fixed, kind)
+        }
+    };
+    let pieces = [sweep.moving.pieces.len(), fixed.pieces.len()];
+    let (prior_ms, mut state) = match frontier.take() {
+        Some(f) if f.compatible(pieces[0], pieces[1], kind) => {
+            sweep.measurements = f.measurements();
+            sweep.spent = f.spent();
+            (f.ms(), f.into_state())
+        }
+        _ => (
+            0,
+            match kind {
+                StateKind::Clear => State::Clear(ClearState::new()),
+                StateKind::Catches => State::Catches(CatchState::new(sweep.range)),
+                StateKind::Pushes => State::Pushes(PushState::new(sweep.range)),
+            },
+        ),
+    };
+    let run = match (pair.of, &mut state) {
+        (Of::Motion { spec, .. }, State::Clear(clear_state)) => match spec.reading {
+            MotionReading::Clear { at_least_mm } => sweep.clear_resumable(&fixed, at_least_mm, clear_state).map(|clear| {
+                let failed = clear.deepest.is_some()
+                    || clear.uncertified.is_some()
+                    || clear.least.as_ref().is_some_and(|l| l.clearance_mm < at_least_mm);
+                (Found::Clear(clear, sweep.measurements), failed)
+            }),
+            _ => unreachable!("state kind matches reading"),
+        },
+        (Of::Motion { spec, .. }, State::Catches(catch_state)) => match spec.reading {
+            MotionReading::Catches { deeper_than_mm } => sweep.catches_resumable(&fixed, deeper_than_mm, catch_state).map(|caught| {
+                let failed = caught.uncertified.is_some() || caught.deepest.as_ref().is_none_or(|d| d.depth_mm < deeper_than_mm);
+                (Found::Caught(caught, sweep.measurements), failed)
+            }),
+            _ => unreachable!("state kind matches reading"),
+        },
+        (Of::Mechanism { check: MechanismCheck::Moves { at_least_mm, .. }, pair: [a, b], .. }, State::Clear(clear_state)) => {
+            sweep.clear_resumable(&fixed, *at_least_mm, clear_state).map(|clear| {
+                let failed = clear.deepest.is_some()
+                    || clear.uncertified.is_some()
+                    || clear.least.as_ref().is_some_and(|l| l.clearance_mm < *at_least_mm);
+                let found = Found::Moves {
+                    least: clear.least.as_ref().map(|least| sweep.pair_clearance(a, b, least)),
+                    certified_above_mm: clear.certified_above_mm,
+                    deepest: clear.deepest.as_ref().map(|deep| sweep.pair_interference(a, b, deep)),
+                    uncertified: clear.uncertified,
+                    measurements: sweep.measurements,
+                };
+                (found, failed)
+            })
+        }
+        (Of::Mechanism { check: MechanismCheck::Pushes { within_mm, .. }, pair: [a, b], .. }, State::Pushes(push_state)) => {
+            sweep.pushes_resumable(&fixed, *within_mm, push_state).map(|pushed| {
+                let failed = pushed.uncertified.is_some()
+                    || pushed.widest.as_ref().is_some_and(|w| w.clearance_mm > *within_mm)
+                    || pushed.deepest.as_ref().is_some_and(|d| d.depth_mm > *within_mm);
+                let found = Found::Pushes(MechanismMeasure {
+                    widest_gap: pushed.widest.map(|gap| sweep.pair_clearance(a, b, &gap)),
+                    deepest: pushed.deepest.map(|deep| sweep.pair_interference(a, b, &deep)),
+                    certified_gap_below_mm: pushed.certified_gap_below_mm,
+                    certified_depth_below_mm: pushed.certified_depth_below_mm,
+                    uncertified: pushed.uncertified,
+                    measurements: sweep.measurements,
+                    ..MechanismMeasure::default()
+                });
+                (found, failed)
+            })
+        }
+        _ => unreachable!("state kind matches pair"),
+    };
+    let elapsed = prior_ms.saturating_add(started.elapsed().as_millis() as u64);
+    match run {
+        Ok((found, failed)) => Ok(Swept { found, ms: elapsed, failed }),
+        Err(err) => {
+            if is_out_of_time(&err) && sweep.measurements > 0 {
+                *frontier = Some(Frontier::new(pieces, elapsed, sweep.measurements, sweep.spent, state));
+            }
+            Err(err)
         }
     }
 }
@@ -556,8 +704,10 @@ pub enum Folded {
     /// Every check's measure, motion checks first, in the order asked.
     Measured(Vec<MotionMeasure>, Vec<MechanismMeasure>),
     /// A pair some check reads was not in: of the pairs the checks read, as
-    /// far as the fold could tell, `swept` were.
-    Waiting { swept: usize, of: usize },
+    /// far as the fold could tell, `swept` were. A slot per check holds the
+    /// measure of one whose pairs were all in, or in which a pair that was in
+    /// fails the check; that one is read off the pairs that were in alone.
+    Waiting { swept: usize, of: usize, motions: Vec<Option<MotionMeasure>>, mechanism: Vec<Option<MechanismMeasure>> },
 }
 
 /// How far a fold got through the pairs the checks read.
@@ -597,13 +747,25 @@ impl Tally {
     }
 }
 
+/// The pairs of one check that were in, where the check waits for others and
+/// one of these fails it already: each as a whole range of its own, so one
+/// read after a gap keeps nothing of the span before it.
+fn failing_so_far(units: &[(Span, Result<Swept>)]) -> Option<Vec<(Span, Result<Swept>)>> {
+    let swept = || units.iter().filter_map(|(_, found)| found.as_ref().ok());
+    let waits = units.iter().find_map(|(_, found)| match found {
+        Ok(swept) => swept.decides().then_some(false),
+        Err(e) => is_out_of_time(e).then_some(true),
+    });
+    (waits == Some(true) && swept().any(Swept::failed)).then(|| swept().map(|swept| (Span { at: 0, of: 1 }, Ok(swept.clone()))).collect())
+}
+
 /// Each motion check's and mechanism check's measure, from its pairs' sweeps
 /// in the order [`pairs`] gave them: a check's pairs are read in the order it
 /// names its bodies, and the first that hits or cannot be held decides it —
 /// the pairs after it are not read, nor anything they failed with. A check
-/// whose pairs are not all in has no measure yet, and then neither has any.
-pub fn fold(specs: &[MotionSpec], mechanism: Option<&MechanismSpec>, pairs: &[Pair], swept: Vec<Result<Swept>>) -> Result<Folded> {
-    let mechanism_checks = mechanism.map_or(&[][..], |spec| &spec.checks);
+/// whose pairs are not all in has no measure yet, unless one that is in fails it.
+pub fn fold(specs: &[MotionSpec], mechanisms: &[MechanismSpec], pairs: &[Pair], swept: Vec<Result<Swept>>) -> Result<Folded> {
+    let mechanism_checks: Vec<&MechanismCheck> = mechanisms.iter().flat_map(|spec| &spec.checks).collect();
     let mut units = vec![0; specs.len() + mechanism_checks.len()];
     for pair in pairs {
         units[pair.check] += 1;
@@ -613,137 +775,168 @@ pub fn fold(specs: &[MotionSpec], mechanism: Option<&MechanismSpec>, pairs: &[Pa
     let mut tally = Tally::default();
     let mut motions = Vec::new();
     for (check, spec) in specs.iter().enumerate() {
-        let mut out = MotionMeasure {
-            body: spec.body.clone(),
-            motion: spec.motion.clone(),
-            least: None,
-            certified_above_mm: None,
-            deepest: None,
-            certified_below_mm: None,
-            uncertified: None,
-            measurements: 0,
-        };
         if matches!(spec.reading, MotionReading::Catches { .. }) && spec.against.len() != 1 {
             bail!("a catches reading names one body to catch, not {}", spec.against.len());
         }
-        let mut certified: Option<f64> = None;
-        // The least clearance of the pair whose spans are being read, put
-        // with the check's at its last span: a pair that hits reports no
-        // clearance of its own, as one sweep of its whole range does not.
-        let mut pair_least: Option<MotionClearance> = None;
-        let nearer = |least: &mut Option<MotionClearance>, found: Option<MotionClearance>| {
-            if let Some(found) = found {
-                if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
-                    *least = Some(found);
-                }
-            }
-        };
-        let complete = tally.read(take(check), |found, span| match found {
-            Found::Clear(clear, measurements) => {
-                out.measurements += measurements;
-                if span.at == 0 {
-                    pair_least = None;
-                }
-                nearer(&mut pair_least, clear.least);
-                if clear.deepest.is_some() || clear.uncertified.is_some() {
-                    if clear.deepest.is_some() {
-                        pair_least = None;
-                    }
-                    nearer(&mut out.least, pair_least.take());
-                    out.deepest = clear.deepest;
-                    out.uncertified = clear.uncertified;
-                    certified = None;
-                    return true;
-                }
-                if span.at + 1 == span.of {
-                    nearer(&mut out.least, pair_least.take());
-                }
-                certified = Some(certified.map_or(clear.certified_above_mm, |c: f64| c.min(clear.certified_above_mm)));
-                false
-            }
-            Found::Caught(caught, measurements) => {
-                out.measurements += measurements;
-                out.deepest = caught.deepest;
-                out.certified_below_mm = caught.certified_below_mm;
-                out.uncertified = caught.uncertified;
-                false
-            }
-            Found::Moves { .. } | Found::Pushes(_) => unreachable!("a motion check's pairs are motion sweeps"),
-        })?;
-        out.certified_above_mm = certified;
-        if complete {
-            motions.push(out);
-        }
+        let found = take(check);
+        let so_far = failing_so_far(&found);
+        motions.push(match motion_measure(spec, &mut tally, found)? {
+            None => so_far
+                .map(|found| motion_measure(spec, &mut Tally::default(), found))
+                .transpose()?
+                .flatten()
+                // Nothing holds over a range some of whose pairs are not in.
+                .map(|measure| MotionMeasure { certified_above_mm: None, ..measure }),
+            whole => whole,
+        });
     }
-    let mut measured = Vec::new();
+    let mut mechanism = Vec::new();
     for (offset, check) in mechanism_checks.iter().enumerate() {
-        let mut out = MechanismMeasure::default();
-        let mut certified: Option<f64> = None;
-        // As for a turns check: a pair that hits reports no clearance of its own.
-        let mut pair_least: Option<PairClearance> = None;
-        let nearer = |least: &mut Option<PairClearance>, found: Option<PairClearance>| {
-            if let Some(found) = found {
-                if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
-                    *least = Some(found);
-                }
+        let found = take(specs.len() + offset);
+        let so_far = failing_so_far(&found);
+        mechanism.push(match mechanism_measure(check, &mut tally, found)? {
+            None => so_far
+                .map(|found| mechanism_measure(check, &mut Tally::default(), found))
+                .transpose()?
+                .flatten()
+                .map(|measure| MechanismMeasure { certified_above_mm: None, ..measure }),
+            whole => whole,
+        });
+    }
+    Ok(if tally.waiting {
+        Folded::Waiting { swept: tally.swept, of: tally.of, motions, mechanism }
+    } else {
+        Folded::Measured(motions.into_iter().flatten().collect(), mechanism.into_iter().flatten().collect())
+    })
+}
+
+/// One motion check's measure from what its pairs found, `None` while one it reads was not in.
+fn motion_measure(spec: &MotionSpec, tally: &mut Tally, found: Vec<(Span, Result<Swept>)>) -> Result<Option<MotionMeasure>> {
+    let mut out = MotionMeasure {
+        body: spec.body.clone(),
+        motion: spec.motion.clone(),
+        least: None,
+        certified_above_mm: None,
+        deepest: None,
+        certified_below_mm: None,
+        uncertified: None,
+        measurements: 0,
+    };
+    let mut certified: Option<f64> = None;
+    // The least clearance of the pair whose spans are being read, put
+    // with the check's at its last span: a pair that hits reports no
+    // clearance of its own, as one sweep of its whole range does not.
+    let mut pair_least: Option<MotionClearance> = None;
+    let nearer = |least: &mut Option<MotionClearance>, found: Option<MotionClearance>| {
+        if let Some(found) = found {
+            if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
+                *least = Some(found);
             }
-        };
-        let complete = tally.read(take(specs.len() + offset), |found, span| match found {
-            Found::Moves { least, certified_above_mm, deepest, uncertified, measurements } => {
-                out.measurements += measurements;
-                if span.at == 0 {
+        }
+    };
+    let complete = tally.read(found, |found, span| match found {
+        Found::Clear(clear, measurements) => {
+            out.measurements += measurements;
+            if span.at == 0 {
+                pair_least = None;
+            }
+            nearer(&mut pair_least, clear.least);
+            if clear.deepest.is_some() || clear.uncertified.is_some() {
+                if clear.deepest.is_some() {
                     pair_least = None;
                 }
-                nearer(&mut pair_least, least);
-                if deepest.is_some() || uncertified.is_some() {
-                    if deepest.is_some() {
-                        pair_least = None;
-                    }
-                    nearer(&mut out.least, pair_least.take());
-                    out.deepest = deepest;
-                    out.uncertified = uncertified;
-                    certified = None;
-                    return true;
-                }
-                if span.at + 1 == span.of {
-                    nearer(&mut out.least, pair_least.take());
-                }
-                certified = Some(certified.map_or(certified_above_mm, |c: f64| c.min(certified_above_mm)));
-                false
+                nearer(&mut out.least, pair_least.take());
+                out.deepest = clear.deepest;
+                out.uncertified = clear.uncertified;
+                certified = None;
+                return true;
             }
-            Found::Pushes(pushed) => {
-                out = pushed;
-                false
+            if span.at + 1 == span.of {
+                nearer(&mut out.least, pair_least.take());
             }
-            Found::Clear(..) | Found::Caught(..) => unreachable!("a mechanism check's pairs are mechanism sweeps"),
-        })?;
-        if let MechanismCheck::Moves { .. } = check {
-            out.certified_above_mm = certified;
+            certified = Some(certified.map_or(clear.certified_above_mm, |c: f64| c.min(clear.certified_above_mm)));
+            false
         }
-        if complete {
-            measured.push(out);
+        Found::Caught(caught, measurements) => {
+            out.measurements += measurements;
+            out.deepest = caught.deepest;
+            out.certified_below_mm = caught.certified_below_mm;
+            out.uncertified = caught.uncertified;
+            false
         }
+        Found::Moves { .. } | Found::Pushes(_) => unreachable!("a motion check's pairs are motion sweeps"),
+    })?;
+    out.certified_above_mm = certified;
+    Ok(complete.then_some(out))
+}
+
+/// [`motion_measure`] for one check of a mechanism.
+fn mechanism_measure(check: &MechanismCheck, tally: &mut Tally, found: Vec<(Span, Result<Swept>)>) -> Result<Option<MechanismMeasure>> {
+    let mut out = MechanismMeasure::default();
+    let mut certified: Option<f64> = None;
+    // As for a turns check: a pair that hits reports no clearance of its own.
+    let mut pair_least: Option<PairClearance> = None;
+    let nearer = |least: &mut Option<PairClearance>, found: Option<PairClearance>| {
+        if let Some(found) = found {
+            if least.as_ref().is_none_or(|have| found.clearance_mm < have.clearance_mm) {
+                *least = Some(found);
+            }
+        }
+    };
+    let complete = tally.read(found, |found, span| match found {
+        Found::Moves { least, certified_above_mm, deepest, uncertified, measurements } => {
+            out.measurements += measurements;
+            if span.at == 0 {
+                pair_least = None;
+            }
+            nearer(&mut pair_least, least);
+            if deepest.is_some() || uncertified.is_some() {
+                if deepest.is_some() {
+                    pair_least = None;
+                }
+                nearer(&mut out.least, pair_least.take());
+                out.deepest = deepest;
+                out.uncertified = uncertified;
+                certified = None;
+                return true;
+            }
+            if span.at + 1 == span.of {
+                nearer(&mut out.least, pair_least.take());
+            }
+            certified = Some(certified.map_or(certified_above_mm, |c: f64| c.min(certified_above_mm)));
+            false
+        }
+        Found::Pushes(pushed) => {
+            out = pushed;
+            false
+        }
+        Found::Clear(..) | Found::Caught(..) => unreachable!("a mechanism check's pairs are mechanism sweeps"),
+    })?;
+    if let MechanismCheck::Moves { .. } = check {
+        out.certified_above_mm = certified;
     }
-    Ok(if tally.waiting { Folded::Waiting { swept: tally.swept, of: tally.of } } else { Folded::Measured(motions, measured) })
+    Ok(complete.then_some(out))
 }
 
 /// Measure every motion in `specs` on the part's finished bodies, keeping
 /// nothing.
 pub fn measure(part: &BuiltPart, specs: &[MotionSpec]) -> Result<Vec<MotionMeasure>> {
-    let pairs = pairs(part, specs, None);
+    let pairs = pairs(part, specs, &[]);
     let kept = vec![None; pairs.len()];
-    match fold(specs, None, &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
+    let mut frontiers = vec![None; pairs.len()];
+    match fold(specs, &[], &pairs, sweep(part, &pairs, kept, &mut frontiers, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
         Folded::Measured(motions, _) => Ok(motions),
         Folded::Waiting { .. } => unreachable!("a sweep with no deadline finishes every pair"),
     }
 }
 
-/// Measure every check of a mechanism on the part's finished bodies, each
+/// Measure every check of each mechanism on the part's finished bodies, each
 /// pair swept along the drive, keeping nothing.
-pub fn measure_mechanism(part: &BuiltPart, spec: &MechanismSpec) -> Result<Vec<MechanismMeasure>> {
-    let pairs = pairs(part, &[], Some(spec));
+pub fn measure_mechanisms(part: &BuiltPart, specs: &[MechanismSpec]) -> Result<Vec<MechanismMeasure>> {
+    let pairs = pairs(part, &[], specs);
     let kept = vec![None; pairs.len()];
-    match fold(&[], Some(spec), &pairs, sweep(part, &pairs, kept, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
+    let mut frontiers = vec![None; pairs.len()];
+    match fold(&[], specs, &pairs, sweep(part, &pairs, kept, &mut frontiers, &vec![None; pairs.len()], None, &mut HashMap::new()))? {
         Folded::Measured(_, mechanism) => Ok(mechanism),
         Folded::Waiting { .. } => unreachable!("a sweep with no deadline finishes every pair"),
     }
@@ -791,6 +984,8 @@ fn pair_sweep<'a>(
         unit,
         measurements: 0,
         spent: 0,
+        #[cfg(test)]
+        slice_measurements: 0,
         stop: Some(stop),
     };
     let fixed = Body::new(fixed, &shape_of(fixed)?, &sweep.relative, Side::Fixed)?;
@@ -1041,6 +1236,14 @@ impl Frame {
         Self { motion, basis, origin }
     }
 
+    /// The line it turns about; a slide has none.
+    fn axis(&self) -> Option<Axis> {
+        match self.motion {
+            Kinematics::Turn { axis, at } => Some(Axis { at, along: axis }),
+            Kinematics::Slide { .. } => None,
+        }
+    }
+
     /// The shape at parameter `t`: degrees of turn, or mm of slide.
     fn pose(&self, shape: &Shape, t: f64) -> Shape {
         match self.motion {
@@ -1260,7 +1463,7 @@ fn coplanar(mesh: &opencascade::mesh::Mesh, run: &opencascade::mesh::FaceRun) ->
 }
 
 /// One unit the sweep poses: an exact sub-triangle of a planar face, or a
-/// whole curved face.
+/// whole face that is curved, or that a turn leaves where it is.
 struct Piece {
     geometry: Geometry,
     extent: Extent,
@@ -1268,6 +1471,33 @@ struct Piece {
     /// deflection for a planar face with a curved edge, whose triangulation
     /// is inscribed in it; zero for anything exact.
     margin: f64,
+    /// Whether the motion leaves it where it is, a whole band about a turn's
+    /// axis: nothing measured against it changes from pose to pose.
+    still: bool,
+    skin: OnceCell<Skin>,
+}
+
+impl Piece {
+    /// Its triangles as drawn: itself for a triangle, a curved face's mesh
+    /// for a curved one, and none for a face the mesher left bare.
+    fn triangles(&self) -> &[[DVec3; 3]] {
+        match &self.geometry {
+            Geometry::Triangle { points, .. } => std::slice::from_ref(points),
+            Geometry::Face { triangles, .. } => triangles,
+        }
+    }
+
+    /// How far its triangles may lie from the shape the kernel measures.
+    fn stray(&self) -> f64 {
+        match &self.geometry {
+            Geometry::Triangle { .. } => 0.0,
+            Geometry::Face { .. } => STRAY_MM,
+        }
+    }
+
+    fn skin(&self) -> &Skin {
+        self.skin.get_or_init(|| Skin::of(self.triangles().iter().map(|&points| (points, 0))))
+    }
 }
 
 /// What bounds a piece's travel, and what the motion cannot change about it.
@@ -1313,13 +1543,13 @@ impl Extent {
 /// to the kernel as a face only when the other side is curved.
 enum Geometry {
     Triangle { points: [DVec3; 3], face: OnceCell<Shape> },
-    Face(Shape),
+    Face { shape: Shape, triangles: Vec<[DVec3; 3]> },
 }
 
 impl Geometry {
     fn shape(&self) -> &Shape {
         match self {
-            Geometry::Face(shape) => shape,
+            Geometry::Face { shape, .. } => shape,
             Geometry::Triangle { points: [a, b, c], face } => face.get_or_init(|| {
                 let edges = [Edge::segment(*a, *b), Edge::segment(*b, *c), Edge::segment(*c, *a)];
                 Face::from_wire(&Wire::from_edges(edges.iter())).into()
@@ -1334,6 +1564,8 @@ struct Body {
     pieces: Vec<Piece>,
     /// The whole body's extent, which bounds the whole solid's travel.
     extent: Extent,
+    /// Every piece's triangles, built once something is measured against them.
+    skin: OnceCell<Skin>,
 }
 
 impl Body {
@@ -1349,12 +1581,14 @@ impl Body {
             }
             None => Extent::of_points(&whole.corners(), 0.0, relative, side),
         };
+        let axis = relative.frame().and_then(Frame::axis);
         // Meshed by `sweep` before the body was copied: read, never meshed again here.
         let mesh = opencascade::mesh::Mesh::read(shape);
         let mut pieces = Vec::new();
         for (i, face) in shape.faces().enumerate() {
             let run = mesh.faces.iter().find(|run| run.face == i);
-            let planar = run.is_some_and(|run| coplanar(&mesh, run));
+            let still = axis.is_some_and(|axis| axis.turns_onto_itself(&face));
+            let planar = !still && run.is_some_and(|run| coplanar(&mesh, run));
             if let (true, Some(run)) = (planar, run) {
                 let straight = face.edges().all(|edge| {
                     let chord = 0.5 * (edge.start_point() + edge.end_point());
@@ -1374,6 +1608,8 @@ impl Body {
                         geometry: Geometry::Triangle { points: tri, face: OnceCell::new() },
                         extent: Extent::of_points(&tri, margin, relative, side),
                         margin,
+                        still: false,
+                        skin: OnceCell::new(),
                     });
                 }
                 continue;
@@ -1401,9 +1637,16 @@ impl Body {
                     Extent::of_points(&drawn.corners(), 0.0, relative, side)
                 }
             };
-            pieces.push(Piece { geometry: Geometry::Face(face), extent, margin: 0.0 });
+            let triangles = nodes.chunks_exact(3).map(|tri| [mesh.vertices[tri[0]], mesh.vertices[tri[1]], mesh.vertices[tri[2]]]).collect();
+            pieces.push(Piece { geometry: Geometry::Face { shape: face, triangles }, extent, margin: 0.0, still, skin: OnceCell::new() });
         }
-        Ok(Self { name: name.to_owned(), solid: shape.clone(), pieces, extent })
+        Ok(Self { name: name.to_owned(), solid: shape.clone(), pieces, extent, skin: OnceCell::new() })
+    }
+
+    fn skin(&self) -> &Skin {
+        self.skin.get_or_init(|| {
+            Skin::of(self.pieces.iter().enumerate().flat_map(|(i, piece)| piece.triangles().iter().map(move |&points| (points, i))))
+        })
     }
 }
 
@@ -1411,48 +1654,6 @@ fn reach_of(extent: &Extent) -> f64 {
     match extent {
         Extent::Invariant { reach, .. } => *reach,
         Extent::Chained { .. } => unreachable!("a chained body has speeds, not a reach"),
-    }
-}
-
-/// One piece of the moving body over one interval of the parameter, and
-/// what is known of its clearance there.
-struct Step {
-    piece: usize,
-    lo: f64,
-    hi: f64,
-    /// A lower bound on the piece's clearance at every pose of the interval.
-    bound: f64,
-    /// The fixed pieces this step is posed against: every one whose footprint,
-    /// or whose box over the interval, comes nearer than `threshold`. The
-    /// rest are proven apart without a pose, the nearest of them at
-    /// `excluded`.
-    threshold: f64,
-    targets: Vec<usize>,
-    excluded: f64,
-    /// What a measured distance may overstate the true one by: this piece's
-    /// margin and the largest among its targets.
-    margin: f64,
-    /// The clearance measured at the interval's middle, once it has been.
-    sampled: Option<f64>,
-}
-
-/// Steps by their bound, least first.
-struct ByBound(Step);
-
-impl PartialEq for ByBound {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.bound == other.0.bound
-    }
-}
-impl Eq for ByBound {}
-impl PartialOrd for ByBound {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for ByBound {
-    fn cmp(&self, other: &Self) -> Ordering {
-        other.0.bound.total_cmp(&self.0.bound)
     }
 }
 
@@ -1472,6 +1673,7 @@ struct Caught {
     uncertified: Option<String>,
 }
 
+#[derive(Clone)]
 struct Pushed {
     /// The widest the gap was measured, with the pose.
     widest: Option<MotionClearance>,
@@ -1491,14 +1693,30 @@ struct Sweep<'a> {
     /// What the budget has been charged: a kernel measurement is
     /// [`KERNEL_WEIGHT`] closed-form ones.
     spent: usize,
+    /// Measurements taken in the current call slice, for deterministic test stops.
+    #[cfg(test)]
+    slice_measurements: usize,
     /// Checked at every measurement; `None` for a sweep nothing else waits on.
     stop: Option<&'a Stop>,
 }
 
 impl Sweep<'_> {
-    /// Refused once a pair before this one has decided the check.
+    /// Refused once a pair before this one has decided the check, or past the deadline.
     fn reached(&self) -> Result<()> {
-        self.stop.map_or(Ok(()), Stop::reached)
+        #[cfg(test)]
+        let taken = self.slice_measurements;
+        #[cfg(not(test))]
+        let taken = 0;
+        self.stop.map_or(Ok(()), |stop| stop.reached(taken))
+    }
+
+    fn count(&mut self, weight: usize) {
+        self.measurements += 1;
+        self.spent += weight;
+        #[cfg(test)]
+        {
+            self.slice_measurements += 1;
+        }
     }
 
     /// The exact distance between the moving shape and the fixed one, both
@@ -1509,19 +1727,52 @@ impl Sweep<'_> {
             return Ok((f64::INFINITY, [[0.0; 3]; 2]));
         }
         self.reached()?;
-        self.measurements += 1;
-        self.spent += KERNEL_WEIGHT;
+        self.count(KERNEL_WEIGHT);
         match self.relative.pose(moving, t).least_distance_to(&self.relative.pose_fixed(fixed, t)) {
             Some((d, on_moving, on_fixed)) => Ok((d, [on_moving.to_array(), on_fixed.to_array()])),
             None => bail!("the kernel could not measure the distance between {} and {against} at {}", self.moving.name, self.unit.at(t)),
         }
     }
 
+    /// Which of `targets` could be nearest one moving piece at a pose, and how
+    /// near they come at the least, both read off the meshes: `None` where a
+    /// face among them carries none to read.
+    fn nearby(&self, piece: usize, fixed: &Body, targets: &[usize], t: f64) -> Option<Nearby> {
+        let moving = &self.moving.pieces[piece];
+        if targets.is_empty() || moving.triangles().is_empty() || targets.iter().any(|&i| fixed.pieces[i].triangles().is_empty()) {
+            return None;
+        }
+        let stray = moving.stray() + targets.iter().map(|&i| fixed.pieces[i].stray()).fold(0.0, f64::max);
+        let [pose_a, pose_b] = self.relative.affines(t);
+        fixed.skin().nearby(moving.skin(), pose_b.inverse() * pose_a, targets, stray)
+    }
+
     /// The exact distance between one moving piece at a pose and the fixed
-    /// pieces it is stepped against: two triangles in closed form, anything
-    /// with a curved face through the kernel.
-    fn piece_distance(&mut self, piece: usize, fixed: &Body, targets: &[usize], t: f64) -> Result<(f64, [[f64; 3]; 2])> {
+    /// pieces it is stepped against, measured against the ones `nearby` could
+    /// not rule out. A distance past what the meshes allow says one strays
+    /// further than it is taken to, and then every target is measured.
+    fn piece_distance(&mut self, piece: usize, fixed: &Body, targets: &[usize], nearby: Option<&Nearby>, t: f64) -> Result<(f64, [[f64; 3]; 2])> {
         self.reached()?;
+        let Some(nearby) = nearby else {
+            return self.distance_to_pieces_unchecked(piece, fixed, targets, t);
+        };
+        let found = self.distance_to_pieces_unchecked(piece, fixed, &nearby.pieces, t)?;
+        if found.0 <= nearby.others_beyond_mm {
+            return Ok(found);
+        }
+        self.distance_to_pieces_unchecked(piece, fixed, targets, t)
+    }
+
+    /// The exact distance between one moving piece at a pose and some of the
+    /// fixed pieces: two triangles in closed form, anything with a curved face
+    /// through the kernel.
+    #[cfg(test)]
+    fn distance_to_pieces(&mut self, piece: usize, fixed: &Body, targets: &[usize], t: f64) -> Result<(f64, [[f64; 3]; 2])> {
+        self.reached()?;
+        self.distance_to_pieces_unchecked(piece, fixed, targets, t)
+    }
+
+    fn distance_to_pieces_unchecked(&mut self, piece: usize, fixed: &Body, targets: &[usize], t: f64) -> Result<(f64, [[f64; 3]; 2])> {
         let mut least = (f64::INFINITY, [[0.0; 3]; 2]);
         let [pose_a, pose_b] = self.relative.affines(t);
         match &self.moving.pieces[piece].geometry {
@@ -1531,14 +1782,13 @@ impl Sweep<'_> {
                 for &i in targets {
                     match &fixed.pieces[i].geometry {
                         Geometry::Triangle { points: other, .. } => {
-                            self.measurements += 1;
-                            self.spent += 1;
+                            self.count(1);
                             let (d, on_moving, on_fixed) = triangle_distance(posed, other.map(|p| pose_b.transform_point3(p)));
                             if d < least.0 {
                                 least = (d, [on_moving.to_array(), on_fixed.to_array()]);
                             }
                         }
-                        Geometry::Face(shape) => curved.push(shape),
+                        Geometry::Face { shape, .. } => curved.push(shape),
                     }
                 }
                 if !curved.is_empty() {
@@ -1551,7 +1801,7 @@ impl Sweep<'_> {
                     }
                 }
             }
-            Geometry::Face(shape) => {
+            Geometry::Face { shape, .. } => {
                 let shape = shape.clone();
                 let posed: Vec<Shape> = targets.iter().map(|&i| self.relative.pose_fixed(fixed.pieces[i].geometry.shape(), t)).collect();
                 let compound: Shape = Compound::from_shapes(posed.iter()).into();
@@ -1566,8 +1816,7 @@ impl Sweep<'_> {
         if posed.faces().count() == 0 {
             return Ok((f64::INFINITY, [[0.0; 3]; 2]));
         }
-        self.measurements += 1;
-        self.spent += KERNEL_WEIGHT;
+        self.count(KERNEL_WEIGHT);
         match self.relative.pose(moving, t).least_distance_to(posed) {
             Some((d, on_moving, on_fixed)) => Ok((d, [on_moving.to_array(), on_fixed.to_array()])),
             None => bail!("the kernel could not measure the distance between {} and {against} at {}", self.moving.name, self.unit.at(t)),
@@ -1578,8 +1827,7 @@ impl Sweep<'_> {
     /// they only touch — and where.
     fn depth(&mut self, fixed: &Body, t: f64) -> Result<MotionInterference> {
         self.reached()?;
-        self.measurements += 1;
-        self.spent += DEPTH_WEIGHT;
+        self.count(DEPTH_WEIGHT);
         let fit = backend::fit_between(&self.relative.pose(&self.moving.solid, t), &self.relative.pose_fixed(&fixed.solid, t))?;
         let (depth_mm, deepest_mm) = match (fit.depth_mm, fit.deepest_mm) {
             (Some(depth), Some(at)) => (depth, at),
@@ -1622,10 +1870,15 @@ impl Sweep<'_> {
         }
     }
 
+    /// Whether every pose of a step measures what one does.
+    fn stands_still(&self, step: &Step) -> bool {
+        self.moving.pieces[step.piece].still || step.among == Among::Still
+    }
+
     /// A step of one piece over `[lo, hi]`, aimed at the fixed pieces that
     /// can come nearer than `threshold` there: by footprint when the motion
     /// has one, else by each piece's box over the interval.
-    fn aim(&self, piece: usize, [lo, hi]: [f64; 2], threshold: f64, fixed: &Body) -> Step {
+    fn aim(&self, piece: usize, among: Among, [lo, hi]: [f64; 2], threshold: f64, fixed: &Body) -> Step {
         let moving = &self.moving.pieces[piece];
         let mut near = Vec::new();
         let mut excluded = f64::INFINITY;
@@ -1650,6 +1903,9 @@ impl Sweep<'_> {
             }
         };
         for (i, target) in fixed.pieces.iter().enumerate() {
+            if among != Among::All && target.still != (among == Among::Still) {
+                continue;
+            }
             let apart = proven(target);
             if apart < threshold {
                 near.push(i);
@@ -1661,415 +1917,19 @@ impl Sweep<'_> {
         // Nothing is known of the pieces still to be posed against; only an
         // empty target set is a bound before the first measurement.
         let bound = if near.is_empty() { excluded } else { f64::NEG_INFINITY };
-        Step { piece, lo, hi, bound, threshold, targets: near, excluded, margin, sampled: None }
+        Step { piece, among, lo, hi, bound, threshold, targets: near, excluded, margin, sampled: None }
     }
 
-    fn clear(&mut self, fixed: &Body, at_least: f64) -> Result<Clear> {
-        let [from, to] = self.range;
-        let mut out = Clear { least: None, certified_above_mm: f64::INFINITY, deepest: None, uncertified: None };
-        // The ends, on the whole solids: a body drawn inside another, or
-        // swallowing it, touches no face of it. What they measure is the
-        // least clearance until a pose in between beats it.
-        let solid = self.moving.solid.clone();
-        let mut best: Option<MotionClearance> = None;
-        for t in [from, to] {
-            let (d, closest) = self.distance(&solid, &fixed.solid, t, &fixed.name)?;
-            if d <= TOUCH_MM {
-                out.deepest = Some(self.hit(fixed, t)?);
-                return Ok(out);
-            }
-            if best.as_ref().is_none_or(|b| d < b.clearance_mm) {
-                best = Some(MotionClearance { clearance_mm: d, at: t, against: fixed.name.clone(), closest_mm: closest });
-            }
+    /// The steps a sweep starts from: each piece over the whole range, twice
+    /// where only some of the fixed body stays put under it.
+    fn first_steps(&self, fixed: &Body, threshold: f64) -> Vec<Step> {
+        let some_still = fixed.pieces.iter().any(|piece| piece.still);
+        let mut steps = Vec::new();
+        for (i, piece) in self.moving.pieces.iter().enumerate() {
+            let among: &[Among] = if piece.still || !some_still { &[Among::All] } else { &[Among::Still, Among::Stirred] };
+            steps.extend(among.iter().map(|&among| self.aim(i, among, self.range, threshold, fixed)));
         }
-        // A pose measured nearer than the check allows, on the whole solids:
-        // the check has failed there whatever the rest of the range does, and
-        // the sweep goes on only to find where it is nearest.
-        let mut violation: Option<MotionClearance> = None;
-        if best.as_ref().is_some_and(|b| b.clearance_mm < at_least) {
-            violation = best.clone();
-        }
-        let mut heap: BinaryHeap<ByBound> =
-            (0..self.moving.pieces.len()).map(|i| ByBound(self.aim(i, self.range, at_least, fixed))).collect();
-        let mut certified = false;
-        // The least bound over the range at the moment it was held, which is
-        // what the sweep has proven whatever the locating phase does after.
-        let mut proven = f64::NEG_INFINITY;
-        // What the budget stood at when the range was held: the locating
-        // phase has its own allowance after it.
-        let mut locating = 0usize;
-        while let Some(ByBound(step)) = heap.pop() {
-            // Holding the range is the check; once held, the same bounds
-            // close in on the least clearance until it is known to LOCATE_MM.
-            let goal = match &best {
-                Some(b) if certified || violation.is_some() => b.clearance_mm - LOCATE_MM,
-                _ => at_least,
-            };
-            if step.bound >= goal {
-                let bound = step.bound;
-                heap.push(ByBound(step));
-                if certified || violation.is_some() {
-                    break;
-                }
-                certified = true;
-                proven = bound;
-                locating = self.spent;
-                continue;
-            }
-            if (certified || violation.is_some()) && self.spent - locating >= LOCATE_BUDGET {
-                heap.push(ByBound(step));
-                break;
-            }
-            if !certified && violation.is_none() && self.spent >= CERTIFY_BUDGET {
-                if std::env::var_os("PARCAD_MOTION_TRACE").is_some() {
-                    trace(&heap, &self.moving);
-                }
-                out.least = best;
-                out.uncertified = Some(format!(
-                    "between {} and {} {} is {} mm from {} at the middle and may come nearer in between, and the sweep \
-                     could not hold the {at_least} mm the check asks for in {CERTIFY_BUDGET} measurements; the clearance \
-                     there is near the limit itself, so ask for a little less, or move the two apart",
-                    self.unit.at(step.lo),
-                    self.unit.at(step.hi),
-                    self.moving.name,
-                    step.sampled.map_or("an unmeasured distance".to_string(), |d| round(d).to_string()),
-                    fixed.name,
-                ));
-                return Ok(out);
-            }
-            let split = step.sampled.is_some();
-            let halves = if split {
-                let mid = 0.5 * (step.lo + step.hi);
-                vec![[step.lo, mid], [mid, step.hi]]
-            } else {
-                vec![[step.lo, step.hi]]
-            };
-            for [lo, hi] in halves {
-                // Re-aimed when the pieces left out by footprint are no longer
-                // far enough for the goal, and, where the pieces' boxes stand
-                // in for a footprint, whenever the interval changes.
-                let step = if step.excluded < goal || (split && !self.relative.invariant()) {
-                    self.aim(step.piece, [lo, hi], goal, fixed)
-                } else {
-                    Step {
-                        piece: step.piece,
-                        lo,
-                        hi,
-                        bound: step.bound,
-                        threshold: step.threshold,
-                        targets: step.targets.clone(),
-                        excluded: step.excluded,
-                        margin: step.margin,
-                        sampled: step.sampled,
-                    }
-                };
-                let mid = 0.5 * (lo + hi);
-                let (d, closest) = self.piece_distance(step.piece, fixed, &step.targets, mid)?;
-                if d <= TOUCH_MM + step.margin {
-                    out.least = best;
-                    out.deepest = Some(self.hit(fixed, mid)?);
-                    return Ok(out);
-                }
-                if best.as_ref().is_none_or(|b| d < b.clearance_mm) {
-                    best = Some(MotionClearance { clearance_mm: d, at: mid, against: fixed.name.clone(), closest_mm: closest });
-                }
-                // Nearer than allowed by more than the pieces can be wrong:
-                // a certain violation. Within the margin of it: the solids
-                // say, once, whether it is one.
-                let nearer = if d + step.margin < at_least {
-                    Some(MotionClearance { clearance_mm: d, at: mid, against: fixed.name.clone(), closest_mm: closest })
-                } else if d - step.margin < at_least && violation.is_none() {
-                    let (exact, closest) = self.distance(&solid, &fixed.solid, mid, &fixed.name)?;
-                    if exact <= TOUCH_MM {
-                        out.least = best;
-                        out.deepest = Some(self.hit(fixed, mid)?);
-                        return Ok(out);
-                    }
-                    (exact < at_least).then(|| MotionClearance { clearance_mm: exact, at: mid, against: fixed.name.clone(), closest_mm: closest })
-                } else {
-                    None
-                };
-                if let Some(nearer) = nearer {
-                    if violation.is_none() {
-                        locating = self.spent;
-                    }
-                    if violation.as_ref().is_none_or(|v| nearer.clearance_mm < v.clearance_mm) {
-                        violation = Some(nearer);
-                    }
-                }
-                let slack = self.slack(&self.moving.pieces[step.piece], &step.targets, fixed, lo, hi);
-                let bound = (d - slack - step.margin).min(step.excluded);
-                if !certified && violation.is_none() && slack < FLOOR_MM && bound < at_least {
-                    out.least = best;
-                    out.uncertified = Some(format!(
-                        "at {} {} is {} mm from {}, which is the {at_least} mm the check asks for to within the kernel's own \
-                         tolerance; ask for a little less, or move the two apart",
-                        self.unit.at(mid),
-                        self.moving.name,
-                        round(d),
-                        fixed.name
-                    ));
-                    return Ok(out);
-                }
-                heap.push(ByBound(Step { bound, sampled: Some(d), ..step }));
-            }
-        }
-        // Locating re-aims steps at a higher threshold and re-measures them
-        // against more pieces, which can leave a step's bound below what the
-        // sweep already proved; the proof stands.
-        out.certified_above_mm = heap.peek().map_or(f64::INFINITY, |ByBound(s)| s.bound.max(proven));
-        // The least pose is known; what it measures is read off the two
-        // whole solids there, so the number is exact and the points are on
-        // the bodies rather than on a piece.
-        let mut poses = Vec::new();
-        if let Some(found) = &best {
-            poses.push(found.at);
-        }
-        if let Some(found) = &violation {
-            poses.push(found.at);
-        }
-        for t in poses {
-            let (d, closest) = self.distance(&solid, &fixed.solid, t, &fixed.name)?;
-            if d <= TOUCH_MM {
-                out.least = None;
-                out.deepest = Some(self.hit(fixed, t)?);
-                return Ok(out);
-            }
-            if out.least.as_ref().is_none_or(|have| d < have.clearance_mm) {
-                out.least = Some(MotionClearance { clearance_mm: d, at: t, against: fixed.name.clone(), closest_mm: closest });
-            }
-            out.certified_above_mm = out.certified_above_mm.min(d);
-        }
-        Ok(out)
-    }
-
-    /// A pose where the two bodies meet, as a clear reading reports it: how
-    /// deep they overlap at worst nearby, and the pose they first met at,
-    /// coming from the start of the range.
-    fn hit(&mut self, fixed: &Body, t: f64) -> Result<MotionInterference> {
-        let mut deepest = self.deepest_near(fixed, t)?;
-        let [from, _] = self.range;
-        let solid = self.moving.solid.clone();
-        let (mut clear, mut meets) = (from, t);
-        if self.distance(&solid, &fixed.solid, from, &fixed.name)?.0 <= TOUCH_MM {
-            deepest.touches_from = Some(from);
-            return Ok(deepest);
-        }
-        for _ in 0..CONTACT_BISECTIONS {
-            let mid = 0.5 * (clear + meets);
-            if self.distance(&solid, &fixed.solid, mid, &fixed.name)?.0 <= TOUCH_MM {
-                meets = mid;
-            } else {
-                clear = mid;
-            }
-        }
-        deepest.touches_from = Some(meets);
-        Ok(deepest)
-    }
-
-    /// The deepest interference near a pose known to interfere: a bounded
-    /// walk outward from it for the pose where the bodies overlap most, so
-    /// the report says where the bite is, not merely where the sweep landed.
-    fn deepest_near(&mut self, fixed: &Body, t: f64) -> Result<MotionInterference> {
-        self.climb(t, DEPTH_BUDGET, |sweep, t| sweep.depth(fixed, t), |found| found.depth_mm)
-    }
-
-    /// The widest gap near a pose where the two are known to stand apart.
-    fn widest_near(&mut self, fixed: &Body, t: f64) -> Result<MotionClearance> {
-        let solid = self.moving.solid.clone();
-        self.climb(
-            t,
-            DEPTH_BUDGET,
-            |sweep, t| {
-                let (d, closest) = sweep.distance(&solid, &fixed.solid, t, &fixed.name)?;
-                Ok(MotionClearance { clearance_mm: d, at: t, against: fixed.name.clone(), closest_mm: closest })
-            },
-            |found| found.clearance_mm,
-        )
-    }
-
-    /// A bounded walk outward from `t`, either way along the range, for the
-    /// pose where `measure` reads largest by `key`: coarse strides first,
-    /// halved whenever a stride stops improving.
-    fn climb<T>(
-        &mut self,
-        t: f64,
-        budget: usize,
-        mut measure: impl FnMut(&mut Self, f64) -> Result<T>,
-        key: impl Fn(&T) -> f64,
-    ) -> Result<T> {
-        let [from, to] = self.range;
-        let mut best = measure(self, t)?;
-        let mut spent = 1;
-        let coarse = (to - from).abs() / 64.0;
-        for direction in [-1.0, 1.0] {
-            let mut stride = coarse;
-            let mut here = t;
-            while spent < budget && stride >= coarse / 16.0 {
-                let next = here + direction * stride;
-                if (next - from) * (next - to) > 0.0 {
-                    stride *= 0.5;
-                    continue;
-                }
-                let there = measure(self, next)?;
-                spent += 1;
-                if key(&there) > key(&best) {
-                    best = there;
-                    here = next;
-                } else {
-                    stride *= 0.5;
-                }
-            }
-        }
-        Ok(best)
-    }
-
-    fn catches(&mut self, fixed: &Body, deeper_than: f64) -> Result<Caught> {
-        if kind_of(&self.moving.solid)? == Kind::Surface || kind_of(&fixed.solid)? == Kind::Surface {
-            bail!("catches reads how deep two solids overlap, and a surface has no depth; thicken it first (.thicken(t))");
-        }
-        let [from, to] = self.range;
-        let mut out = Caught { deepest: None, certified_below_mm: None, uncertified: None };
-        // Branch and bound on the depth: over a step it is at most the
-        // middle's plus what the body can move across half of it.
-        struct Reach {
-            lo: f64,
-            hi: f64,
-            upper: f64,
-        }
-        let solid = self.moving.solid.clone();
-        let mut open = vec![Reach { lo: from, hi: to, upper: f64::INFINITY }];
-        let started = self.measurements;
-        let mut proven_below = 0.0f64;
-        while let Some(i) = open.iter().enumerate().max_by(|a, b| a.1.upper.total_cmp(&b.1.upper)).map(|(i, _)| i) {
-            let step = open.swap_remove(i);
-            if step.upper < deeper_than {
-                proven_below = proven_below.max(step.upper);
-                continue;
-            }
-            if self.measurements - started >= CATCH_BUDGET {
-                out.uncertified = Some(format!(
-                    "between {} and {} {} may reach up to {} mm into {} and the sweep could not settle whether it \
-                     reaches the {deeper_than} mm the check asks for in {CATCH_BUDGET} measurements; narrow the range to \
-                     where the catch happens",
-                    self.unit.at(step.lo),
-                    self.unit.at(step.hi),
-                    self.moving.name,
-                    round(step.upper),
-                    fixed.name,
-                ));
-                return Ok(out);
-            }
-            let mid = 0.5 * (step.lo + step.hi);
-            let depth = if self.distance(&solid, &fixed.solid, mid, &fixed.name)?.0 <= TOUCH_MM {
-                let here = self.depth(fixed, mid)?;
-                let depth = here.depth_mm;
-                if out.deepest.as_ref().is_none_or(|d| depth > d.depth_mm) {
-                    out.deepest = Some(here);
-                }
-                depth
-            } else {
-                0.0
-            };
-            if depth >= deeper_than {
-                // Caught; what is left to say is where it bites deepest.
-                out.deepest = Some(self.deepest_near(fixed, mid)?);
-                return Ok(out);
-            }
-            let slack = self.solid_slack(fixed, step.lo, step.hi);
-            if slack < FLOOR_MM {
-                proven_below = proven_below.max(depth);
-                continue;
-            }
-            open.push(Reach { lo: step.lo, hi: mid, upper: depth + slack });
-            open.push(Reach { lo: mid, hi: step.hi, upper: depth + slack });
-        }
-        out.certified_below_mm = Some(proven_below);
-        Ok(out)
-    }
-
-    /// Whether the two stay in contact within `within` over the whole range:
-    /// branch and bound on the whole solids, holding both the gap and the
-    /// depth under the limit. Each is at most the middle's plus what the
-    /// solids can move across half the step, since neither can change faster
-    /// than the bodies move.
-    fn pushes(&mut self, fixed: &Body, within: f64) -> Result<Pushed> {
-        if kind_of(&self.moving.solid)? == Kind::Surface || kind_of(&fixed.solid)? == Kind::Surface {
-            bail!("pushes reads how far two solids stand apart or overlap, and a surface has no depth; thicken it first (.thicken(t))");
-        }
-        let [from, to] = self.range;
-        let mut out = Pushed { widest: None, deepest: None, certified_gap_below_mm: None, certified_depth_below_mm: None, uncertified: None };
-        struct Reach {
-            lo: f64,
-            hi: f64,
-            gap_upper: f64,
-            depth_upper: f64,
-        }
-        let solid = self.moving.solid.clone();
-        let mut open = vec![Reach { lo: from, hi: to, gap_upper: f64::INFINITY, depth_upper: f64::INFINITY }];
-        let started = self.spent;
-        let (mut gap_below, mut depth_below) = (0.0f64, 0.0f64);
-        let worst = |step: &Reach| step.gap_upper.max(step.depth_upper);
-        while let Some(i) = open.iter().enumerate().max_by(|a, b| worst(a.1).total_cmp(&worst(b.1))).map(|(i, _)| i) {
-            let step = open.swap_remove(i);
-            if worst(&step) <= within {
-                gap_below = gap_below.max(step.gap_upper);
-                depth_below = depth_below.max(step.depth_upper);
-                continue;
-            }
-            if self.spent - started >= PUSH_BUDGET {
-                out.uncertified = Some(format!(
-                    "between {} and {} {} and {} may stand up to {} mm apart or bite up to {} mm deep, and the sweep could \
-                     not hold the {within} mm the check asks for in {} measurements; the contact is near the limit itself, \
-                     so allow a little more, or draw the two closer",
-                    self.unit.at(step.lo),
-                    self.unit.at(step.hi),
-                    self.moving.name,
-                    fixed.name,
-                    round(step.gap_upper),
-                    round(step.depth_upper),
-                    self.measurements,
-                ));
-                return Ok(out);
-            }
-            let mid = 0.5 * (step.lo + step.hi);
-            let (gap, closest) = self.distance(&solid, &fixed.solid, mid, &fixed.name)?;
-            let depth = if gap <= TOUCH_MM {
-                let here = self.depth(fixed, mid)?;
-                let depth = here.depth_mm;
-                if out.deepest.as_ref().is_none_or(|d| depth > d.depth_mm) {
-                    out.deepest = Some(here);
-                }
-                depth
-            } else {
-                if out.widest.as_ref().is_none_or(|w| gap > w.clearance_mm) {
-                    out.widest = Some(MotionClearance { clearance_mm: gap, at: mid, against: fixed.name.clone(), closest_mm: closest });
-                }
-                0.0
-            };
-            // Past the limit at a measured pose: the check has failed, and
-            // what is left to say is where it is worst nearby.
-            if gap > within {
-                out.widest = Some(self.widest_near(fixed, mid)?);
-                return Ok(out);
-            }
-            if depth > within {
-                out.deepest = Some(self.deepest_near(fixed, mid)?);
-                return Ok(out);
-            }
-            let slack = self.solid_slack(fixed, step.lo, step.hi);
-            if slack < FLOOR_MM {
-                gap_below = gap_below.max(gap);
-                depth_below = depth_below.max(depth);
-                continue;
-            }
-            for [lo, hi] in [[step.lo, mid], [mid, step.hi]] {
-                open.push(Reach { lo, hi, gap_upper: gap + slack, depth_upper: depth + slack });
-            }
-        }
-        out.certified_gap_below_mm = Some(gap_below);
-        out.certified_depth_below_mm = Some(depth_below);
-        Ok(out)
+        steps
     }
 
     /// A clearance the sweep found, as the pair `a`, `b` of a mechanism at a
@@ -2092,136 +1952,6 @@ impl Sweep<'_> {
     }
 }
 
-/// The least distance between two triangles and the points it is measured
-/// between: zero where they cross. Two triangles that do not cross are
-/// nearest at a vertex of one and a point of the other, or between two edges,
-/// and that is everything checked.
-fn triangle_distance(a: [DVec3; 3], b: [DVec3; 3]) -> (f64, DVec3, DVec3) {
-    let edges = |t: [DVec3; 3]| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])];
-    for (p, q) in edges(a) {
-        if let Some(hit) = segment_crosses_triangle(p, q, b) {
-            return (0.0, hit, hit);
-        }
-    }
-    for (p, q) in edges(b) {
-        if let Some(hit) = segment_crosses_triangle(p, q, a) {
-            return (0.0, hit, hit);
-        }
-    }
-    let mut best = (f64::INFINITY, DVec3::ZERO, DVec3::ZERO);
-    let mut consider = |on_a: DVec3, on_b: DVec3| {
-        let d = (on_a - on_b).length();
-        if d < best.0 {
-            best = (d, on_a, on_b);
-        }
-    };
-    for v in a {
-        consider(v, closest_on_triangle(v, b));
-    }
-    for v in b {
-        consider(closest_on_triangle(v, a), v);
-    }
-    for (p, q) in edges(a) {
-        for (r, s) in edges(b) {
-            let (on_a, on_b) = closest_between_segments(p, q, r, s);
-            consider(on_a, on_b);
-        }
-    }
-    best
-}
-
-/// Where a segment passes through a triangle, if it does: Möller–Trumbore,
-/// with the segment's own length as the ray's reach.
-fn segment_crosses_triangle(p: DVec3, q: DVec3, [a, b, c]: [DVec3; 3]) -> Option<DVec3> {
-    let dir = q - p;
-    let (e1, e2) = (b - a, c - a);
-    let h = dir.cross(e2);
-    let det = e1.dot(h);
-    if det.abs() < 1e-14 {
-        return None;
-    }
-    let f = 1.0 / det;
-    let s = p - a;
-    let u = f * s.dot(h);
-    if !(0.0..=1.0).contains(&u) {
-        return None;
-    }
-    let qv = s.cross(e1);
-    let v = f * dir.dot(qv);
-    if v < 0.0 || u + v > 1.0 {
-        return None;
-    }
-    let t = f * e2.dot(qv);
-    (0.0..=1.0).contains(&t).then(|| p + dir * t)
-}
-
-/// The point of a triangle nearest `p` (Ericson, Real-Time Collision
-/// Detection §5.1.5).
-fn closest_on_triangle(p: DVec3, [a, b, c]: [DVec3; 3]) -> DVec3 {
-    let (ab, ac, ap) = (b - a, c - a, p - a);
-    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
-    if d1 <= 0.0 && d2 <= 0.0 {
-        return a;
-    }
-    let bp = p - b;
-    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
-    if d3 >= 0.0 && d4 <= d3 {
-        return b;
-    }
-    let vc = d1 * d4 - d3 * d2;
-    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        return a + ab * (d1 / (d1 - d3));
-    }
-    let cp = p - c;
-    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
-    if d6 >= 0.0 && d5 <= d6 {
-        return c;
-    }
-    let vb = d5 * d2 - d1 * d6;
-    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        return a + ac * (d2 / (d2 - d6));
-    }
-    let va = d3 * d6 - d5 * d4;
-    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
-        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
-    }
-    let denom = 1.0 / (va + vb + vc);
-    a + ab * (vb * denom) + ac * (vc * denom)
-}
-
-/// The two nearest points of two segments (Ericson §5.1.9).
-fn closest_between_segments(p1: DVec3, q1: DVec3, p2: DVec3, q2: DVec3) -> (DVec3, DVec3) {
-    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
-    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
-    let (mut s, mut t);
-    if a <= 1e-18 && e <= 1e-18 {
-        return (p1, p2);
-    }
-    if a <= 1e-18 {
-        s = 0.0;
-        t = (f / e).clamp(0.0, 1.0);
-    } else {
-        let c = d1.dot(r);
-        if e <= 1e-18 {
-            t = 0.0;
-            s = (-c / a).clamp(0.0, 1.0);
-        } else {
-            let b = d1.dot(d2);
-            let denom = a * e - b * b;
-            s = if denom != 0.0 { ((b * f - c * e) / denom).clamp(0.0, 1.0) } else { 0.0 };
-            t = (b * s + f) / e;
-            if t < 0.0 {
-                t = 0.0;
-                s = (-c / a).clamp(0.0, 1.0);
-            } else if t > 1.0 {
-                t = 1.0;
-                s = ((b - c) / a).clamp(0.0, 1.0);
-            }
-        }
-    }
-    (p1 + d1 * s, p2 + d2 * t)
-}
-
 /// Where a sweep that ran out of budget spent it, per piece, on stderr.
 fn trace(heap: &BinaryHeap<ByBound>, moving: &Body) {
     let mut per_piece: std::collections::BTreeMap<usize, (usize, f64, f64)> = Default::default();
@@ -2238,423 +1968,4 @@ fn trace(heap: &BinaryHeap<ByBound>, moving: &Body) {
 
 fn round(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() < 1e-9
-    }
-
-    /// The closed-form distances the sweep rests on, against cases with a
-    /// known answer: a vertex over a face, two edges crossing at a gap,
-    /// coplanar triangles apart, and two that pass through each other.
-    #[test]
-    fn triangle_distances_are_exact() {
-        let floor = [DVec3::new(0.0, 0.0, 0.0), DVec3::new(10.0, 0.0, 0.0), DVec3::new(0.0, 10.0, 0.0)];
-        let hovering = [DVec3::new(2.0, 2.0, 1.5), DVec3::new(4.0, 2.0, 3.0), DVec3::new(2.0, 4.0, 3.0)];
-        let (d, on_a, on_b) = triangle_distance(hovering, floor);
-        assert!(close(d, 1.5), "{d}");
-        assert!(close(on_a.z, 1.5) && close(on_b.z, 0.0));
-        let (d, _, _) = triangle_distance(floor, hovering);
-        assert!(close(d, 1.5));
-
-        // An edge of one passes 0.25 above an edge of the other, crosswise.
-        let bridge = [DVec3::new(5.0, -3.0, 0.25), DVec3::new(5.0, 3.0, 0.25), DVec3::new(9.0, 0.0, 4.0)];
-        let (d, _, _) = triangle_distance(bridge, floor);
-        assert!(close(d, 0.25), "{d}");
-
-        let beside = [DVec3::new(12.0, 0.0, 0.0), DVec3::new(20.0, 0.0, 0.0), DVec3::new(12.0, 8.0, 0.0)];
-        let (d, _, _) = triangle_distance(floor, beside);
-        assert!(close(d, 2.0), "{d}");
-
-        let through = [DVec3::new(3.0, 3.0, -1.0), DVec3::new(3.0, 3.0, 1.0), DVec3::new(6.0, 1.0, 1.0)];
-        let (d, _, _) = triangle_distance(through, floor);
-        assert!(close(d, 0.0), "{d}");
-        let (d, _, _) = triangle_distance(floor, through);
-        assert!(close(d, 0.0), "{d}");
-    }
-
-    #[test]
-    fn a_point_to_a_triangle_in_the_plane() {
-        let tri = [DVec2::new(0.0, 0.0), DVec2::new(4.0, 0.0), DVec2::new(0.0, 4.0)];
-        assert!(close(distance_to_triangle(DVec2::new(1.0, 1.0), tri), 0.0));
-        assert!(close(distance_to_triangle(DVec2::new(-3.0, 1.0), tri), 3.0));
-        assert!(close(distance_to_triangle(DVec2::new(4.0, 4.0), tri), 8f64.sqrt()));
-    }
-
-    /// A turn's footprint keeps a triangle's band of radii and its extent
-    /// along the axis, and its reach is the furthest point per degree.
-    #[test]
-    fn a_footprint_keeps_what_a_turn_cannot_change() {
-        let frame = Frame::new(&Motion::Turn { axis: [1.0, 0.0, 0.0], at: [0.0, -28.0, 16.2], degrees: [0.0, -90.0] });
-        let tri = [DVec3::new(5.0, -28.0, 20.2), DVec3::new(7.0, -28.0, 20.2), DVec3::new(5.0, -24.0, 20.2)];
-        let (rect, reach) = frame.footprint_of_triangle(tri);
-        assert!(close(rect.lo.x, 5.0) && close(rect.hi.x, 7.0));
-        assert!(close(rect.lo.y, 4.0), "nearest radius {}", rect.lo.y);
-        assert!(close(rect.hi.y, 32f64.sqrt()), "farthest radius {}", rect.hi.y);
-        assert!(close(reach, 32f64.sqrt().to_radians()));
-        // A box straddling the axis reaches down to it.
-        let (rect, _) = frame.footprint_of_box(DVec3::new(0.0, -1.0, -1.0), DVec3::new(1.0, 2.0, 3.0));
-        assert!(close(rect.lo.y, 0.0) && close(rect.hi.y, 13f64.sqrt()));
-        // The closed-form pose agrees with the kernel's about a point.
-        let p = frame.affine(90.0).transform_point3(DVec3::new(5.0, -28.0, 20.2));
-        assert!(close(p.x, 5.0) && close(p.y, -32.0) && close(p.z, 16.2), "{p}");
-    }
-
-    #[test]
-    fn a_long_sliver_splits_into_short_pieces() {
-        let mut pieces = Vec::new();
-        split([DVec3::ZERO, DVec3::new(100.0, 0.0, 0.0), DVec3::new(0.0, 1.0, 0.0)], 8.0, &mut pieces);
-        assert!(pieces.len() >= 13, "{}", pieces.len());
-        for [a, b, c] in &pieces {
-            for (p, q) in [(a, b), (b, c), (c, a)] {
-                assert!((*p - *q).length() <= 8.0 + 1e-9);
-            }
-        }
-        let area: f64 = pieces.iter().map(|[a, b, c]| 0.5 * (*b - *a).cross(*c - *a).length()).sum();
-        assert!(close(area, 50.0), "{area}");
-    }
-
-    fn linkage(json: serde_json::Value) -> Linkage {
-        serde_json::from_value::<parcad_core::mechanism::Mechanism>(json).unwrap().resolve().unwrap()
-    }
-
-    /// The speed bound on a known chain: a slider carried on an arm. A point
-    /// 10 mm out along the arm, carried 20 mm further by the slide, turns at
-    /// up to 30 mm from the axis, so the bound counts the slide's rate once
-    /// and the turn's rate times that reach.
-    #[test]
-    fn a_chains_speed_sums_each_joints_rate_times_its_reach() {
-        let linkage = linkage(serde_json::json!({ "joints": [
-            { "body": "arm", "turns": { "about": "z", "at": [0, 0, 0] }, "knots": [[0, 0], [1, 90]] },
-            { "body": "slider", "on": "arm", "slides": { "along": "x" }, "knots": [[0, 0], [0.5, 20], [1, 20]] }
-        ] }));
-        let chain = Chain::of(&linkage, "slider");
-        assert_eq!(chain.joints.len(), 2);
-        let radii = chain.radii(&[DVec3::new(10.0, 0.0, 0.0)], 0.0);
-        assert!(close(radii[0], 1.0), "a slide carries every point 1 mm per mm");
-        assert!(close(radii[1], 30.0), "10 mm out, plus the 20 mm the slide may already have carried it: {radii:?}");
-        // Over the first half the slide runs at 40 mm per unit and the turn at 90°.
-        let speed = chain.speed(&linkage, &radii, 0.0, 0.5);
-        assert!(close(speed, 40.0 + 30.0 * 90f64.to_radians()), "{speed}");
-        // Over the second half only the turn moves it.
-        let speed = chain.speed(&linkage, &radii, 0.5, 1.0);
-        assert!(close(speed, 30.0 * 90f64.to_radians()), "{speed}");
-        // The arm's own point at 10 mm reaches only its own radius.
-        let arm = Chain::of(&linkage, "arm");
-        assert_eq!(arm.radii(&[DVec3::new(10.0, 0.0, 0.0)], 0.0), vec![10.0]);
-        // A body the mechanism does not move has no chain and no speed.
-        let still = Chain::of(&linkage, "base");
-        assert!(still.joints.is_empty());
-        assert!(close(still.speed(&linkage, &[], 0.0, 1.0), 0.0));
-    }
-
-    /// The pose the sweep applies to a shape agrees with the pose the core
-    /// computes for a point, and a box posed holds its corners.
-    #[test]
-    fn a_core_pose_is_applied_as_glam_reads_it() {
-        let linkage = linkage(serde_json::json!({ "joints": [
-            { "body": "lever", "turns": { "about": "y", "at": [-30, 0, 42] }, "knots": [[0, 0], [1, -18]] }
-        ] }));
-        let by = affine(linkage.pose_matrix("lever", 1.0));
-        // The tip 50 mm out from the pin, turned -18° about +y, rises toward +z.
-        let tip = by.transform_point3(DVec3::new(20.0, 0.0, 42.0));
-        let expected = DVec3::new(-30.0 + 50.0 * 18f64.to_radians().cos(), 0.0, 42.0 + 50.0 * 18f64.to_radians().sin());
-        assert!(close(tip.x, expected.x) && close(tip.y, expected.y) && close(tip.z, expected.z), "{tip} vs {expected}");
-        let drawn = Box3 { lo: DVec3::new(0.0, -5.0, 40.0), hi: DVec3::new(20.0, 5.0, 44.0) };
-        let posed = drawn.posed(by);
-        assert!(posed.lo.x <= tip.x && tip.x <= posed.hi.x && posed.lo.z <= tip.z && tip.z <= posed.hi.z);
-        assert!(close(Box3 { lo: DVec3::ZERO, hi: DVec3::ONE }.distance(&Box3 { lo: DVec3::new(3.0, 0.0, 0.0), hi: DVec3::new(4.0, 1.0, 1.0) }), 2.0));
-    }
-
-    /// A box from `lo` to `hi`, as two graph nodes: the cuboid and its move.
-    fn box_nodes(lo: [f64; 3], hi: [f64; 3]) -> [serde_json::Value; 2] {
-        let size = |i: usize| hi[i] - lo[i];
-        let mid = |i: usize| 0.5 * (lo[i] + hi[i]);
-        [
-            serde_json::json!({ "op": "cuboid", "size": { "x": size(0), "y": size(1), "z": size(2) } }),
-            serde_json::json!({ "op": "translate", "child": 0, "by": { "x": mid(0), "y": mid(1), "z": mid(2) } }),
-        ]
-    }
-
-    /// The lever's swing, degrees, over the drive.
-    const SWING: f64 = -18.0;
-    /// Where the lever's -y face stands in y above the point `x` when the
-    /// lever has turned `degrees` about +z through (-30, 0): the face is the
-    /// line of points 4 mm beside the lever's axis, which starts along +x.
-    fn lever_face_y(x: f64, degrees: f64) -> f64 {
-        let (s, c) = degrees.to_radians().sin_cos();
-        let along = (x + 30.0 - 4.0 * s) / c;
-        along * s - 4.0 * c
-    }
-
-    /// A lever on a pin pushing a slider, in boxes: the `lever` (60 long, 8
-    /// wide, 6 tall) turns -18° about +z through (-30, 0, 0); the `pusher`
-    /// under its tip slides along y by the law that keeps its +y face 0.05 mm
-    /// below the lever's -y face at x = 12, sampled into knots as dsl.ts
-    /// would; a `rider` sits on the pusher; a `stop` stands in the lever's
-    /// path with its top at `stop_top`, 0.52 mm clear of the lever at the end
-    /// of the swing when -21, bitten when -20; the `base` lies 1 mm under all
-    /// of it. Checks as written in the script.
-    fn lever_and_pusher(stop_top: f64, checks: serde_json::Value) -> parcad_core::graph::Doc {
-        let mut nodes = Vec::new();
-        let mut bodies = Vec::new();
-        for (name, lo, hi) in [
-            ("base", [-40.0, -40.0, -6.0], [40.0, 10.0, -1.0]),
-            ("lever", [-30.0, -4.0, 0.0], [30.0, 4.0, 6.0]),
-            ("pusher", [5.0, -14.0, 0.0], [12.0, -4.05, 6.0]),
-            ("rider", [6.0, -13.0, 7.0], [11.0, -6.0, 9.0]),
-            ("stop", [14.0, stop_top - 10.0, 0.0], [20.0, stop_top, 6.0]),
-        ] {
-            let [cuboid, mut moved] = box_nodes(lo, hi);
-            moved["child"] = serde_json::json!(nodes.len());
-            nodes.push(cuboid);
-            nodes.push(moved);
-            bodies.push(serde_json::json!({ "name": name, "child": nodes.len() - 1 }));
-        }
-        nodes.push(serde_json::json!({ "op": "bodies", "bodies": bodies }));
-        let law: Vec<[f64; 2]> = (0..=32)
-            .map(|i| {
-                let t = i as f64 / 32.0;
-                [t, lever_face_y(12.0, SWING * t) + 4.0]
-            })
-            .collect();
-        parcad_core::envelope::parse_doc(serde_json::json!({
-            "units": "mm",
-            "root": nodes.len() - 1,
-            "nodes": nodes,
-            "mechanism": { "drive": [0, 1], "joints": [
-                { "body": "lever", "turns": { "about": "z", "at": [-30, 0, 0] }, "knots": [[0, 0], [1, SWING]] },
-                { "body": "pusher", "slides": { "along": "y" }, "knots": law },
-                { "body": "rider", "on": "pusher" }
-            ] },
-            "checks": checks,
-        }))
-        .unwrap()
-    }
-
-    /// The kernel's answer to every check of the doc, the way the judge asks.
-    fn measured(doc: &parcad_core::graph::Doc) -> Vec<MechanismMeasure> {
-        let part = backend::build_part(doc).unwrap();
-        let linkage = doc.mechanism.as_ref().unwrap().resolve().unwrap();
-        let bodies: Vec<&str> = doc.bodies().unwrap().iter().map(|b| b.name.as_str()).collect();
-        let checks = doc
-            .checks
-            .iter()
-            .map(|check| match &check.pushes {
-                Some(pair) => MechanismCheck::Pushes { pair: pair.clone(), within_mm: check.within.unwrap() },
-                None => MechanismCheck::Moves {
-                    pairs: check.moving_pairs(&linkage, &bodies, &doc.checks).into_iter().map(|[a, b]| [a.to_owned(), b.to_owned()]).collect(),
-                    at_least_mm: check.at_least.unwrap_or(0.0),
-                },
-            })
-            .collect();
-        measure_mechanism(&part, &MechanismSpec { linkage, checks }).unwrap()
-    }
-
-    /// The lever and the stop, 0.52 mm apart at the end of the swing: a
-    /// moves check that passes reports that pair, that pose and that number,
-    /// certified; one asking for more fails on the same measurement; and the
-    /// pair whose relative motion is two joints — the lever against the
-    /// rider on the pusher — is swept along the drive and found nearest as
-    /// drawn.
-    #[test]
-    fn a_lever_clears_a_stop_by_what_the_sweep_measures() {
-        let doc = lever_and_pusher(
-            -21.0,
-            serde_json::json!([
-                { "moves": "all", "atLeast": 0.3 },
-                { "pushes": ["lever", "pusher"], "within": 0.15 },
-                { "moves": ["stop"], "atLeast": 0.8 },
-                { "moves": ["rider"], "atLeast": 0.3 }
-            ]),
-        );
-        let answers = measured(&doc);
-        assert_eq!(answers.len(), 4);
-        // The face slopes down toward +x, so the stop's top corner at x = 20
-        // is nearest, square to the face.
-        let expected = (lever_face_y(20.0, SWING) + 21.0) * SWING.to_radians().cos();
-        let all = &answers[0];
-        let least = all.least.as_ref().expect("a clearance was measured");
-        assert_eq!((least.a.as_str(), least.b.as_str()), ("lever", "stop"));
-        assert!((least.clearance_mm - expected).abs() < 0.01, "{} vs {expected}", least.clearance_mm);
-        assert!((least.at_drive - 1.0).abs() < 1e-6, "{}", least.at_drive);
-        assert!(all.deepest.is_none() && all.uncertified.is_none(), "{all:?}");
-        let certified = all.certified_above_mm.expect("the whole drive is held");
-        assert!(certified >= 0.3 && certified <= least.clearance_mm + 1e-9, "{certified}");
-        // The closest points are on the two bodies in the part's frame: on
-        // the stop's top corner, and 0.52 mm from it on the lever.
-        let [on_lever, on_stop] = least.closest_mm;
-        assert!((on_stop[1] + 21.0).abs() < 1e-6 && (on_stop[0] - 20.0).abs() < 1e-6, "{on_stop:?}");
-        let apart = (0..3).map(|i| (on_lever[i] - on_stop[i]).powi(2)).sum::<f64>().sqrt();
-        assert!((apart - least.clearance_mm).abs() < 1e-6);
-
-        let stricter = &answers[2];
-        let least = stricter.least.as_ref().unwrap();
-        assert!((least.clearance_mm - expected).abs() < 0.01 && least.clearance_mm < 0.8);
-        assert_eq!((least.a.as_str(), least.b.as_str()), ("lever", "stop"));
-
-        let rider = &answers[3];
-        let least = rider.least.as_ref().unwrap();
-        assert_eq!((least.a.as_str(), least.b.as_str()), ("lever", "rider"));
-        // As drawn the lever's -y face is 2 above the rider's top and its top
-        // face 1 below the rider's underside; the pusher only carries the
-        // rider further down the slope from there.
-        assert!((least.clearance_mm - 5f64.sqrt()).abs() < 0.01, "{}", least.clearance_mm);
-        assert!(least.at_drive.abs() < 0.02, "{}", least.at_drive);
-        assert!(rider.certified_above_mm.is_some_and(|c| c >= 0.3), "{rider:?}");
-    }
-
-    /// The pusher tracks the lever's face 0.05 mm away by its sampled law:
-    /// a pushes check within 0.15 holds over the whole drive with the gap
-    /// and the depth both bounded, and one within 0.03 fails on the gap at
-    /// a measured pose, the two never biting.
-    #[test]
-    fn a_pusher_tracking_the_lever_is_proven_to_be_pushed() {
-        let doc = lever_and_pusher(
-            -21.0,
-            serde_json::json!([
-                { "pushes": ["lever", "pusher"], "within": 0.15 },
-                { "pushes": ["lever", "pusher"], "within": 0.03 }
-            ]),
-        );
-        let answers = measured(&doc);
-        let held = &answers[0];
-        assert!(held.uncertified.is_none(), "{held:?}");
-        let gap = held.certified_gap_below_mm.expect("the gap is bounded");
-        assert!(gap >= 0.05 && gap <= 0.15, "{gap}");
-        // Never measured touching; what is proven of the depth is the slack
-        // of the steps that held, under the limit.
-        let depth = held.certified_depth_below_mm.expect("the depth is bounded");
-        assert!(depth <= 0.15, "{depth}");
-        assert!(held.deepest.is_none());
-        let widest = held.widest_gap.as_ref().unwrap();
-        assert!((widest.clearance_mm - 0.05).abs() < 0.002, "{}", widest.clearance_mm);
-        assert_eq!((widest.a.as_str(), widest.b.as_str()), ("lever", "pusher"));
-        assert!(held.measurements > 10);
-
-        let failed = &answers[1];
-        let widest = failed.widest_gap.as_ref().expect("the gap is past the limit somewhere");
-        assert!(widest.clearance_mm > 0.03 && widest.clearance_mm < 0.06, "{}", widest.clearance_mm);
-        assert!(failed.certified_gap_below_mm.is_none(), "a failed check proves nothing");
-        assert!(failed.deepest.is_none());
-    }
-
-    /// With the stop 1 mm taller the lever's face bites it near the end of
-    /// the swing: the moves check reports the pair, the depth measured on
-    /// the whole solids and the drive value, and the pairs after it are not
-    /// posed.
-    #[test]
-    fn a_lever_biting_a_stop_fails_at_the_drive_value_it_bites() {
-        let doc = lever_and_pusher(-20.0, serde_json::json!([{ "moves": ["stop"], "atLeast": 0.3 }]));
-        let answers = measured(&doc);
-        let bite = answers[0].deepest.as_ref().expect("the lever bites the stop");
-        assert_eq!((bite.a.as_str(), bite.b.as_str()), ("lever", "stop"));
-        assert!(bite.depth_mm > 0.05 && bite.depth_mm < 0.5, "{}", bite.depth_mm);
-        // The face reaches y = -20 at x = 20 about 17.55° in, so from drive 0.975.
-        assert!(bite.at_drive > 0.97 && bite.at_drive <= 1.0, "{}", bite.at_drive);
-        assert!(bite.deepest_mm[1] < -19.5 && bite.deepest_mm[0] > 14.0, "{:?}", bite.deepest_mm);
-        assert!(answers[0].certified_above_mm.is_none());
-    }
-
-    fn lever_turn(against: &[&str]) -> MotionSpec {
-        MotionSpec {
-            body: "lever".into(), frame: None,
-            motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [-30.0, 0.0, 0.0], degrees: [0.0, SWING] },
-            against: against.iter().map(|&name| name.to_owned()).collect(),
-            reading: MotionReading::Clear { at_least_mm: 0.3 },
-        }
-    }
-
-    /// A check against several bodies is its pairs, each swept on its own and
-    /// side by side: the least of what each pair measures alone, at the same
-    /// pose, their measurements summed, and the least of what each proves.
-    #[test]
-    fn a_check_against_several_bodies_reads_what_each_pair_reads_alone() {
-        let part = backend::build_part(&lever_and_pusher(-21.0, serde_json::json!([]))).unwrap();
-        let together = &measure(&part, &[lever_turn(&["base", "stop"])]).unwrap()[0];
-        let alone: Vec<MotionMeasure> =
-            ["base", "stop"].iter().map(|&name| measure(&part, &[lever_turn(&[name])]).unwrap().remove(0)).collect();
-        let nearest =
-            alone.iter().filter_map(|m| m.least.as_ref()).min_by(|a, b| a.clearance_mm.total_cmp(&b.clearance_mm)).unwrap();
-        let least = together.least.as_ref().unwrap();
-        assert_eq!((least.clearance_mm, least.at, least.against.as_str()), (nearest.clearance_mm, nearest.at, nearest.against.as_str()));
-        assert_eq!(together.measurements, alone.iter().map(|m| m.measurements).sum::<usize>());
-        let proven = alone.iter().map(|m| m.certified_above_mm.unwrap()).fold(f64::INFINITY, f64::min);
-        assert_eq!(together.certified_above_mm, Some(proven));
-    }
-
-    /// A long turn is swept in spans side by side, and finds what one sweep
-    /// of the whole range finds: the least clearance to within the
-    /// [`LOCATE_MM`] either locates it to, proven for the range, and a hit
-    /// where one sweep finds a hit.
-    #[test]
-    fn a_long_turn_swept_in_spans_finds_what_one_sweep_finds() {
-        let measured = |stop_top: f64, against: &str| {
-            let part = backend::build_part(&lever_and_pusher(stop_top, serde_json::json!([]))).unwrap();
-            let spec = MotionSpec {
-                motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [-30.0, 0.0, 0.0], degrees: [0.0, -90.0] },
-                ..lever_turn(&[against])
-            };
-            let in_spans = pairs(&part, std::slice::from_ref(&spec), None);
-            assert_eq!(in_spans.len(), 2, "60 mm from the axis through 90° is 94 mm, two spans of at most 60");
-            let whole = [Pair { span: Span::WHOLE, ..in_spans[0] }];
-            let fold_of = |units: &[Pair]| {
-                let swept = sweep(&part, units, vec![None; units.len()], &vec![None; units.len()], None, &mut HashMap::new());
-                match fold(std::slice::from_ref(&spec), None, units, swept).unwrap() {
-                    Folded::Measured(mut motions, _) => motions.remove(0),
-                    Folded::Waiting { .. } => unreachable!(),
-                }
-            };
-            (fold_of(&in_spans), fold_of(&whole))
-        };
-        let (in_spans, whole) = measured(-21.0, "base");
-        let (a, b) = (in_spans.least.unwrap(), whole.least.unwrap());
-        assert!((a.clearance_mm - b.clearance_mm).abs() <= LOCATE_MM, "{} against {}", a.clearance_mm, b.clearance_mm);
-        assert!(in_spans.certified_above_mm.unwrap() <= a.clearance_mm && whole.certified_above_mm.unwrap() <= b.clearance_mm);
-        let (in_spans, whole) = measured(-21.0, "stop");
-        assert!(in_spans.deepest.is_some() && whole.deepest.is_some(), "the lever swung past the stop hits it either way");
-    }
-
-    /// The first pair that hits decides its check: what the check reports is
-    /// that pair's sweep, and nothing of the pairs it names after it.
-    #[test]
-    fn the_first_pair_that_hits_decides_its_check() {
-        let part = backend::build_part(&lever_and_pusher(-20.0, serde_json::json!([]))).unwrap();
-        let decided = &measure(&part, &[lever_turn(&["stop", "base"])]).unwrap()[0];
-        let stop = &measure(&part, &[lever_turn(&["stop"])]).unwrap()[0];
-        let (hit, alone) = (decided.deepest.as_ref().expect("the lever bites the stop"), stop.deepest.as_ref().unwrap());
-        assert_eq!((hit.depth_mm, hit.at, hit.against.as_str()), (alone.depth_mm, alone.at, "stop"));
-        assert_eq!(decided.measurements, stop.measurements, "the base is not read");
-        assert!(decided.certified_above_mm.is_none());
-    }
-
-    /// A one-joint mechanism is the same sweep as a `turns` check: the lever
-    /// against the base as a mechanism pair, and as a single-body turn,
-    /// measure the same least clearance at the same pose.
-    #[test]
-    fn a_one_joint_mechanism_measures_what_a_turns_check_does() {
-        let doc = lever_and_pusher(-21.0, serde_json::json!([{ "moves": ["stop"], "atLeast": 0.3 }]));
-        let part = backend::build_part(&doc).unwrap();
-        let turn = MotionSpec {
-            body: "lever".into(), frame: None,
-            motion: Motion::Turn { axis: [0.0, 0.0, 1.0], at: [-30.0, 0.0, 0.0], degrees: [0.0, SWING] },
-            against: vec!["stop".into()],
-            reading: MotionReading::Clear { at_least_mm: 0.3 },
-        };
-        let single = &measure(&part, &[turn]).unwrap()[0];
-        let spec = MechanismSpec {
-            linkage: doc.mechanism.as_ref().unwrap().resolve().unwrap(),
-            checks: vec![MechanismCheck::Moves { pairs: vec![["lever".into(), "stop".into()]], at_least_mm: 0.3 }],
-        };
-        let as_mechanism = &measure_mechanism(&part, &spec).unwrap()[0];
-        let (one, both) = (single.least.as_ref().unwrap(), as_mechanism.least.as_ref().unwrap());
-        assert!((one.clearance_mm - both.clearance_mm).abs() < 1e-9, "{} vs {}", one.clearance_mm, both.clearance_mm);
-        assert!((one.at / SWING - both.at_drive).abs() < 1e-9);
-        assert_eq!(single.certified_above_mm, as_mechanism.certified_above_mm);
-        assert_eq!(single.measurements, as_mechanism.measurements);
-    }
 }

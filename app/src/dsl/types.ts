@@ -84,6 +84,45 @@ export interface FaceQuery {
 /** A query over B-rep faces, resolved anew on every build. */
 export type FaceSelector = FaceQuery;
 
+/** Options for `Frame.toward` and `Frame.awayFrom`: lock roll around the aim axis. */
+export interface AimOptions {
+  /**
+   * Reference "up" direction for the frame's `+y` half-plane (`"+z"`, `"top"`,
+   * `[x, y, z]`, or `{ frame, axis }`). Defaults to world `+Z`, matching `face()`.
+   * Refused when parallel to the aim axis or zero.
+   */
+  up?: DirectionRef | { frame: Frame; axis: AxisDirection };
+}
+
+/** Options for `Shape.mate` and `Group.mate`: standoff gap, axial twist, and flush coplanar alignment. */
+export interface MateOptions {
+  /** Separation along `target.z` in mm (positive moves away from `target`). Defaults to 0. */
+  gap?: number;
+  /** Twist around `target.z` in degrees (anticlockwise seen from `+target.z`). Defaults to 0. */
+  turn?: number;
+  /**
+   * When `false` (default), faces oppose (`mine.z -> -target.z`, face-to-face).
+   * When `true`, faces align in the same direction (`mine.z -> +target.z`, e.g. button top flush with panel top).
+   */
+  flush?: boolean;
+}
+
+/**
+ * Geometric selector for `Shape.piece(query)`: picks ONE solid from a
+ * multi-piece shape (such as one side of `splitAt()` or a trimmed solid)
+ * without relying on raw index order.
+ */
+export interface PieceQuery {
+  /** Pick the piece furthest along this direction (`"+x"`, `"-z"`, `"top"`, `[x, y, z]`, or `{ frame, axis }`). */
+  at?: DirectionRef | { frame: Frame; axis: AxisDirection };
+  /** Coordinate frame scoping cardinal `at` directions and `nearest` coordinates. */
+  in?: Frame;
+  /** Pick the piece with the `"largest"` or `"smallest"` volume. */
+  size?: "largest" | "smallest";
+  /** Pick the piece whose centroid is nearest to `[x, y, z]` mm (local to `in` when given). */
+  nearest?: [number, number, number];
+}
+
 /** Options for `Shape.splitAt`: which way the cut goes, and the seam it follows. */
 export interface SplitOptions {
   /** The direction `height` is measured along and the cut is square to; the way the shape prints unless given. */

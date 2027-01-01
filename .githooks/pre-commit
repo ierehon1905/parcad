@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build, unit tests and the editor-side tests. The corpus is left to pre-push:
-# it takes a minute, and a commit is not yet a claim about the geometry.
+# Build, unit tests and the editor-side tests. The corpus is left to GitHub,
+# which runs it for each push to main (pre-push says what else).
 
 # Dates in this history are UTC, and a commit's timezone offset is a statement
 # about where its author was sitting. Git takes that offset from the

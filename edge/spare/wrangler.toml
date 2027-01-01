@@ -1,0 +1,42 @@
+# The spare of a hosted parcad: the server's own image in a Cloudflare Container that sleeps until the
+# edge cannot reach the host (../src/reach.ts). docs/HOSTING.md, "A spare".
+name = "parcad-spare"
+main = "src/index.ts"
+compatibility_date = "2026-09-01"
+# Only the edge reaches it, through its binding.
+workers_dev = false
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "SPARE"
+class_name = "Spare"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Spare"]
+
+[[containers]]
+class_name = "Spare"
+scheduling_policy = "durable_object"
+
+[containers.images.parcad]
+dockerfile = "./Dockerfile"
+
+[vars]
+# Which the spare asks whether it is back, and whether both run one version.
+HOST = "https://origin.parcad.dev"
+
+# The secret SETTINGS holds what the host itself runs with, as JSON of its environment, with one of its files:
+# PARCAD_LINK_SECRET (packaging/docker/entrypoint.sh). Who may come in it reads from storage.
+
+# The developer's chat, for the daily check alone.
+[[services]]
+binding = "DEVELOPER"
+service = "parcad-edge-production"
+entrypoint = "Developer"
+
+[triggers]
+crons = ["40 6 * * *"]
+
+[observability]
+enabled = false

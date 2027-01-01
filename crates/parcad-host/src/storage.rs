@@ -4,8 +4,8 @@
 //! works as it does locally, but the folder is bounded: a save that would
 //! take the account past its bytes or its files is refused naming the fix,
 //! a part nobody has read, built or saved for `part_lifetime` is deleted,
-//! and an export or a render goes when its signed link expires. Nothing is
-//! backed up, and the front page and the server's instructions say so.
+//! and an export or a render goes when its signed link expires. The front page
+//! and the server's instructions say to keep a copy.
 //!
 //! A part's last use is its own modification time: a bundle folder's, which
 //! saving `part.js` in place never moves, so [`touch`] sets it on every read
@@ -16,12 +16,14 @@
 
 use crate::limits::{Limited, Limits};
 use crate::tenant::{self, Mode};
+use std::cell::Cell;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 /// Where the account keeps what storage does not count: its exports, which
-/// expire on their own clock, and its ledger.
-const NOT_COUNTED: &[&str] = &[".exports", crate::limits::LEDGER, crate::people::PROGRESS];
+/// expire on their own clock, its clients' sessions, the copies its public links
+/// show, which have a limit of their own, and its ledger.
+const NOT_COUNTED: &[&str] = &[".exports", crate::kept_sessions::FOLDER, crate::shared::FOLDER, crate::limits::LEDGER, crate::people::PROGRESS];
 
 /// What an account's folder holds, by the measure its quota is in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -64,6 +66,9 @@ pub fn usage(root: &Path) -> Usage {
 pub fn room_for(path: &Path, bytes: u64) -> Result<(), String> {
     let tenant = tenant::current();
     let limits = &tenant.limits;
+    if let Some(bucket) = &tenant.bucket {
+        bucket.takes_saves()?;
+    }
     if tenant.mode != Mode::Hosted || (limits.storage_bytes.is_none() && limits.storage_files.is_none()) {
         return Ok(());
     }
@@ -82,16 +87,42 @@ pub fn room_for(path: &Path, bytes: u64) -> Result<(), String> {
 /// Mark a part used now: what its expiry counts from. Best effort, and only
 /// on a hosted account.
 pub fn touch(part: &Path) {
-    if tenant::current().mode != Mode::Hosted {
+    if tenant::current().mode != Mode::Hosted || UNUSED.get() {
         return;
     }
     let _ = set_modified(part, SystemTime::now());
 }
 
+thread_local! {
+    static UNUSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run `work` without a part it reads counting as used: a page drawing pictures of its own accord keeps no part alive.
+pub fn unused<T>(work: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            UNUSED.set(self.0);
+        }
+    }
+    let _restore = Restore(UNUSED.replace(true));
+    work()
+}
+
+/// Write inside the part's folder, which moves the folder's time; under [`unused`] it is put back.
+pub fn writing_in<T>(part: &Path, write: impl FnOnce() -> T) -> T {
+    let before = UNUSED.get().then(|| std::fs::metadata(part).and_then(|meta| meta.modified()).ok()).flatten();
+    let written = write();
+    if let Some(before) = before {
+        let _ = set_modified(part, before);
+    }
+    written
+}
+
 /// A file's or a folder's modification time. Unix sets it through any handle;
 /// Windows needs the right to write attributes, and opens a folder at all only
 /// with backup semantics.
-fn set_modified(path: &Path, when: SystemTime) -> std::io::Result<()> {
+pub(crate) fn set_modified(path: &Path, when: SystemTime) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     #[cfg(windows)]
     {
@@ -124,6 +155,8 @@ pub struct Swept {
     pub parts: usize,
     pub trash: usize,
     pub histories: usize,
+    /// Public links whose account is gone.
+    pub links: usize,
 }
 
 /// Sweep every account folder under `tenants`, as of `now`: each export and
@@ -142,12 +175,19 @@ pub fn sweep(tenants: &Path, link_lifetime: Duration, limits: &Limits, now: Syst
             continue;
         }
         swept.exports += sweep_exports(&root.join(".exports"), link_lifetime, now);
+        sweep_entries(&root.join(crate::kept_sessions::FOLDER), crate::kept_sessions::LIFETIME, now);
         if let Some(lifetime) = limits.part_lifetime {
-            swept.parts += sweep_parts(&root, &root, lifetime, now, 0);
+            let shared = crate::shared::kept_for_links(&root);
+            let parts = sweep_parts(&root, &root, &shared, lifetime, now, 0);
+            if parts > 0 {
+                crate::shared::settle(&root);
+            }
+            swept.parts += parts;
             swept.trash += sweep_entries(&root.join(".trash"), lifetime, now);
             swept.histories += sweep_histories(&root, &root.join(".history"), lifetime, now, 0);
         }
     }
+    swept.links = crate::shared::sweep(tenants);
     swept
 }
 
@@ -186,8 +226,9 @@ fn sweep_exports(exports: &Path, link_lifetime: Duration, now: SystemTime) -> us
 }
 
 /// Every part under `dir` unused for longer than `lifetime`, with its
-/// history. Dotted entries are not parts; plain folders are walked into.
-fn sweep_parts(root: &Path, dir: &Path, lifetime: Duration, now: SystemTime, depth: usize) -> usize {
+/// history, but none that is `shared`: its owner would have no way left to close the link.
+/// Dotted entries are not parts; plain folders are walked into.
+fn sweep_parts(root: &Path, dir: &Path, shared: &[String], lifetime: Duration, now: SystemTime, depth: usize) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -203,14 +244,17 @@ fn sweep_parts(root: &Path, dir: &Path, lifetime: Duration, now: SystemTime, dep
         let part = name.strip_suffix(".parcad").filter(|_| path.is_dir()).or_else(|| name.strip_suffix(".js").filter(|_| path.is_file()));
         match part {
             Some(stem) => {
+                let named = path.with_file_name(stem);
+                let Ok(relative) = named.strip_prefix(root) else { continue };
+                if shared.iter().any(|part| Path::new(part) == relative) {
+                    continue;
+                }
                 if older_than(&path, lifetime, now) && remove(&path) {
                     removed += 1;
-                    if let Ok(relative) = path.with_file_name(stem).strip_prefix(root) {
-                        let _ = std::fs::remove_dir_all(root.join(".history").join(relative));
-                    }
+                    let _ = std::fs::remove_dir_all(root.join(".history").join(relative));
                 }
             }
-            None if path.is_dir() && depth < 8 => removed += sweep_parts(root, &path, lifetime, now, depth + 1),
+            None if path.is_dir() && depth < 8 => removed += sweep_parts(root, &path, shared, lifetime, now, depth + 1),
             None => {}
         }
     }
@@ -272,12 +316,16 @@ pub fn sweep_every_hour(tenants: std::path::PathBuf, link_lifetime: Duration, li
     tokio::spawn(async move {
         loop {
             let (tenants, limits) = (tenants.clone(), limits);
-            let swept = tokio::task::spawn_blocking(move || sweep(&tenants, link_lifetime, &limits, SystemTime::now())).await;
+            let swept = tokio::task::spawn_blocking(move || {
+                crate::service::let_go_of_the_unused();
+                sweep(&tenants, link_lifetime, &limits, SystemTime::now())
+            })
+            .await;
             match swept {
                 Ok(swept) if swept != Swept::default() => eprintln!(
                     "parcad: swept {} exports and renders past their links, {} parts unused for their lifetime, \
-                     {} trash entries, {} histories",
-                    swept.exports, swept.parts, swept.trash, swept.histories
+                     {} trash entries, {} histories, {} links of accounts that are gone",
+                    swept.exports, swept.parts, swept.trash, swept.histories, swept.links
                 ),
                 Ok(_) => {}
                 Err(e) => eprintln!("parcad: the storage sweep did not finish: {e}"),
@@ -328,7 +376,7 @@ mod tests {
             assert!(room_for(&a.root.join("b.parcad/part.js"), 40).is_ok(), "exactly full is allowed");
             let over = room_for(&a.root.join("b.parcad/part.js"), 41).unwrap_err();
             assert!(over.starts_with("Not saved: this account's parts already hold 60 bytes of the 100 bytes"), "{over}");
-            assert!(over.contains("Tell the user: nothing here is backed up, and a part unused for 30 days is deleted"), "{over}");
+            assert!(over.contains("Tell the user to keep a copy of what they need. A part unused for 30 days is deleted."), "{over}");
             assert!(over.contains("evaluate_part and export_part still take the script inline"), "{over}");
             assert!(room_for(&a.root.join("a.parcad/part.js"), 100).is_ok(), "replacing a file counts what it adds");
             write(&a.root.join("c.js"), "");
@@ -378,7 +426,7 @@ mod tests {
         aged(&tenants.join("Not An Account/old.js"), 400);
 
         let swept = sweep(&tenants, Duration::from_secs(86_400), &Limits::hosted(), SystemTime::now());
-        assert_eq!(swept, Swept { exports: 3, parts: 2, trash: 1, histories: 1 });
+        assert_eq!(swept, Swept { exports: 3, parts: 2, trash: 1, histories: 1, links: 0 });
         assert!(!a.join("old.parcad").exists() && !a.join("Mounts/stale.js").exists());
         assert!(!a.join(".history/old").exists(), "an expired part takes its history");
         assert!(!a.join(".history/gone").exists(), "a deleted part's old history goes");

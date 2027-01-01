@@ -23,10 +23,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import { browser, eachEvent, signIn, signedIn, type Carried } from "./account";
+import type { Dress, PackedPhoto } from "./photo-tracer";
 import type { Said } from "./assistant-log";
+import { broughtInto, type Brought } from "./brought";
 import type { FontTable } from "./dsl";
+import { asArrays, evaluatedFrom, evaluatedIn, unpackEach } from "./meshed";
 import type { Eye } from "./viewport-helpers";
-import { flatten, freePath, leafOf, parentOf, partsToBring, sourceOf } from "./projects";
+import type { ProjectList } from "./project-list";
+import { copyAsked, type SharedLink } from "./shared-link";
+import { route } from "./projects";
 
 /**
  * Is the Tauri bridge present, or are we a browser talking to the host?
@@ -67,6 +72,19 @@ const thisBrowser = () => browser(new URL(import.meta.env.BASE_URL, location.ori
  */
 const account = accountServer ? signedIn(accountServer, thisBrowser()) : null;
 
+/** Read once, and out of the address before a reload could copy it again. */
+function takeCopyAsked(): string | undefined {
+  const address = new URL(location.href);
+  const link = copyAsked(address);
+  if (!link) return undefined;
+  address.searchParams.delete("copy");
+  history.replaceState(history.state, "", address);
+  return link;
+}
+
+/** The shared part this page was opened to take a copy of, before a sign-in or after it. */
+export const copyWanted: string | undefined = accountServer ? (takeCopyAsked() ?? account?.carried()?.copy) : undefined;
+
 /** The host is in this tab: ParCAD web, signed out. */
 const inTab = inPage && !account;
 
@@ -75,9 +93,9 @@ const NOT_ANSWERING =
   "It hosts this page and its geometry kernel; start it with:\n" +
   "  cd app && bun run tauri dev";
 
-const sending = (method: string, body: unknown): RequestInit => ({
+const sending = (method: string, body: unknown, accept?: string): RequestInit => ({
   method,
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...(accept && { accept }) },
   body: JSON.stringify(body),
 });
 
@@ -141,58 +159,6 @@ function save(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-/** One part, as much as the host can say without evaluating it. */
-export interface ProjectPart {
-  kind: "part";
-  /** The leaf, for a label. */
-  name: string;
-  /** Slash-separated from the project root. This is the id everything takes. */
-  path: string;
-  /** The manifest's title, or the file stem made readable. Never empty. */
-  title: string;
-  /** False for a loose `.js`, which cannot carry a title or a thumbnail. */
-  bundle: boolean;
-  /** The script's digest: what a thumbnail must have been drawn from to be current. */
-  source: string;
-  /** The `preview.png` there is to ask for, and what it was drawn from; null when there is none. */
-  thumbnail: Drawn | null;
-  tags: string[];
-  /** Bodies the window hides when it opens the part, kept in its folder; absent when none are. */
-  hidden?: string[];
-  /** Seconds since the epoch, from the file itself. */
-  modified: number | null;
-  /** One of the parts a hosted server gives every account: saving it makes a copy of the account's own. */
-  shipped?: boolean;
-  /** In an account on a hosted server, the day (`YYYY-MM-DD`) this part is deleted unless it is opened, built or saved first. */
-  expires?: string;
-}
-
-/** Both null for a picture from before thumbnails carried them. */
-export interface Drawn {
-  source: string | null;
-  look: number | null;
-}
-
-export interface ProjectFolder {
-  kind: "folder";
-  name: string;
-  path: string;
-  children: ProjectEntry[];
-}
-
-export type ProjectEntry = ProjectFolder | ProjectPart;
-
-export interface ProjectList {
-  /** Every part, flattened — the same paths MCP lists. */
-  projects: string[];
-  /** The same parts with their folders, which is what the picker draws. */
-  tree: ProjectEntry[];
-  /** The folder on disk, so the UI can tell the user where their parts are. */
-  directory: string;
-  /** The part to open on a first visit, when this transport has an opinion. */
-  preferred?: string;
-}
-
 export async function listProjects(): Promise<ProjectList> {
   if (inTauri) return invoke<ProjectList>("list_projects");
   const listed = await get<ProjectList>("projects");
@@ -201,16 +167,6 @@ export async function listProjects(): Promise<ProjectList> {
   // The tab's host names a folder of a filesystem nobody can open; where the parts are is the browser.
   return inTab ? { ...listed, directory: "this browser" } : listed;
 }
-
-/**
- * A project path in a URL.
- *
- * `encodeURIComponent` would escape the separators, and the host's route is a
- * wildcard that expects real ones — a part in a folder would 404. Each segment
- * is escaped instead. The host re-validates whatever arrives; this is about
- * addressing, not safety.
- */
-const route = (name: string) => name.split("/").map(encodeURIComponent).join("/");
 
 export async function readProject(name: string): Promise<string> {
   return (await readProjectFiles(name)).script;
@@ -325,6 +281,13 @@ export async function convertProject(name: string): Promise<string> {
   return made.path;
 }
 
+/** The part's public link, or null when it never had one. */
+export const sharedLink = (name: string): Promise<SharedLink | null> => get<SharedLink | null>(`shared/${route(name)}`);
+
+/** Share the saved part, or show it at the link it has; stop; or say whether search engines may list it. */
+export const changeLink = (name: string, change: { do: "share" } | { do: "stop" } | { do: "in_search"; on: boolean }): Promise<SharedLink> =>
+  post<SharedLink>(`shared/${route(name)}`, change);
+
 /**
  * Hand this part's source to the user's own editor: which file, and what took
  * it.
@@ -362,20 +325,20 @@ export function editor(): Promise<Editor | null> {
  * Write a thumbnail of the script whose digest is `source`, without touching
  * the script. Refused when `part.js` has changed since.
  */
-export async function saveProjectPreview(name: string, preview: string, source: string, look: number): Promise<void> {
+export async function saveProjectPreview(name: string, preview: string, source: string, look: number, framed: number[]): Promise<void> {
   if (inTauri) {
-    await invoke("save_project_preview", { name, preview, source, look });
+    await invoke("save_project_preview", { name, preview, source, look, framed });
     return;
   }
-  await put(`preview/${route(name)}`, { preview, source, look });
+  await put(`preview/${route(name)}`, { preview, source, look, framed });
 }
 
 /** A saved part built by the host, its script run in the host's sandbox rather than this page. */
 export async function buildProject<T>(name: string): Promise<T> {
   if (inTab) return (await (await page()).host.buildProject(name)) as T;
-  if (inTauri) return invoke<T>("build_project", { name });
-  const response = await request(`built/${route(name)}`, { method: "GET" }, "could not build");
-  return (await response.json()) as T;
+  if (inTauri) return evaluatedIn<T>(await invoke<ArrayBuffer>("build_project", { name }));
+  const response = await request(`built/${route(name)}`, { method: "GET", headers: { accept: asArrays } }, "could not build");
+  return evaluatedFrom<T>(response);
 }
 
 /**
@@ -396,84 +359,15 @@ export async function projectPreview(name: string): Promise<string | null> {
   }
 }
 
-/** What a sign-in brought into the account, for the page that returns from it. */
-export interface Brought {
-  /** The part to open: the one that was on screen, where it is now. */
-  path?: string;
-  /** What the editor held of it, when that was not saved. */
-  typed?: string;
-  /** How many of the browser's parts are now the account's. */
-  count: number;
-  /** Why some did not come, when some did not. */
-  left?: string;
-}
-
-/**
- * What the sign-in that loaded this page brought, now in the account.
- *
- * The browser's own parts become parts of the account, each once: what the
- * visitor made or changed, under the names they had or the next free ones. An
- * example nobody touched is not the visitor's, and the account has its own. A
- * part of the account whose sign-in ended comes back as itself, with what was
- * typed. Undefined on every load that no sign-in carried anything into.
- */
+/** What the sign-in that loaded this page brought, now in the account, and the shared part it was opened to copy (`brought.ts`). */
 export async function broughtParts(): Promise<Brought | undefined> {
-  const carried = account?.carried();
-  if (!account || !carried) return undefined;
-  try {
-    if (carried.as === "edits") return carried.open && { path: carried.open.name, typed: carried.open.script, count: 0 };
-    return await bring(account, carried.open);
-  } finally {
-    // Once, whatever came of it: what cannot be brought must not be tried again on every load.
-    account.settle();
-  }
-}
-
-async function bring(to: NonNullable<typeof account>, open: Carried["open"]): Promise<Brought> {
-  const listed = await get<ProjectList>("projects");
-  const taken = new Set(listed.projects);
-  /** Where each script is in the account, by digest: what was there, and what this puts there. */
-  const there = new Map(flatten(listed.tree).map((part) => [part.source, part.path]));
-  const place = async (name: string, script: string, source: string) => {
-    const path = freePath(taken, parentOf(name), leafOf(name));
-    await createProject(path, script);
-    taken.add(path);
-    there.set(source, path);
-    return path;
-  };
-
-  let count = 0;
-  let left: string | undefined;
-  const mine: string[] = [];
-  try {
-    const tab = await page();
-    const examples = new Set(await Promise.all(tab.host.seedScripts().map(sourceOf)));
-    const kept = await tab.host.request("projects", { method: "GET" });
-    // Each script is read and its digest taken here: a tab that has kept an older host lists none.
-    const scripts = new Map<string, string>();
-    const browser = await Promise.all(
-      flatten(((await kept.json()) as ProjectList).tree).map(async (part) => {
-        const read = await tab.host.request(`projects/${route(part.path)}`, { method: "GET" });
-        const script = ((await read.json()) as { script: string }).script;
-        scripts.set(part.path, script);
-        return { ...part, source: await sourceOf(script) };
-      }),
-    );
-    for (const part of partsToBring(browser, { examples, there: new Set(there.keys()), before: new Set(to.brought()) })) {
-      await place(part.path, scripts.get(part.path)!, part.source);
-      mine.push(part.source);
-      count += 1;
-    }
-  } catch (failed) {
-    left = `not every part of this browser reached your account on ${to.host}: ${(failed as Error).message}\nThe rest are still in this browser: sign out to open them.`;
-  }
-  to.bring(mine);
-
-  if (!open) return { count, left };
-  const source = await sourceOf(open.script);
-  // The very script, wherever it is now; an example by its name; and only then a new part.
-  const path = there.get(source) ?? (taken.has(open.name) ? open.name : await place(open.name, open.script, source).catch(() => undefined));
-  return { path, count, left };
+  if (!account) return undefined;
+  return broughtInto(account, copyWanted, {
+    list: () => get<ProjectList>("projects"),
+    create: createProject,
+    copyShared: async (link) => (await post<{ name: string }>("copy-shared", { link })).name,
+    tab: async () => (await page()).host,
+  });
 }
 
 /** What the host has seen an agent do on the MCP endpoint it also serves. */
@@ -502,6 +396,9 @@ export const mcpThroughRelay = inTab;
  * window then builds what the user opens or edits and nothing on its own.
  */
 export const buildsAreCounted = account !== null;
+
+/** Whether a part's script runs apart from this page, which holds an account's sign-in; the dev server has no such build of it to load. */
+export const scriptsRunApart = account !== null && !import.meta.env.DEV;
 
 /** Whether the kernel runs in this page, one worker for every build. */
 export const kernelInPage = inTab;
@@ -548,7 +445,7 @@ export const accountDoor: AccountDoor | null = accountServer
  * storage or in an account on a server, where there is no path to give an
  * editor — so `openProjectSource`
  * is not a thing that fails there, it is a thing that does not exist, and the
- * button for it is not drawn. See CLAUDE.md, "A control that cannot do
+ * button for it is not drawn. See app/CLAUDE.md, "A control that cannot do
  * anything is deleted, not dimmed".
  */
 export const partsAreFiles = !inPage;
@@ -689,6 +586,20 @@ export function checkForUpdate(): Promise<AvailableUpdate | null> {
   return inTauri ? invoke<AvailableUpdate | null>("check_for_update") : Promise.resolve(null);
 }
 
+export interface UpdateDownload {
+  version: string;
+  current: string;
+  /** Null until the size of the download is known. */
+  percent: number | null;
+}
+
+/** Follow the update the desktop app is downloading; null once it stopped without installing. */
+export function onUpdateDownload(listener: (download: UpdateDownload | null) => void): () => void {
+  if (!inTauri) return () => {};
+  const listening = listen<UpdateDownload | null>("update-download", (event) => listener(event.payload));
+  return () => void listening.then((stop) => stop());
+}
+
 /** Install the update `checkForUpdate` announced and relaunch; resolves only on failure paths. */
 export function installUpdate(): Promise<void> {
   return inTauri
@@ -801,7 +712,10 @@ export function watchFirstRebuild(listener: (evaluated: unknown) => void): () =>
  * The part, as soon as it is meshed: what the snapshot does not say yet is
  * named in `measuring`, for {@link measure} to fill in while it is on screen.
  */
-export async function evaluate<T>(graph: unknown, showing?: { part?: string; source: string }): Promise<T> {
+export async function evaluate<T>(
+  graph: unknown,
+  showing?: { part?: string; source: string; first?: boolean; arriving?: string },
+): Promise<T> {
   if (inTab) {
     const host = await page();
     const shipped = showing && (await host.prebuilt.take(showing.part, showing.source));
@@ -816,9 +730,25 @@ export async function evaluate<T>(graph: unknown, showing?: { part?: string; sou
     if (already) return (await already) as T;
     return (await host.host.evaluate(graph, true)) as T;
   }
-  return inTauri
-    ? invoke<T>("evaluate", { graph, measureLater: true })
-    : post<T>("evaluate", { graph, measure_later: true });
+  if (inTauri) {
+    return evaluatedIn<T>(await invoke<ArrayBuffer>("evaluate", { graph, measureLater: true, firstDraw: showing?.first, arriving: showing?.arriving }));
+  }
+  const body = sending("POST", { graph, measure_later: true, first_draw: showing?.first, arriving: showing?.arriving }, asArrays);
+  const response = await request("evaluate", body, "the host refused the request");
+  return evaluatedFrom<T>(response);
+}
+
+/**
+ * The bodies drawn so far of an evaluation still under way, past the first
+ * `seen`: `name` is what it was sent as `arriving`. Waits a second for one, and
+ * answers with none where the kernel is in this page and nothing runs beside it.
+ */
+export async function arriving<T>(name: string, seen: number): Promise<T[]> {
+  if (inTab) return [];
+  const drawn = inTauri
+    ? await invoke<ArrayBuffer>("arriving", { name, seen })
+    : await (await request(`arriving/${name}/${seen}`, { method: "GET" }, "no bodies")).arrayBuffer();
+  return unpackEach(drawn) as T[];
 }
 
 /** The next of what an evaluation left in `measuring`, and the snapshot as far as it goes. */
@@ -869,6 +799,8 @@ export interface PhotoOffer {
   available: boolean;
   /** The photo follows the window's camera; only a host on the person's own machine. */
   live: boolean;
+  /** The host sends the scene, and this page traces it: absent from one before it could. */
+  in_page?: boolean;
   scenes: string[];
   materials: string[];
   /** The materials that show the lines a printer leaves. */
@@ -880,14 +812,16 @@ export interface PhotoOffer {
 export type Processor = "gpu" | "cpu";
 
 export async function photosOffered(): Promise<PhotoOffer | undefined> {
-  if (inTab) return undefined;
   try {
     const offer = inTauri ? await invoke<PhotoOffer>("photo_offered") : await get<PhotoOffer>("photo");
-    return offer.available === true ? offer : undefined;
+    return offer.available === true || (offer.in_page && !inTauri) ? offer : undefined;
   } catch {
     return undefined;
   }
 }
+
+/** The part on its stage, for this page to trace: `photo_scene.rs`. */
+export const photoScene = (graph: unknown, dress: Dress): Promise<PackedPhoto> => post<PackedPhoto>("photo/scene", { graph, ...dress });
 
 export const tracePhotosOn = (on: Processor): Promise<PhotoOffer> =>
   inTauri ? invoke<PhotoOffer>("trace_photos_on", { on }) : put<PhotoOffer>("photo/trace-on", { trace_on: on });

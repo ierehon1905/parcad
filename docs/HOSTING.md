@@ -63,6 +63,19 @@ number of performance cores. A 1 s part (`thread-m8-3-turns`) goes from
 600 MB (bracket) to 1.1 GB (thread) across 16 workers and the host. Idle:
 a fresh host is 3.9 MB; a warm worker holding a part is 45–100 MB.
 
+**The host keeps finished builds by weight.** The last eight stay whatever they
+weigh, and older ones while all of them come to under 256 MB (`HOSTED_BYTES`,
+`crates/parcad-host/src/service/builds.rs`), out of the gigabyte the workers'
+caps leave the host. Every account shares them and none is on disk, and
+one nobody has asked for in a day goes with the hourly sweep. With eight
+alone, a photo of a part whose build had been crowded out built it again:
+`pleated-shade` took 10.1 s from the press to the first picture, where parts whose build
+was still held took 0.4 to 0.6 s (2027-01-01, M4 Pro). A part of over
+400 000 triangles is photographed from a lighter mesh, which only a worker that
+holds the part can make, so a server makes it in the first measuring step after
+the part is drawn (`light_for_a_photo`). With both, a photo asked for after 40
+other builds is set up in 97 ms instead of 9 to 13 s.
+
 Disk: `parcad` 18 MB and `parcad-occt-worker` 32 MB.
 
 **On a 2-vCPU / 4 GB x86 box (inferred):** a cloud vCPU is 2–2.5× slower
@@ -159,10 +172,12 @@ and `parcad serve --help` lists them with their defaults:
 | wait for slots and rates | 20 s, then a reply saying when to call again | `slot-wait-s` |
 | kernel / script time per call | 60 s / 30 s | `kernel-s`, `script-s` |
 | build time per account (script, kernel and render; a call answered wholly from the caches is free) | 1,800 s a UTC day, 20,000 s a UTC month, kept across restarts | `build-seconds-per-day`, `-per-month` |
+| build time our own page in a chat spends for the account (`view_part`, `parts_page`) | 600 s a UTC day, apart from the two above | `page-seconds-per-day` |
 | request body / script | 1 MB / 256 KB (the largest part shipped is 9 KB) | `body-kb`, `script-kb` |
 | exports | 50 MB each, 60 a UTC day; swept when their link expires | `export-mb`, `exports-per-day` |
 | storage | 50 MB and 5,000 files of parts, history and trash | `storage-mb`, `storage-files` |
-| an unused part | deleted after 30 days | `part-days` |
+| an unused part | deleted after 30 days, unless it is shared | `part-days` |
+| parts shared by link | 30 at once, each within `export-mb` | `shared-parts` |
 | the same call | the same tool, or the same `/api` route that builds, with the same arguments more than 10 times in 30 s is refused; not `view_part`, which every viewer in a chat calls with the same arguments as it loads, and not a light `/api` route, which every window of an account asks on a timer | `repeats`, `repeats-within-s` |
 
 A build is a call that runs a script, the kernel or a render:
@@ -183,6 +198,18 @@ the account gets a call every second and a build every three, delayed rather
 than refused. Twenty seconds of wait, 30 of script and 60 of kernel are 110 s,
 inside the tunnel's 125 s ("What was measured through a tunnel"); the 120 s
 script backstop this replaced was not.
+
+**Our page has a purse of its own.** The viewer in a chat calls `view_part`,
+`watch_part` and `parts_page` by itself (`limits::PAGE_TOOLS`), so a fault in it
+could spend the day of a person who asked for nothing: one open card did, in an
+hour and a half. What those tools build is charged to `page-seconds-per-day` and
+never to the account's day or month, and an account whose own day is spent still
+sees its parts. The viewer shows the refusal's sentence to the person as it is, so
+it says that the part is safe and that the chat still builds. Six people's pages
+together spent about 80 s on 26 December 2026, the busiest ordinary day so far.
+Slots and rates are shared: they pace, and use nothing up. The host cannot tell the
+page from a client that calls `view_part` by hand, which gains those 600 s a day and
+no more.
 
 **The same-call guard counts tool calls and builds, not what a window
 reads.** It used to count every `/api` request, by method, path and body. A
@@ -210,7 +237,7 @@ the call has to change, and `storage_full`. The block is not in
 (1.32.2, `Client.callTool`) checks `structuredContent` against the tool's
 output schema even on an error, and throws on a mismatch, which would turn
 the limit into the protocol error claude.ai shows as "unavailable"
-(docs/GOTCHAS.md). `/api` answers the same sentence and block with 429 and
+(docs/DEV_GOTCHAS.md). `/api` answers the same sentence and block with 429 and
 `Retry-After`, 413, or 507; HTTP 429 is kept for refusals made before any tool
 runs, because one client read a 429 on `tools/list` as a dead server, and
 `initialize` and `tools/list` are never limited.
@@ -239,13 +266,15 @@ the same reply and did the same. Sonnet was not measured.
 **Each worker has a memory cap.** Four workers at the measured 1.97 GB peak
 are more than the box's 6 GB container, so a hosted server starts each one
 with `RLIMIT_DATA` at the container's memory less a gigabyte for the host,
-shared among `--builds` — 1.25 GB on the box — and its `oom_score_adj` at
+shared among `--builds` — 2.25 GB in the box's 10 GB container — and its `oom_score_adj` at
 1000, so the kernel's OOM killer takes a worker before the host
 (`parcad_occt::WorkerLimits`). `--worker-memory-mb N|off` or
 `PARCAD_WORKER_MEMORY_MB` overrides it. A worker that runs out answers "ran
 out of the N MB of memory this server gives one build", naming the fix,
-rather than the crash text about dimensions. Linux enforces the cap; macOS
-neither takes nor enforces it.
+rather than the crash text about dimensions. It ends at the first allocation
+that fails (`resident::end_at_the_cap`): the kernel's algorithms catch a
+failure and carry on, and a part would come back without what there was no memory
+for. Linux enforces the cap; macOS neither takes nor enforces it.
 
 ## Storage
 
@@ -268,15 +297,254 @@ do locally, but an account's folder is a cache with a quota, not a vault
   Reading, building and `importPart` treat one as a part; saving under its name
   makes the account a copy of its own, which then expires like any other, and
   removing that copy shows the shipped part again;
-- the server keeps no copy of its own, and its instructions tell a model that
-  parts expire and the user keeps their own copy; `list_projects` carries
-  `storage`, what the account holds of what it may. An operator's backups are
-  the operator's: the Hetzner kit's `parcad-backup` tars every account nightly
-  and keeps 14, which a hosted privacy notice has to say (mcp.parcad.dev's does).
+- its instructions tell a model that parts expire and the user keeps their own
+  copy; `list_projects` carries `storage`, what the account holds of what it may.
+  By itself the server keeps no second copy: that is "Parts in storage" below.
+  An operator's backups are the operator's: the Hetzner kit's `parcad-backup`
+  tars every account nightly and keeps 14, which a hosted privacy notice has to
+  say (mcp.parcad.dev's does).
 
 The sweep runs on start and then every hour, over every account folder under
 `--tenants-dir`, and logs what it removed. An account's folder is deleted on
-request by hand.
+request by hand; on a server with a bucket by `parcad bucket delete`, since a
+starting server fetches back a folder that is only missing here.
+
+## Parts in storage
+
+With `PARCAD_BUCKET` set, every account is kept in an S3 bucket too, and the
+server's disk is a whole copy of it that can be lost
+(`crates/parcad-host/src/bucket.rs`, cargo feature `bucket`, in the server's own
+build). The server works on its disk as before: opening, building and exporting
+ask storage nothing.
+
+- **A save is told of once it is in storage** (`PARCAD_BUCKET_FIRST=1`). The
+  account's folder is looked at before and after each request, and what differs is
+  sent before the answer. Without it storage follows the disk and no save waits:
+  how to begin on a server that has accounts already.
+- **While storage does not answer**, the save that found out says the change is on
+  the server and not safe yet, the ones after it are refused before they write, and
+  everything else works. The server asks again every 5 s and sends what is missing
+  by itself.
+- **An account is one head and its contents**: `accounts/<id>/head` lists the
+  files, `accounts/<id>/blobs/<name>` holds each content once. The head is written
+  last and only over the one this server knows (`If-Match`), so a server that dies
+  halfway leaves the state before, and two servers cannot write over each other.
+  The storage has to support that condition: R2, AWS and MinIO do.
+- **Everything is closed before it leaves**, with a key only the operator has.
+  Whoever runs the storage sees account ids, sizes and times. **Without the key the
+  bucket is worth nothing**: keep a copy away from the server.
+- **Counts and times follow within a minute**: an account's allowance spent, how it
+  gets on, the day a part was last used. The daily totals are kept the same way.
+- **Exports, renders and `preview.png` stay on the server**, and are made again.
+- **A starting server holds its disk against storage first** and fetches what is
+  missing or newer there, with every time as it was. A folder it replaces is kept
+  7 days under `stored/<id>/aside-…`. While storage is
+  silent it does not start on a disk that never had every account: it could show
+  somebody an empty one. An account that does not open is named and left out.
+- **What no account names any more is deleted** daily, once it is a day old.
+
+| Setting | |
+|---|---|
+| `PARCAD_BUCKET` | the bucket's name; unset, accounts are on the disk alone |
+| `PARCAD_BUCKET_ENDPOINT` | the S3 address without the bucket: `https://<account>.eu.r2.cloudflarestorage.com`. Not needed at AWS |
+| `PARCAD_BUCKET_REGION` | `auto` unless set, which is R2's |
+| `PARCAD_BUCKET_KEY_ID`, `PARCAD_BUCKET_SECRET` | a key that reads and writes this bucket and nothing else |
+| `PARCAD_BUCKET_SEAL` | 32 random bytes in base64, `openssl rand -base64 32`. Never changed: another key opens nothing that is there |
+| `PARCAD_BUCKET_FIRST` | `1`: a save waits for storage, and is refused without it |
+
+```bash
+parcad bucket check --tenants-dir /data/tenants --stats-dir /data/stats   # read it all back and compare
+parcad bucket fetch --tenants-dir DIR --stats-dir DIR                     # onto another disk
+parcad bucket delete ACCOUNT --tenants-dir /data/tenants                  # for good, here and there
+```
+
+`stored/health.json` beside the accounts says, every minute, whether storage
+answers (`failing_since`), whether one account is in trouble (`broken`) and how long
+saves waited. **Turning it on:** set it without `PARCAD_BUCKET_FIRST`, wait for
+`check` to find no difference, then add it. **Turning it off:** unset
+`PARCAD_BUCKET`; the disk has everything.
+
+Measured 2026-12-28 on a copy of 235 accounts, 1,806 files and 18.6 MB closed, on
+an M4 Pro with storage 30 ms away: a save waits 100 ms at the median and 113 ms at
+p95; the first sending took 25 s; an empty server had every account in 7.8 s; no
+file, time or folder differed. Of 29 saves told of before the server was killed,
+none was missing on the next one.
+
+On mcp.parcad.dev the same day, with one write to R2 taking 150 ms: a save waits
+400 ms at the median and 580 ms at most, of the 1.9 s that `save_project` takes; an
+empty disk has all 235 accounts in 3.3 s.
+
+## A spare
+
+A second server that sleeps and costs next to nothing until it is needed: the same
+image in a Cloudflare Container (`edge/spare/`), on the same storage. It needs an edge
+(`edge/`) and "Parts in storage" with `PARCAD_BUCKET_FIRST=1`. It does two things.
+
+**It stands in for a host that cannot be reached** (`edge/src/reach.ts`).
+
+- Every answer the host itself gives carries `x-parcad-answered`, its errors too. A
+  5xx without it, a refused connection, or 5 s of silence with `/api/health` silent as
+  well, and the edge asks the same request of the spare, a save included: nobody was
+  told it is saved, and one that did reach storage is found there.
+- A host found gone is asked for its health again after 15 s, and gets people back
+  the moment it answers. A long build is waited for as before.
+- What the spare answers carries `x-parcad-spare: 1`, for whoever watches the server.
+
+**It takes builds while every place on the host is taken** (`crates/parcad-host/src/far.rs`).
+A build that has waited 1 s wakes the spare, and whichever place is free first, here or
+there, takes it. Only the request to the kernel travels, and the kernel's reply comes
+back: the script, the account and its limits stay on the host. A build that reads or
+writes a file of the host's disk stays, and so does every one while the spare runs
+another version, does not wake or fails: then the line is as it was.
+
+**Two servers on one storage** (`crates/parcad-host/src/bucket/beside.rs`) see each
+other's work: before a request, a server asks storage whether the account's head is the
+one it knows (an answer is good for 2 s), and fetches what is newer. Both cannot write
+over each other, as said above. An account deleted from storage goes from a spare's disk
+too. A spare deletes nothing in storage: the hourly sweep and the daily
+look through the bucket are the host's.
+
+What the spare does without: links to files exported on the host open again once the
+host is back (a new export gives a new link), the daily totals of that time are not
+kept, and the built-in assistant is a service of the host's own box.
+
+| Setting | |
+|---|---|
+| `PARCAD_SPARE=1` | this server is a spare |
+| `PARCAD_FAR` | on the host: where the spare is reached, the edge's own address (`https://mcp.example.com`); unset, builds wait here |
+| `PARCAD_FAR_KEY` | on both: any long random text. The edge's `/far/` opens to it and to nothing else |
+| `PARCAD_FAR_BUILDS` | how many builds the host sends at once, 8 unless set |
+| `PARCAD_LINK_SECRET` | in the container: the link secret in base64, where no file can be mounted |
+
+The Worker's one secret, `SETTINGS`, is the host's environment as JSON with the link
+secret in it; the spare's own differences are in `edge/spare/src/index.ts`. Change a setting
+on the host, and put `SETTINGS` again. Tokens and revoked accounts need no such step: the host
+puts them in storage (sealed, `server/doors`) as it starts, and a spare opens to those alone,
+stopping within a minute when they change. `release.yml` puts each version to sleep there; the token it
+deploys with needs *Containers: Edit* beside *Workers Scripts: Edit*. Once a day the
+Worker wakes the spare, has it build and measure a part (`/api/ready`), compares its
+version with the host's, and writes to the developer's chat if anything is wrong.
+
+One container of 8 vCPU and 16 GiB, never more, so a day of it at full load is about
+$17; asleep it costs nothing beyond the Workers plan's $5 a month. It sleeps 10 to
+15 minutes after the last request, and once the host is back it does not wait for clients that
+only hold a stream open.
+
+Measured 2026-12-28 with 0.0.94: awake in 0.65 to 1.3 s (12 times; 6.2 s the first time
+an image is used). Everyday examples took 0.3 to 3.6 s there against 0.3 to 2.3 s on the
+host's 6 shared vCPU, and `pleated-shade`, the heaviest one, 35 to 63 s.
+
+Rehearsed the same day, 8 clients saving, building, chatting and reading back 20 times a
+second. The host killed for 20 s: 956 requests, none failed, the longest took 0.7 s. The
+host hung for 15 s with its connections open: 788 requests, none failed, the longest
+took 8.7 s. Chats begun before went on, and every save read back. A token taken away on
+the host was refused by the spare a minute later.
+
+Clients that build `wash-bottle` without a pause, each time another part, on a host with
+2 places and 3 CPUs:
+
+| Clients | Host alone | With the spare |
+|---|---|---|
+| 2 | 46 a minute, 2.6 s at the median | 50, 2.2 s |
+| 6 | 58, 6.1 s | 102, 2.8 s |
+| 12 | 52, 13.4 s | 130, 4.6 s |
+
+## Shared parts
+
+`--shared-at https://parcad.dev/p` (`PARCAD_SHARED_AT` in the container) lets
+an account make a public link to a
+part (`crates/parcad-host/src/shared.rs`); without the flag there is no
+button, no `share_part` tool and no page. The address is where people reach
+this server's `/p/`: the edge forwards `parcad.dev/p/*` to it, and a server
+with no edge gives its own name. What was decided and why is in
+docs/notes/share-a-part/README.md.
+
+- **A link shows a copy**, made when the owner presses share: the mesh, the
+  measured size, 3MF, STL and STEP, two pictures and the script for whoever
+  takes a copy. The pictures are one drawing: a messenger gets it with the
+  ParCAD logo, and the page shows it without until the part is there in 3D. It
+  is built once, under the account's own limits.
+  Opening a page reads files and runs nothing, so a stranger costs no build.
+- **The copy lives with the account**, in `<tenant>/.shared/`, and
+  `<tenants>/.shares/<id>` says which account a link belongs to. Deleting an
+  account's folder closes its links on the next request, and the hourly sweep
+  removes what pointed at it. An account in `--revoked` loses its links too.
+- **A shared part does not expire.** Its owner would otherwise find a link
+  they sent out dead, or alive with no part left to stop it from.
+- **30 shared parts per account** (`shared-parts`), each within `export-mb`.
+  They are counted apart from the account's 50 MB.
+- **No page says whose part it is**: no account, address, folder, other part or
+  earlier version. The pages set no cookie and load nothing from another site;
+  `shared_page::POLICY` is the policy the browser holds them to.
+- **"Report this part"** is on the page where an edge stands in front
+  (`--edge-key-file`), because the edge is what carries a report to the
+  developer ("A message to the developer").
+
+Taking a page down, on the machine that has the folder. A running server acts
+on it at once, the page says it was taken down, and the owner reads the reason
+where the part was shared from:
+
+```bash
+parcad shared list /data/tenants
+parcad shared take-down /data/tenants LINK --why "It copies a protected design."
+parcad shared put-back /data/tenants LINK
+```
+
+## Checking shared parts
+
+`parcad shared check` has Claude Opus look at every version put on a link, tells
+you about the ones that may break the terms, and closes a plain weapon by
+itself. **It runs only where somebody starts it.** What was decided and why is in
+docs/notes/share-a-part/README.md, "The automatic check"; how well it judges is
+in eval/shares/README.md.
+
+```bash
+export ANTHROPIC_API_KEY=…            # pays for the questions, about $0.03 each
+export PARCAD_SHARED_CHECK_KEY=…      # the edge's secret SHARED_CHECK_KEY
+parcad shared check /data/tenants --tell https://parcad.dev/p/checked \
+  --contact contact@parcad.dev --daily-usd 1 --monthly-usd 15
+```
+
+It is in the server's own build, behind the cargo feature `check-shares`, and
+no desktop build has it. `packaging/docker/compose.yaml` runs it as a container of its
+own, `shared-check`, which stays off until its profile is named. Name it in the
+`.env` beside that file, with the `PARCAD_SHARED_CHECK_*` variables, and
+`docker compose up -d` starts it, as `parcad-upgrade` does for each new version:
+`COMPOSE_PROFILES=check`. It needs the server's volume and the way out to the internet, and
+opens no port.
+
+Before it is started for people's parts:
+
+1. **The privacy notice** (`edge/src/pages.ts`) says that Anthropic receives a
+   shared part, and account holders were told, as the notice promises.
+2. **The edge** has the secret `SHARED_CHECK_KEY`, any long random string, and is
+   deployed. Without the secret `/p/checked` is a 404 and no message arrives.
+3. **The key** is one of its own, so that it can be revoked alone, in a Claude
+   workspace with a spend limit, which is what stops a fault here or a stolen key.
+   Other keys of that workspace share the limit: once it is reached, the check
+   waits as it does for a service that is down. The account keeps requests for 30 days, which Claude Opus 5.6 requires.
+
+- **What leaves the server** for a check: the title, the measured size, the
+  script and six pictures. Never an account, a folder, a link or another part.
+- **What you are told**, in the Telegram chat reports come to: a part to look at,
+  with the command that takes it down or puts it back; once per day or month,
+  that the money is spent; and that the service has not answered for six hours.
+- **What it writes**: `<tenant>/.shared/<id>.checked` per link, the version last
+  looked at and a message still to deliver; `<tenants>/.checks.json`, dollars
+  spent this day and this month by UTC; `<tenants>/.checks.lock`, held while it
+  runs, because two checks would pay twice. A `<id>.put-back` beside a link says
+  you put it back, and the check never closes that one again.
+- **Its log** says when the service is down and when an answer could not be used,
+  and nothing of what was shared or found.
+- **`PARCAD_REVOKED`** names accounts whose parts are not checked, as it names
+  those the server refuses. The compose file gives it to both.
+- **To check everything shared before today** is what the first start does, within
+  the caps and ten parts an account a day. **To check a part again**, delete its
+  `.checked` file.
+
+Stopping it at any moment loses nothing: a part with no mark is one still to
+check. `--rehearse` judges every open link once, prints a line of JSON for each
+and closes and sends nothing.
 
 ## Daily totals
 
@@ -285,17 +553,37 @@ turns it off) the server counts, per UTC day, what tells an operator whether
 the service works, and nothing that names anyone
 (`crates/parcad-host/src/stats.rs`):
 
-- calls by tool name, every `/api` request as one `/api`;
+- calls by tool name, every `/api` request as one `/api`, and those requests by
+  route, as the router spells it, which says what ParCAD web signed in is used for;
 - how many different accounts called each tool that day. Which ones is held in
   memory until the day ends and never written, so a restart can count an
   account twice that day;
-- builds charged to an account, and their seconds;
-- failures by kind (`script`, `timeout`, `kernel_crashed`, `refused`,
+- builds charged to an account, and their seconds, and how many of those our own
+  page in a chat spent (`page_build_ms`);
+- how many different accounts met each kind of trouble that day
+  (`people_by_trouble`): a kind of failure, a limit by its name,
+  `near_build_seconds_per_day` and `_per_month` for four fifths of one spent, and
+  `loop`;
+- tool calls by the client they came through and how they ended
+  (`ended_by_client`): `answered`, `failed` where what was asked was refused,
+  `broke` where the server did not manage it, `limited`;
+- the same call made over and over (`loops`), by the tool or route and the client:
+  60 times by one account in 10 minutes, or 1,000 for `watch_part`, whose every
+  wait is a call. It counts our page's calls too, which are in no total of calls, and
+  once more for each 10 minutes it goes on;
+- failures by kind (`script`, `timeout`, `kernel_crashed`, `out_of_memory`, `refused`,
   `invalid_request`, `other`), and the same failures by tool and cause: a
   word from the closed set in `mcp::cause_of` (`arguments`, `check_syntax`, `edit_not_found`,
   `print_check`, `not_judged`, `not_found`, `selector`, `look`,
   `docs_not_found`, … `unclassified`), read from the host's own refusal,
   never from what the caller sent;
+- the same failures where the caller had written something wrong, by the
+  mistake, with how many different accounts made it that day
+  (`crates/parcad-host/src/mistakes.rs`). A common one has a name
+  (`selector_or_not`, `key_as_label`, `name_not_defined`); any other thing a
+  script got wrong is under the DSL's own call the refusal is about (`rotate`,
+  `cylinder`), and `other` is mostly a script's own `throw`. Read the people
+  before the calls: one model retrying is many calls;
 - the kernel's refusals of an MCP call by the op of the node the refusal
   names first (`fillet`, `shell`, …, the graph's own op names), which says what
   models ask for that the kernel will not build. One by a check on the finished
@@ -366,6 +654,63 @@ nothing that identifies anyone, and one record per account of where it stands,
 with no log and nothing the person wrote. A count within those bounds needs no
 new notice; anything beyond them changes the notice first.
 
+## Alerts
+
+The totals say what happened to whoever reads them. A watcher reads them every
+minute and writes to the operator's Telegram chat: one message when something is
+wrong, with a sound or without one, and one without a sound when it is over. ParCAD's
+own runs away from the box, in the private operations repository, so a dead box is
+still told: it asks whether `/api/health`, the sign-in's discovery document,
+parcad.dev and parcad.dev/app answer, and a small program on the box sends it the
+counters. It sends through the edge (`Developer.tell` in `edge/src/index.ts`), with
+a button that opens a new Claude Code session on this repository with the question
+filled in. Nothing is sent until the person presses. That session sees this
+repository and the counts in its question, not the box: what it needs from there,
+it asks for as a command to run.
+
+A message names no account, address or part, because the counters name none.
+
+| alert | sound | begins | where to look |
+|---|---|---|---|
+| `down` | yes | `/api/health` has not answered for 3 minutes | the box silent too: the provider's panel. The box alive: the container, then the tunnel (`curl 127.0.0.1:20241/ready`) |
+| `spare` | no | the server's spare has answered for it for 2 minutes (`x-parcad-spare`); `down` takes its place if the spare falls too | as `down`: people work, and the server is still to be brought back ("A spare") |
+| `site` | yes | parcad.dev or its `/app/` the same | the last run of `web.yml` |
+| `signin` | yes | 3 sign-ins failed in an hour through one way in, and more than went through | that provider's status and keys; `edge/src/providers.ts`. `failed_email` is the mail service, `failed_server` our own page throwing: `edge/src/signin.ts` |
+| `mail` | no | Cloudflare would not send 2 sign-in codes in an hour, and Resend was given them: it takes 100 a day | Cloudflare → Email Sending: the day's quota, the reputation, a suspended account. `edge/src/accounts.ts`, `sendCode` |
+| `builds` | yes | 3 calls in an hour ended in `timeout`, `kernel_crashed`, `out_of_memory` or `other`; or the box's own test part, a new one each hour, failed twice; or the container restarted by itself | `timed_out` says what the kernel was on. Many ops: a slow box. One op: one part. `docker logs parcad` for a restart |
+| `limit.day`, `.month`, `.page`, `.exports`, `.storage` | yes | someone was refused for a day's or month's build time, the page's, a day's exports or storage; over when that limit is whole again | `loops` and `page_build_ms` first: ours or theirs? A person who truly builds that much wants a higher limit |
+| `loop` | yes | `loops` grew | a tool of `PAGE_TOOLS`: `app/src/viewer/`, what made the page ask again. Any other: what the reply told the model, "What a small model does with one" above |
+| `errors` | yes | 60 % of at least 20 calls in an hour ended in `failed` or `broke`, in one client or in all. An ordinary day has 2 to 13 % | `failed_by_tool` for the cause, then what the last release changed |
+| `load` | yes | processors 90 % busy over 15 minutes, memory 90 % used, a process killed for memory, or 3 builds in 15 minutes found no slot | `docker stats`; a `loop` alert beside it is the cause |
+| `near.day`, `.month` | no | someone has spent 80 % of a day's or month's build time | as `limit`, with time left |
+| `release.release`, `.web`, `.publish`, `.box` | no | a build, the site or a package failed on `main` or a version; or a built version is not on the box after 30 minutes; or the box refused it | the run's log; `journalctl -u parcad-upgrade`; `/srv/parcad/upgrades/refused.log` |
+| `door` | no | no new account for 14 hours. The longest ordinary gap is 12 | sign in yourself, then look for ParCAD in the directories |
+| `crowd` | no | 15 new accounts in an hour. The most in an ordinary one is 5 | whether `load` holds, and where they come from |
+| `disk`, `backup`, `cert` | no | 80 % full; the last copy 26 hours old or failed; 14 days left | `docker system df`; `journalctl -u parcad-backup`; the DNS provider |
+| `outside` | no | no encrypted copy has left the box for an hour; one leaves every 15 minutes | `journalctl -u parcad-copy` |
+| `money`, `assistant` | no | the built-in assistant spent 80 % of its day's or month's cap; its container is down | the provider's usage page; `docker logs parcad-assistant` |
+| `silent` | no | the box has sent no counters for 5 minutes and ParCAD answers | the program on the box that sends them |
+
+Rules that would tell one trouble twice wait for each other: while builds break,
+`errors` says nothing. Trouble that comes and goes has to stay away longer each time
+before it is over, so a day of it is a handful of messages. An hour is compared
+across midnight, and a watcher that slept compares nothing older than an hour.
+
+A sign-in is counted by its way and how it ended, `done_google` or `failed_google`,
+beside the page counts (`countSignIn` in `edge/src/counts.ts`), and a code Resend had
+to send as `resent_email`. Giving up at the
+provider, a wrong code, and an address the provider will not vouch for or the mail
+service does not take are no failures.
+
+What the counters say of now, on the box:
+
+```bash
+docker exec parcad parcad stats /data/stats --days 1
+```
+
+What no alert covers: errors the edge answers itself while `/api/health` works, and
+a watcher that has stopped, which only its own page shows.
+
 ## A message to the developer
 
 Behind an edge, a hosted server lists one more tool, `send_feedback`: the
@@ -410,7 +755,7 @@ another. `parcad serve --hosted` requires `--tokens`, `--tenants-dir` and
 `--hosted`, because a kernel that evaluates anyone's script must never sit on
 a routable address unauthenticated. rmcp's host allow-list must name the
 public hostname, which is what `--public-host` does, or every request behind
-the tunnel is a 403 (docs/GOTCHAS.md). The flag takes the host with an
+the tunnel is a 403 (docs/DEV_GOTCHAS.md). The flag takes the host with an
 optional port and an optional scheme, `https://` when none is written:
 `cad.example.com` behind a TLS front, `http://127.0.0.1:4398` for a host under
 test with none, and every `url` a reply carries starts with it; a path, a
@@ -568,6 +913,71 @@ when losing that client is the accepted price of the listing. That is
 `PARCAD_LIST_WITHOUT_SIGN_IN=1` in parcad-infra's deploy and
 `LIST_WITHOUT_SIGN_IN = "1"` in the edge's production vars, not a code change.
 
+### A first part before sign-in
+
+`--guests DIR` on the host (`PARCAD_GUESTS=1` in the container) and `GUESTS=1` at the edge.
+Nobody is a guest without both. A person in Claude makes, sees and changes a part
+with no account, and is asked to sign in when they want the file.
+`crates/parcad-host/src/guests.rs` is all of it.
+
+- **Who is a guest.** A call with no bearer from the addresses Anthropic publishes for
+  its connectors, which the edge checks (`fromClaude`) and tells the host in a signed pass: the
+  host answers whoever finds its own address, and takes nobody else's word. A request that
+  carries any bearer, live or dead, and everyone elsewhere, meets what they meet without the
+  switch.
+- **What finds the part.** Claude's calls carry no session, so nothing tells one guest
+  from another. `save_project` ends the name with a key of 10 random letters, and that
+  name alone finds the part. Each key is a folder of its own in `DIR`, kept for a day, and only the
+  host makes one: ten letters with no folder are part of the name, since one English word in five of
+  that length could be a key, as in `cable-management`. A name an account has a part under always
+  means that part.
+  `DIR` lies outside the accounts' folder, so nothing that walks accounts meets a guest, and on
+  its disk, since the part is moved from one to the other. Leave it out of every backup: the
+  privacy notice says a guest's part is deleted after about a day. A guest's id begins with a dash,
+  which no account's can, so what is an account's alone (storage, sessions, counts of people)
+  asks `TenantId::is_account`.
+- **What asks for sign-in.** `export_part` and `share_part` of a keyed part, `photograph_part`, `my_parts`,
+  and `save_project` of a keyed part as it already is, which is a wish to keep it: a 401
+  naming the sign-in, which Claude answers with a Connect card. Its documentation promises the
+  same call again; on 2026-12-30 claude.ai waited for the person to write one more message.
+  The 401 names the scope `mid-chat` too, by which the edge sends a new account straight back to
+  its chat, past the first requests it offers everybody else.
+  A model asked to keep the part calls `my_parts`, which sends no script, and `open_project`
+  after the sign-in.
+- **What does not.** `list_projects`, and in every other tool a name without a key, are answered in words.
+  Models list the parts, or open one by its plain name, before the first part is seen; a
+  401 there ended 3 of 4 trial chats with no part made.
+- **What a person's own press gets.** Claude shows "Not available" and no Connect card for a
+  401 to a call its page or library made, so those never meet one. `my_parts` opened from the
+  library is the page with what to ask for first, the examples, and a line for whoever has
+  parts already: it says "Show my ParCAD parts" in the chat, and the model's call asks for the
+  sign-in. On the 3D page My parts opens the list, which for a guest is the part they made and
+  the examples, and Share opens its panel; each says what signing in gives. The page has no way
+  to open the sign-in itself, so the press on Sign in says in the chat "Save this part to my
+  ParCAD account", whatever the person came for: asked by a page for a public link, a model stops
+  to ask whether it may. `pressed` tells the two apart by the client name Claude
+  sends: `claude-ai` for a press. Were that name to change, a guest's library would say
+  "Not available", and nobody signed in would notice.
+- **How the page knows who is there.** The server says it with every answer to the page's wait
+  (`watch_part`, `sharing`), and answers at once where it is not what the page knew. So a panel
+  opens with what is true and has nothing to load: after a sign-in it turns to the link by
+  itself, at once on coming back to the page and within 12 s while it is on screen. The list has
+  no wait, and is read again every 15 s until the person has signed in.
+- **What signing in does.** The first call an account makes with the keyed name moves the
+  part and its earlier versions into the account under its plain name. What the old name became
+  is kept in the account's `.claimed`, in storage with the rest of it, so the chat goes on
+  finding the part by it, on a server with no guests too.
+- **What bounds it.** All guests share one build line, half of the server's and at least one, so the other
+  half is always the accounts'; and a total of builds a day, in memory, past which a guest is asked
+  to sign in. Calls come with nothing that tells people apart, so no guest has a rate of their own.
+- **Whether it helps.** `parcad stats` has a line of guests: their calls by tool, how often they
+  were asked to sign in, and how many of their parts came into an account. They are in no count
+  of people. `save_project` among their calls, beside the new accounts that built
+  (`parcad people`), is how many more people a day made a part.
+- **While a spare stands in** it knows no guests: a person with no account is asked to sign in.
+
+`tools/list` is one public answer for everybody, so guests change no tool and no argument.
+
 ## Where to run it
 
 Prices fetched from each provider's own pages on 2026-11-04. A build of a
@@ -616,16 +1026,25 @@ be done from this repository.
 
 ### The release and its image
 
-On a `v<version>` tag, `release.yml`'s `image` job waits only for the Linux
-build. It builds `ghcr.io/ierehon1905/parcad:<version>` from that build's
-archive, the same file the draft will carry. The Dockerfile gets it as
-`PARCAD_SOURCE=local`, because a draft's files have no download URL yet. The
-job then puts one account through the image with `packaging/docker/smoke.sh`
-(token, handshake, build, export, the signed url fetched back) and pushes it
-with the workflow's own token. That is about 40 minutes after the tag, where
-the draft waits up to 75 for the macOS and Windows builds. So a fix reaches the
-box (`PARCAD_VERSION` in `/srv/parcad/.env`, then `docker compose pull &&
-docker compose up -d`) before the release is read or published.
+On a `v<version>` tag, `release.yml` calls `hosted.yml`, which builds the server
+apart from the desktop apps. Its archive is the same file the release will carry.
+The Dockerfile gets it as `PARCAD_SOURCE=local`, because the release has no
+download URL yet. While the corpus and the unit tests run, the `image` job puts
+one account through the image with `packaging/docker/smoke.sh` (token, handshake,
+build, export, the signed url fetched back) and pushes it with the workflow's own
+token as `candidate`, which nothing follows. Once all of it has passed, the `live`
+job names that digest `<version>` and `hosted`.
+
+A box that follows the releases looks at `hosted` every ten seconds and upgrades
+itself ("Upgrading", below). The workflow only watches `/api/health` from
+outside: the release is published once the server has run the version for two
+minutes, and not at all if it went back.
+
+The box pulls because the other way round is worse to lose. A GitHub job that
+connects needs a key to the box among the repository's secrets, readable by any
+workflow that reaches `main`, and a port or a tunnel for it to arrive through; a
+box that pulls needs neither, and checks and goes back when GitHub is away too.
+What it trusts is what it trusted before: this repository's package.
 
 `latest` moves only when the release is published: `publish.yml` then copies
 `<version>`'s manifest to `latest`, without rebuilding, so `latest` is the very
@@ -654,11 +1073,15 @@ replaced without touching them.
 
 ### The connector's icon
 
-claude.ai draws a custom connector's mark from the favicon of the connector
-URL's registrable domain, through Google's favicon service
-(`google.com/s2/favicons?domain=<domain>`), and ignores `serverInfo.icons`,
-`logo_uri` and whatever the MCP origin itself serves — several operators
-measured it in anthropics/claude-ai-mcp#152 through 2026-07. So a
+The server declares its mark inline in `serverInfo.icons` (`chat_viewer::icon`).
+Claude's docs say it draws that one in the title bar and tab of a 3D view, for a
+Verified listing or a custom connector whose address no listing has
+([the rules](https://claude.com/docs/connectors/building/mcp-apps/design-guidelines#declare-an-app-icon-for-claude)).
+For every other connector, and everywhere else, claude.ai draws the favicon of
+the connector URL's registrable domain, through Google's favicon service
+(`google.com/s2/favicons?domain=<domain>`), whatever `logo_uri` says or the MCP
+origin itself serves — several operators measured it in
+anthropics/claude-ai-mcp#152 through 2026-07. So a
 `*.trycloudflare.com` connector wears Cloudflare's mark, a platform subdomain
 a globe, and only a domain of our own can wear ParCAD's. A hosted host answers
 `/` with a front page linking the bundle's icons, and serves `/favicon.ico`
@@ -740,7 +1163,8 @@ packaging/docker/smoke.sh https://cad.example.com "$TOKEN"
 | tunnel token | Cloudflare, at tunnel creation | Hetzner's *Cloud config* (the server's metadata), then `/etc/cloudflared/tunnel.env`, root only | you, once, in the dashboard |
 | account token | `parcad-token` on the box | its hash in `/srv/parcad/tokens`; the token in the client's own secret store | you, once, on stdout |
 | link secret | the host, first start | `/data/link-secret` on the volume | nobody |
-| GitHub | — | none: `release.yml` and `publish.yml` push with the workflow's token | — |
+| the upgrade's own account, `smoke` | `parcad-upgrade` on the box, once | `/etc/parcad/check-token`, root only; its hash in `/srv/parcad/tokens` | nobody |
+| GitHub | — | none for the server: `release.yml` and `publish.yml` push with the workflow's token, and the box pulls a public image | — |
 
 Rotating: a new tunnel token is a new `tunnel.env` and `systemctl restart
 cloudflared`; a revoked account is its line deleted from the tokens file and
@@ -782,10 +1206,40 @@ event stream would then be the thing to measure.
 
 ### Upgrading
 
-Edit `PARCAD_VERSION` in `/srv/parcad/.env`, then in that folder `docker
-compose pull && docker compose up -d`. The parts and the link secret stay on
+`parcad-upgrade <version>` on the box, or `parcad-upgrade --follow` once for every
+release from then on: it switches, checks the health block and one real build,
+and puts the version before it back if either fails
+(`packaging/hetzner/README.md`, "Upgrading"; `packaging/hetzner/test-upgrade.sh`
+is the rehearsal). The parts and the link secret stay on
 the volume; the backup from 03:30 UTC is in `/srv/parcad/backups`, and
 `rsync -a root@<box>:/srv/parcad/backups/ ./` pulls them off the box.
+
+### Two servers on one volume
+
+A server may be replaced with nobody noticing: start the new one beside the old one
+on the same volume, send people to the new one, let the old one finish, stop it. A
+blue-green proxy does that (Kamal, for one), and four things in the server make it safe.
+
+- **`/api/ready`** answers 200 once this server has itself built `examples/bracket.js`
+  and measured it as `eval/cases/bracket.json` records, and 503 with the reason until
+  then. `/api/health` says only that it listens, which an image with a broken worker
+  does too. Point the proxy's check at `/api/ready`. It charges no account and is in no count.
+- **`SIGTERM`** ends no call: the server takes no new connection, answers what it was
+  asked and exits. Give it as long as a call may take (`docker stop -t 130`); the ten
+  seconds Docker waits by default cut the longer builds.
+- **An event stream would hold the old server open for good**, so the old one ends its
+  own. The server people are sent to writes its name in `/data/serving` at the first
+  request other than those two; another that finds a name not its own ends its GET
+  streams, and a window or a client opens them again on the new one.
+- **What two servers both write is read again under a lock on its folder**
+  (`folder_lock.rs`): the ledgers, the totals, the share records. A client on an MCP
+  protocol before 2026-07-28 keeps its session: what it said at `initialize` is in its
+  account's `.sessions/` for seven days, the newest hundred, and follows the account into
+  storage where there is one (`kept_sessions.rs`).
+
+What each server still counts by itself is the pace of calls and the builds at once, so
+an account may have up to twice those while two are up. Both need room in memory for the
+same reason.
 
 A client does not read the version to learn whether a host is hosted. It
 reads `/api/health`, which carries `"hosted": true|false` and `"features":

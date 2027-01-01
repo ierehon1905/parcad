@@ -16,7 +16,7 @@ pub struct SymmetryReport {
     /// `flagged`, then how many pairs and what is asked; `stated`, then the
     /// brief's own words.
     pub verdict: String,
-    /// The script's `brief({ asymmetric })`: the reason these pairs are meant.
+    /// The script's `brief: { asymmetric }`: the reason these pairs are meant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stated: Option<String>,
     pub unmirrored: Vec<UnmirroredPair>,
@@ -104,11 +104,11 @@ impl SymmetryReport {
         };
         let what = noun(found.iter().all(|pair| pair.holes));
         let verdict = match stated {
-            Some(reason) => format!("stated: {pairs} of alike {what} {stand} unmirrored and {are} meant, as brief() says: \"{reason}\""),
+            Some(reason) => format!("stated: {pairs} of alike {what} {stand} unmirrored and {are} meant, as the brief says: \"{reason}\""),
             None => format!(
                 "flagged: {pairs} of alike {what} {stand} unmirrored, {on} a body whose other round faces mirror. Tell the user \
                  where they stand, and why if you placed them, before saying the part is done. If the user says it is meant, \
-                 write their reason as brief({{ asymmetric: \"…\" }}): their word, never one written to clear this flag. \
+                 write their reason as `brief: {{ asymmetric: \"…\" }}`: their word, never one written to clear this flag. \
                  Otherwise mirror the pair"
             ),
         };
@@ -151,7 +151,7 @@ mod tests {
         assert!(stated.unmirrored[1].what.starts_with("2 of the 4 alike round faces Ø3.4"), "{}", stated.unmirrored[1].what);
         assert_eq!(
             stated.verdict,
-            "stated: 2 pairs of alike round faces stand unmirrored and are meant, as brief() says: \"the front screws clear the power cable\""
+            "stated: 2 pairs of alike round faces stand unmirrored and are meant, as the brief says: \"the front screws clear the power cable\""
         );
         assert_eq!(stated.stated.as_deref(), Some("the front screws clear the power cable"));
     }

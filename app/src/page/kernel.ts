@@ -11,6 +11,7 @@
  * download.
  */
 
+import { DID_NOT_START } from "./start-failure";
 import type { FromWorker, ToWorker } from "./kernel-worker";
 
 /** Where the build put the kernel, and how big it is. See `vite.config.ts`. */
@@ -46,7 +47,7 @@ function compile(): Promise<WebAssembly.Module> {
     const url = new URL(__PARCAD_KERNEL__.wasm, document.baseURI).href;
     const response = await fetch(url);
     if (!response.ok || !response.body) {
-      throw new Error(`the geometry kernel did not download (${response.status} from ${url}); reload the page to try again`);
+      throw new Error(`the download failed: ${response.status}`);
     }
     const total = __PARCAD_KERNEL__.bytes;
     const reader = response.body.getReader();
@@ -101,7 +102,7 @@ async function start(): Promise<Running> {
   const worker = new Worker(new URL("./kernel-worker.ts", import.meta.url), { type: "module" });
   const started: Running = { worker, stage: "starting up", ready: Promise.resolve() };
   started.ready = new Promise<void>((resolve, reject) => {
-    const failed = (detail: string) => reject(new Error(`the geometry kernel did not start in this tab (${detail}); reload the page`));
+    const failed = (detail: string) => reject(new Error(`${DID_NOT_START} (${detail}); reload the page`));
     worker.onmessage = (event: MessageEvent<FromWorker>) => {
       if (event.data.kind === "ready") resolve();
       if (event.data.kind === "died") failed(event.data.detail);

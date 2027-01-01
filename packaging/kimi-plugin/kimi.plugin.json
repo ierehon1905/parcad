@@ -1,0 +1,54 @@
+{
+  "name": "parcad",
+  "version": "0.0.107",
+  "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
+  "author": {
+    "name": "Leon Minasian",
+    "email": "contact@parcad.dev"
+  },
+  "homepage": "https://parcad.dev",
+  "license": "AGPL-3.0-or-later",
+  "keywords": [
+    "cad",
+    "3d-printing",
+    "step",
+    "3mf",
+    "stl",
+    "parametric"
+  ],
+  "skills": "./skills/",
+  "mcpServers": {
+    "parcad": {
+      "url": "https://mcp.parcad.dev/mcp"
+    }
+  },
+  "interface": {
+    "defaultLocale": "en-US",
+    "locales": "./locales/",
+    "displayName": "ParCAD",
+    "shortDescription": "Design parts for 3D printing and machining",
+    "longDescription": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
+    "developerName": "Leon Minasian",
+    "websiteURL": "https://parcad.dev",
+    "iconUrl": "https://parcad.dev/icon-512.png",
+    "category": "PRODUCTIVITY",
+    "tryPrompts": [
+      "Design a box for a deck of cards with a hinged lid",
+      "Make a stand that holds my phone at 60°",
+      "Make a 30 mm knurled knob for a 6 mm D-shaped shaft"
+    ],
+    "mcpOverrides": {
+      "parcad": {
+        "displayName": "ParCAD",
+        "description": "Builds, measures, checks and exports parts in your ParCAD account.",
+        "iconUrl": "https://parcad.dev/icon-512.png"
+      }
+    },
+    "skillOverrides": {
+      "parcad": {
+        "displayName": "ParCAD",
+        "description": "Shows Kimi how to design a part, measure it and check it with ParCAD."
+      }
+    }
+  }
+}

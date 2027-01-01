@@ -23,6 +23,10 @@ const MARK_FLOOR_MM: f64 = 0.4;
 const MARK_SIZES: [f64; 6] = [1.0, 0.85, 0.7, 0.6, 0.5, 0.42];
 /// A slice this far in from a flat lies in the flat's own outline, mm.
 const JUST_INSIDE_MM: f64 = 0.01;
+/// A flat this near an end of the solid is that end, mm: a measured extent carries the shape's own tolerance.
+const ON_AN_END_MM: f64 = 1e-5;
+/// How far a wall may lean over its whole height and still run straight, mm: a tenth of the usual gap.
+const STRAIGHT_MM: f64 = 0.02;
 
 fn unit(way: Option<V3>, id: NodeId, label: &str) -> Result<DVec3> {
     let way = way.map_or(DVec3::Z, v);
@@ -168,7 +172,7 @@ fn placed(doc: &Doc, id: NodeId, label: &str, child: NodeId, level: f64, up: Opt
         };
         bail!("node {id} ({label}) cuts where there is no room for {asked}, with {WALL_MM} mm of wall round each: {fix}");
     };
-    breadcrumb(&format!("pins {} mm across, {} mm deep at {:.2?}", found.across, found.deep, found.at));
+    note(&format!("pins {} mm across, {} mm deep at {:.2?}", found.across, found.deep, found.at));
     LAST_PLACED.set(Some((whole.shape.clone(), key, found.clone())));
     Ok(found)
 }
@@ -184,8 +188,8 @@ pub(in crate::backend) fn with_pin_holes(doc: &Doc, node: &parcad_core::graph::N
 /// A solid less `tools`, its frame and nothing else of what it was kept.
 fn cut_into(solid: BuiltShape, tools: Vec<BuiltShape>, tag: Option<&str>, offset: DVec3) -> Result<BuiltShape> {
     let cut = boolean_in_layers(solid, tools, true, tag);
-    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage);
-    Ok(BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default() })
+    let (shape, lineage) = unified_tracked(cut.shape, cut.lineage, &cut.inputs);
+    Ok(BuiltShape { shape, lineage, features: cut.features, collisions: cut.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -243,6 +247,21 @@ pub(in crate::backend) fn lower_mark(doc: &Doc, node: &parcad_core::graph::Node,
     Ok(cut)
 }
 
+/// The solid an outline sweeps along `way`. A line sweeps a plane and an arc a
+/// cylinder; any other curve's wall is ruled between its two ends, as `extrude`
+/// makes it, since the kernel misreads the volume behind an extruded surface
+/// (docs/GOTCHAS.md, "The volume integral misreads a wavy B-spline wall").
+fn swept(outline: &Wire, way: DVec3) -> Result<Shape> {
+    let prism = Shape::from(Face::from_wire(outline).extrude(way));
+    if !prism.has_derived_surfaces() {
+        return Ok(crate::stepped::outward(prism));
+    }
+    let mut far = Wire::from_wires([outline]);
+    far.translate(way);
+    let ruled = Shape::loft_through(&[LoftProfile::Wire(outline), LoftProfile::Wire(&far)], true).map_err(|e| anyhow::anyhow!(e))?;
+    Ok(crate::stepped::outward(ruled.single_solid().unwrap_or(ruled)))
+}
+
 /// A piece let into a pocket along `up`, and the straight column its outline makes.
 struct Column {
     x: DVec3,
@@ -265,6 +284,10 @@ impl Column {
         let reach = reach((low, high));
         // Where its top edge is rounded the whole outline is at its foot, and the other way round.
         let mut whole: Option<(f64, f64, Vec<Face>)> = None;
+        // Every wall runs along `up` exactly and it is flat at its ends alone: one outline all the way, and nothing past it.
+        let one_outline = solid.flats_across(up).is_some_and(|flats| flats.iter().all(|flat| (flat - low.z).abs().min((flat - high.z).abs()) < ON_AN_END_MM));
+        let before = solid.signed_volume().abs();
+        let mut is_that_outline = false;
         for height in [low.z + JUST_INSIDE_MM, high.z - JUST_INSIDE_MM] {
             let sheet = opencascade::surfacing::plane_face(up * height, up, reach).map_err(|e| anyhow::anyhow!(e))?;
             let faces: Vec<Face> = BooleanShape::common(&sheet, solid).shape.faces().collect();
@@ -272,18 +295,28 @@ impl Column {
             if area > whole.as_ref().map_or(0.0, |(most, ..)| *most + 1e-6) {
                 whole = Some((area, height, faces));
             }
+            // The outline times the height is the solid only where the slice brought back every part of it.
+            is_that_outline = one_outline && (before - area * (high.z - low.z)).abs() <= 1e-6 * before;
+            if is_that_outline {
+                break;
+            }
         }
         let Some((_, height, outline)) = whole else {
             bail!("node {id} ({label}) has no flat outline square to the way it drops in");
         };
         let column = Self { x: frame[0], y: frame[1], up, ends: [low.z, high.z], height, outline };
-        let before = solid.signed_volume().abs();
-        let within = BooleanShape::common(solid, &column.stepped_in(0.0, 1.0)?).shape.signed_volume().abs();
-        if (before - within).abs() > 1e-4 * before {
+        if is_that_outline {
+            return Ok(column);
+        }
+        let past = |by: f64| -> Result<f64> { Ok(before - BooleanShape::common(solid, &column.stepped_in(by, 1.0)?).shape.signed_volume().abs()) };
+        let straight = |past: &f64| past.abs() <= 1e-4 * before;
+        let over = past(0.0)?;
+        // Against its own walls the kernel can lose the whole piece, so a column a hair wider is asked before refusing.
+        if !straight(&over) && !past(-STRAIGHT_MM).is_ok_and(|over| straight(&over)) {
             bail!(
                 "node {id} ({label}) is let into a pocket along ({:.3}, {:.3}, {:.3}), and its walls do not run straight that way: \
                  {:.2} mm³ of it reaches past the outline of both its ends. Draw the piece as an extrude along it, or give the way its walls do run as `up`",
-                up.x, up.y, up.z, before - within
+                up.x, up.y, up.z, over
             );
         }
         Ok(column)
@@ -293,15 +326,14 @@ impl Column {
     fn stepped_in(&self, by: f64, beyond: f64) -> Result<Shape> {
         let place = |[a, b]: [f64; 2]| self.x * a + self.y * b + self.up * self.height;
         let [low, high] = self.ends;
-        let raised = |wire: &Wire| {
-            let column = Face::from_wire(wire).extrude(self.up * (high - low + 2.0 * beyond));
-            crate::stepped::outward(Shape::from(column)).translated(self.up * (low - beyond - self.height))
+        let raised = |wire: &Wire| -> Result<Shape> {
+            Ok(swept(wire, self.up * (high - low + 2.0 * beyond))?.translated(self.up * (low - beyond - self.height)))
         };
         let step = |wire: Wire, by: f64| if by == 0.0 { Ok(wire) } else { inset_wire(&wire, by, "outline", &place) };
         let mut columns = Vec::new();
         for face in &self.outline {
-            let outer = raised(&step(face.outer_wire(), by)?);
-            let holes = face.hole_wires().into_iter().map(|hole| Ok(raised(&step(hole, -by)?))).collect::<Result<Vec<_>>>()?;
+            let outer = raised(&step(face.outer_wire(), by)?)?;
+            let holes = face.hole_wires().into_iter().map(|hole| raised(&step(hole, -by)?)).collect::<Result<Vec<_>>>()?;
             columns.push(if holes.is_empty() { outer } else { BooleanShape::cut_all(&outer, &holes).shape });
         }
         let first = columns.remove(0);
@@ -337,6 +369,6 @@ pub(in crate::backend) fn lower_step_in(doc: &Doc, node: &parcad_core::graph::No
     }
     let mut lineage = solid.lineage.through_boolean_all(vec![EdgeLineage::primitive(&column, None)], &met, None, false);
     lineage.solids_by_source.clear();
-    let (shape, lineage) = unified_tracked(met.shape, lineage);
-    Ok(BuiltShape { shape, lineage, features: solid.features, collisions: solid.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default() }.named(node.tag.as_deref()))
+    let (shape, lineage) = unified_tracked(met.shape, lineage, &met.inputs);
+    Ok(BuiltShape { shape, lineage, features: solid.features, collisions: solid.collisions, frame: KernelAnchor::at(offset), anchors: KernelAnchors::default(), group: None }.named(node.tag.as_deref()))
 }

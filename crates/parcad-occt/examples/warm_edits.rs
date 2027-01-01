@@ -6,7 +6,7 @@
 //! Each graph is edited one number at a time and built on one warm cache, in the mix of requests a hosted worker gets:
 //! an agent's overview, a window's drawing and its finish, an export. A build refused while meshing is built again on
 //! a fresh cache, and both answers are printed as a JSON line; `warm_only` is the defect
-//! docs/GOTCHAS.md, "A kept face met a neighbour meshed finer", is about.
+//! docs/DEV_GOTCHAS.md, "A kept face met a neighbour meshed finer", is about.
 
 use parcad_occt::backend::BuildCache;
 use parcad_occt::protocol::{Request, Response};

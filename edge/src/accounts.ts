@@ -11,9 +11,14 @@
  * same account id again.
  */
 
+import { countSignIn } from "./counts";
 import type { Env } from "./env";
 import { testSignIn } from "./env";
 import { codeMail } from "./mail";
+import { ENGLISH, type Language } from "./words";
+
+/** What Cloudflare answers about the address itself; the rest is about the service. */
+const ADDRESS_REFUSED = new Set(["E_VALIDATION_ERROR", "E_RECIPIENT_SUPPRESSED"]);
 
 const CODE_TTL_S = 600;
 const CODE_TRIES = 5;
@@ -50,15 +55,24 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** `Name <address>`, as MAIL_FROM is written, in the two halves Cloudflare takes; a bare address stays one. */
+function sender(from: string): string | EmailAddress {
+  const [, name, email] = /^(.*\S)\s*<([^>]+)>$/.exec(from) ?? [];
+  return name && email ? { name, email } : from;
+}
+
+/** Whether this server has a way to send mail. */
+export const sendsMail = (env: Env): boolean => Boolean(env.EMAIL || env.RESEND_API_KEY);
+
 /** Why a code cannot be sent to `email` now, or null when one can. */
-export async function sendRefusal(env: Env, email: string): Promise<string | null> {
+export async function sendRefusal(env: Env, email: string, { words: say }: Language = ENGLISH): Promise<string | null> {
   if (await env.ACCOUNTS.get(`sent-minute:${email}`)) {
-    return "A code went to this address less than a minute ago. Check your inbox, or ask again in a minute.";
+    return say.codeJustSent;
   }
   if (Number((await env.ACCOUNTS.get(`sent-hour:${email}`)) ?? "0") >= SENDS_PER_HOUR) {
-    return "This address has had ten codes in the last hour. Try again later.";
+    return say.codesSpent;
   }
-  if (!env.RESEND_API_KEY && !testSignIn(env)) {
+  if (!sendsMail(env) && !testSignIn(env)) {
     return "Sign-in by email is not set up on this server yet. Use another way in.";
   }
   return null;
@@ -76,17 +90,31 @@ interface Pending {
   used?: true;
 }
 
+/** The mail service answered, and does not take the address it was given: the person's to correct, and nothing is broken. */
+export class BadAddress extends Error {}
+
 /** Send a six-digit code for the sign-in waiting under `state`; `back` is its sign-in page. */
-export async function sendCode(env: Env, email: string, state: string, back: string, site: string): Promise<void> {
+export async function sendCode(env: Env, email: string, state: string, back: string, site: string, language: Language = ENGLISH): Promise<void> {
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0");
   const pending: Pending = { hash: await sha256(code), tries: 0, email, back, site };
   await env.ACCOUNTS.put(`code:${state}`, JSON.stringify(pending), { expirationTtl: CODE_TTL_S });
   await env.ACCOUNTS.put(`sent-minute:${email}`, "1", { expirationTtl: 60 });
   const sent = Number((await env.ACCOUNTS.get(`sent-hour:${email}`)) ?? "0");
   await env.ACCOUNTS.put(`sent-hour:${email}`, String(sent + 1), { expirationTtl: 3600 });
-  if (!env.RESEND_API_KEY) {
+  if (!sendsMail(env)) {
     console.log(`parcad-edge: sign-in code for ${email}: ${code}`);
     return;
+  }
+  const mail = codeMail(code, env.PUBLIC_HOST, language);
+  if (env.EMAIL) {
+    const refused = await env.EMAIL.send({ from: sender(env.MAIL_FROM ?? ""), to: email, ...mail }).then(() => null, (error: { code?: string }) => error.code ?? "no code");
+    if (!refused) return;
+    console.log(`parcad-edge: Cloudflare did not take a sign-in code: ${refused}`);
+    if (!env.RESEND_API_KEY) {
+      if (ADDRESS_REFUSED.has(refused)) throw new BadAddress("the mail service does not take this address");
+      throw new Error(`the mail service answered ${refused}`);
+    }
+    if (!ADDRESS_REFUSED.has(refused)) await countSignIn(env, "email", "resent");
   }
   const sentMail = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -94,9 +122,10 @@ export async function sendCode(env: Env, email: string, state: string, back: str
     body: JSON.stringify({
       from: env.MAIL_FROM,
       to: [email],
-      ...codeMail(code, env.PUBLIC_HOST),
+      ...mail,
     }),
   });
+  if (sentMail.status === 422) throw new BadAddress("the mail service does not take this address");
   if (!sentMail.ok) throw new Error(`the mail service answered ${sentMail.status}`);
 }
 

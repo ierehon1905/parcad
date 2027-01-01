@@ -3,6 +3,7 @@
   "script": "eval/scripts/thread-ends-sizes.js",
   "why": "Chamfered rods of M4, M12 and M40 x 3 standing on an end, and a left-handed nut of exactly six turns opened at both faces, which a core flared with its seam at +X built 1-38% wrong at every size before the seam was turned away. Closed-form volumes are in the script. The thickness reading is the point of the chamfer: with an end left square the thinnest place is a 0 mm feather where the tooth's 30 degree flank meets the flat; with every end finished it is the M4 tooth itself, sqrt(3) P / 8 = 0.1516 mm across under its crest.",
   "brep": {
+    "timeout_s": 60.0,
     "size": [
       93.75,
       39.5,

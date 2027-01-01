@@ -1,6 +1,7 @@
 //! The faces of a print that lie flat, and how far into each a point is: a printer first follows the
 //! outline of such a face and of every hole in it, then fills what is left with straight lines.
 
+use crate::edges::Ordered;
 use crate::layers::{self, Side, LINE_WIDE_MM};
 use crate::{Body, Layers};
 use glam::{Vec2, Vec3};
@@ -69,7 +70,7 @@ pub fn of(body: &Body, laid: &Layers) -> (Vec<Flat>, Vec<Option<usize>>) {
         })
         .collect();
 
-    let mut edges: HashMap<(u32, u32, Side), Vec<(usize, usize)>> = HashMap::new();
+    let mut edges: Ordered<(u32, u32, Side), Vec<(usize, usize)>> = Ordered::default();
     for (t, (_, names, side)) in triangles.iter().enumerate().filter(|(_, (_, _, side))| *side != Side::Wall) {
         for k in 0..3 {
             let (a, b) = (names[k], names[(k + 1) % 3]);

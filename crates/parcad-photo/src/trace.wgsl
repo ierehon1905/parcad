@@ -165,7 +165,7 @@ fn spec_chance(m: Mat, nv: f32) -> f32 {
   return clamp(mix(max(0.2, d), 1.0, m.base.w), 0.0, 1.0);
 }
 /// Local frame, z the shading normal. Times the cosine.
-fn eval(m: Mat, v: vec3f, l: vec3f) -> Bsdf {
+fn principled(m: Mat, v: vec3f, l: vec3f) -> Bsdf {
   if (l.z <= 0.0 || v.z <= 0.0) { return Bsdf(vec3f(0.0), 0.0); }
   let rough = m.tint.w; let a = max(rough * rough, 0.0015);
   let h = normalize(v + l); let vh = max(dot(v, h), 0.0);
@@ -198,13 +198,13 @@ const PIXELS_A_ROW = 1.3;
 const OUTLINES = 2.0;
 const LIES_FLAT = 0.998;
 const LINE_WIDE = 0.42;
-const SIDE = 2u * ROWS - (2u * ROWS >> LEVELS);
+const SIDE = 2u * ROWS - ((2u * ROWS) >> LEVELS);
 /// One row of the beads (layers.rs) at one fineness, between its neighbours.
 fn bead_row(side: u32, level: u32, lines: f32) -> vec2f {
   let rows = ROWS >> level;
   let at = fract(lines * ROWS_A_LINE / f32(ROWS)) * f32(rows) - 0.5;
   let i = u32(i32(floor(at)) + i32(rows)) % rows;
-  let top = P.count.z + side * SIDE + 2u * ROWS - (2u * ROWS >> level);
+  let top = P.count.z + side * SIDE + 2u * ROWS - ((2u * ROWS) >> level);
   return mix(tables[top + i], tables[top + (i + 1u) % rows], fract(at));
 }
 /// A bead between two levels: its tilt, how much of its gloss shows, and the tilt too fine to draw.
@@ -224,7 +224,7 @@ fn inside_at(flat_: u32, p: vec2f) -> vec3f {
   return vec3f(mix(mix(a, b, t.x), mix(c, d, t.x), t.y), grows / max(length(grows), 1e-9));
 }
 fn scattered(m: Mat, v: vec3f, l: vec3f, seeped: bool) -> Bsdf {
-  if (!seeped) { return eval(m, v, l); }
+  if (!seeped) { return principled(m, v, l); }
   let c = max(l.z, 0.0) / PI; return Bsdf(vec3f(c), c);
 }
 struct Laid { n: vec3f, undrawn: f32, shine: f32 };
@@ -382,17 +382,17 @@ fn path(o0: vec3f, d0: vec3f, y: f32) -> Seen {
 fn main(@builtin(global_invocation_id) id: vec3u) {
   let w = P.size.x; let h = P.size.y;
   if (id.x >= w || id.y >= h) { return; }
-  var c = vec3f(0.0); var al = vec3f(0.0); var no = vec3f(0.0);
+  var c = vec3f(0.0); var al = vec3f(0.0); var no = vec3f(0.0); var squares = 0.0;
   for (var s = P.size.z; s < P.size.z + P.size.w; s++) {
     state = hash(vec3u(id.x, id.y, s));
     let j = vec2f(rnd(), rnd());
     let x = (f32(id.x) + j.x) / f32(w); let y = (f32(id.y) + j.y) / f32(h);
     let d = normalize(P.fwd.xyz + P.right.xyz * (2.0 * x - 1.0) + P.up.xyz * (1.0 - 2.0 * y));
     let r = path(P.eye.xyz, d, y);
-    if (all(r.c == r.c)) { c += r.c; }
+    if (all(r.c == r.c)) { c += r.c; let l = dot(r.c, vec3f(0.2126, 0.7152, 0.0722)); squares += l * l; }
     al += r.albedo; no += r.n;
   }
   let i = id.y * w + id.x; let n = w * h;
   let k = f32(P.size.w);
-  out[i] += vec4f(c, k); out[n + i] += vec4f(al, k); out[2u * n + i] += vec4f(no, k);
+  out[i] += vec4f(c, k); out[n + i] += vec4f(al, squares); out[2u * n + i] += vec4f(no, k);
 }

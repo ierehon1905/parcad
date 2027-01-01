@@ -235,6 +235,17 @@ describe("sameInEvery", () => {
     expect((pair('[{ sameInEvery: "motor" }]').graph as { checks?: unknown[] }).checks).toBeUndefined();
   });
 
+  test("reads a name as the body before the printedTogether it is in, and a group as all of its bodies", () => {
+    const named = (same: string) =>
+      run(`const p = partParams({ a: 1 }, { variants: { b: { a: 2 } } });
+const tag = box(2, 2, 2);
+const stripe = box(2, 2, p.a).at(9, 0, 0);
+return { tag: printedTogether({ tag, stripe }), wires: { red: box(1, 1, 1).at(20, 0, 0), blue: box(1, 1, 1).at(30, 0, 0) }, checks: [{ sameInEvery: "${same}" }] };`)
+        .variants?.same_in_every?.map(({ body }) => body);
+    expect(named("tag")).toEqual(["tag"]);
+    expect(named("wires")).toEqual(["red", "blue"]);
+  });
+
   test("is refused on a part with no variants, for a body there is not, and malformed", () => {
     expect(() => pair('[{ sameInEvery: "motor" }]', "{}")).toThrow("this part declares none");
     expect(() => pair('[{ sameInEvery: "moter" }]')).toThrow('names a body "moter"');

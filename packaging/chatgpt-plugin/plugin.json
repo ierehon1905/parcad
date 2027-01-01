@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "parcad",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Design parts for 3D printing and machining. ParCAD's CAD kernel builds each part from a short script, measures it and checks it before you export 3MF, STEP or STL.",
   "author": {
     "name": "Leon Minasian",
@@ -14,17 +14,36 @@
   "keywords": [
     "cad",
     "3d-printing",
-    "step",
-    "3mf",
+    "3d-print",
+    "3d-printer",
+    "3d-model",
+    "3d-design",
     "stl",
-    "parametric"
+    "3mf",
+    "step",
+    "parametric",
+    "cnc",
+    "bracket",
+    "enclosure",
+    "phone-stand",
+    "3dプリント",
+    "3dプリンター",
+    "3d프린팅",
+    "3d프린터",
+    "3d列印",
+    "3d打印",
+    "3d-druck",
+    "impresión-3d",
+    "impressão-3d",
+    "impression-3d",
+    "3d-baskı"
   ],
   "extensions": {
     "com.openai": {
       "interface": {
-        "displayName": "ParCAD",
-        "shortDescription": "Design parts you can print",
-        "longDescription": "Describe a part. Get one that fits.\n\nAsk ChatGPT for a bracket, a box with a hinged lid, a stand for your phone. ParCAD builds it on a real CAD kernel and checks it before you print: the size you asked for, the walls, whether the lid actually closes.\n\nDownload a 3MF for your slicer or a STEP for any CAD.\n\nOpen source. Sign in with Google or GitHub.",
+        "displayName": "ParCAD: CAD & 3D Printing",
+        "shortDescription": "Design parts, get STL & STEP",
+        "longDescription": "Describe a part. Get one that fits.\n\nAsk ChatGPT for a bracket, a box with a hinged lid, a stand for your phone. ParCAD builds it on a real CAD kernel and checks it before you print: the size you asked for, the walls, whether the lid actually closes.\n\nDownload an STL or 3MF for 3D printing, or a STEP for any CAD.\n\nOpen source. Sign in with Google, GitHub or email.",
         "developerName": "Leon Minasian",
         "category": "Creativity",
         "capabilities": [
@@ -95,7 +114,61 @@
         "demo_recording_url": "https://www.youtube.com/watch?v=orbZTZztxEY"
       },
       "publication": {
-        "release_notes": "First release for ChatGPT. Build parts with ParCAD's hosted CAD kernel, measure them (size, volume, wall thickness, fit), and export 3MF, STEP or STL by download link. Sign in with Google or GitHub; parts are kept in your own account."
+        "release_notes": "The listing now has thirteen translations, the words for 3D printing in other languages among its keywords, and names sign-in by email. The tools are unchanged.",
+        "translations": {
+          "de-DE": {
+            "subtitle": "Teile entwerfen, STL und STEP",
+            "description": "Beschreibe ein Teil. Du bekommst eins, das passt.\n\nBitte ChatGPT um eine Halterung, eine Box mit Klappdeckel oder einen Ständer für dein Handy. ParCAD baut das Teil auf einem echten CAD-Kernel und prüft es, bevor du druckst: die gewünschten Maße, die Wandstärken und ob der Deckel wirklich schließt.\n\nLade STL oder 3MF für den 3D-Druck herunter oder STEP für jedes CAD-Programm.\n\nOpen Source. Anmeldung mit Google, GitHub oder per E-Mail."
+          },
+          "es-ES": {
+            "subtitle": "Diseña piezas en STL y STEP",
+            "description": "Describe una pieza y recibe una que encaje.\n\nPídele a ChatGPT un soporte, una caja con tapa abatible o un apoyo para el teléfono. ParCAD la construye con un motor CAD de verdad y la comprueba antes de imprimir: las medidas que pediste, el grosor de las paredes y si la tapa cierra bien.\n\nDescarga un STL o 3MF para impresión 3D, o un STEP para cualquier programa CAD.\n\nCódigo abierto. Inicia sesión con Google, GitHub o correo."
+          },
+          "fr-FR": {
+            "subtitle": "Vos pièces en STL et STEP",
+            "description": "Décrivez une pièce, obtenez-la aux bonnes dimensions.\n\nDemandez à ChatGPT une équerre, une boîte à couvercle articulé ou un support pour votre téléphone. ParCAD la construit sur un vrai moteur de CAO et la vérifie avant l’impression : les dimensions demandées, l’épaisseur des parois et la fermeture du couvercle.\n\nTéléchargez un STL ou un 3MF pour l’impression 3D, ou un STEP pour tout logiciel de CAO.\n\nOpen source. Connexion avec Google, GitHub ou par e-mail."
+          },
+          "it-IT": {
+            "subtitle": "Progetta pezzi in STL e STEP",
+            "description": "Descrivi un pezzo e ne ricevi uno su misura.\n\nChiedi a ChatGPT una staffa, una scatola con coperchio incernierato o un supporto per il telefono. ParCAD lo costruisce con un vero motore CAD e lo controlla prima della stampa: le misure richieste, lo spessore delle pareti e se il coperchio si chiude davvero.\n\nScarica un STL o un 3MF per la stampa 3D, oppure uno STEP per qualsiasi programma CAD.\n\nOpen source. Accedi con Google, GitHub o email."
+          },
+          "pt-BR": {
+            "subtitle": "Crie peças em STL e STEP",
+            "description": "Descreva uma peça e receba uma que encaixa.\n\nPeça ao ChatGPT um suporte, uma caixa com tampa articulada ou um apoio para o celular. O ParCAD constrói a peça em um kernel CAD de verdade e confere tudo antes da impressão: as medidas que você pediu, a espessura das paredes e se a tampa realmente fecha.\n\nBaixe um STL ou 3MF para impressão 3D, ou um STEP para qualquer programa de CAD.\n\nCódigo aberto. Entre com Google, GitHub ou e-mail."
+          },
+          "pl-PL": {
+            "subtitle": "Opisz część, pobierz STL/STEP",
+            "description": "Opisz część. Dostaniesz taką, która pasuje.\n\nPoproś ChatGPT o uchwyt, pudełko z pokrywką na zawiasach albo podstawkę pod telefon. ParCAD buduje model na prawdziwym jądrze CAD i sprawdza go przed drukiem: zadane wymiary, grubość ścianek i to, czy pokrywka naprawdę się zamyka.\n\nPobierz STL lub 3MF do druku 3D albo STEP do dowolnego programu CAD.\n\nOtwarty kod źródłowy. Logowanie przez Google, GitHub lub e-mail."
+          },
+          "ru-RU": {
+            "subtitle": "Детали для печати: STL и STEP",
+            "description": "Опишите деталь и получите ту, что подойдёт.\n\nПопросите ChatGPT сделать кронштейн, коробку с откидной крышкой или подставку для телефона. ParCAD строит деталь на настоящем CAD-ядре и проверяет её до печати: заданные размеры, толщину стенок и то, закрывается ли крышка.\n\nСкачайте STL или 3MF для 3D-печати или STEP для любой CAD-программы.\n\nОткрытый код. Вход через Google, GitHub или по почте."
+          },
+          "tr-TR": {
+            "subtitle": "Parça tasarla, STL ve STEP al",
+            "description": "Bir parça tarif et, yerine oturanını al.\n\nChatGPT'den bir braket, menteşeli kapaklı bir kutu veya telefonun için bir stand iste. ParCAD parçayı gerçek bir CAD çekirdeğiyle oluşturur; istediğin ölçüleri, duvar kalınlığını ve kapağın gerçekten kapanıp kapanmadığını baskıdan önce kontrol eder.\n\n3D baskı için STL veya 3MF, herhangi bir CAD programı için STEP indir.\n\nAçık kaynak. Google, GitHub veya e-postayla giriş yap."
+          },
+          "id-ID": {
+            "subtitle": "Desain part, unduh STL & STEP",
+            "description": "Jelaskan sebuah part, dapatkan yang pas.\n\nMinta ChatGPT membuat braket, kotak dengan tutup berengsel, atau dudukan ponsel. ParCAD membuatnya dengan kernel CAD sungguhan dan memeriksanya sebelum Anda mencetak: ukuran yang Anda minta, tebal dinding, dan apakah tutupnya benar-benar menutup.\n\nUnduh STL atau 3MF untuk cetak 3D, atau STEP untuk program CAD apa pun.\n\nOpen source. Masuk dengan Google, GitHub, atau email."
+          },
+          "ja-JP": {
+            "subtitle": "パーツを設計してSTLやSTEPで受け取る",
+            "description": "パーツを説明するだけで、ぴったり合うものができます。\n\nブラケット、ヒンジ式のふたが付いた箱、スマホスタンドなどをChatGPTに頼んでください。ParCADが本物のCADカーネルでパーツを作り、指定した寸法や壁の厚み、ふたが本当に閉まるかどうかまでプリント前に確認します。\n\n3Dプリント用にはSTLまたは3MFを、CADソフト用にはSTEPをダウンロードできます。\n\nオープンソース。Google、GitHub、またはメールでログインできます。"
+          },
+          "ko-KR": {
+            "subtitle": "부품을 설계하고 STL·STEP으로 받기",
+            "description": "부품을 설명하면 딱 맞는 부품을 만들어 드립니다.\n\n브래킷, 경첩 뚜껑이 달린 상자, 휴대폰 거치대를 ChatGPT에 요청하세요. ParCAD가 실제 CAD 커널로 부품을 만들고 출력하기 전에 검사합니다. 요청한 치수, 벽 두께, 뚜껑이 실제로 닫히는지까지 확인합니다.\n\n3D 프린팅용 STL이나 3MF, 또는 모든 CAD에서 쓸 수 있는 STEP 파일을 내려받으세요.\n\n오픈 소스입니다. Google, GitHub 또는 이메일로 로그인하세요."
+          },
+          "zh-CN": {
+            "subtitle": "设计零件，导出 STL 和 STEP",
+            "description": "描述一个零件，就能得到尺寸合适的模型。\n\n让 ChatGPT 做一个支架、带铰链盖的盒子或手机架。ParCAD 用真正的 CAD 内核构建零件，并在打印前检查：你要求的尺寸、壁厚，以及盖子能否真正合上。\n\n下载 STL 或 3MF 用于 3D 打印，或下载 STEP 用于任意 CAD 软件。\n\n开源项目。使用 Google、GitHub 或邮箱登录。"
+          },
+          "zh-TW": {
+            "subtitle": "設計零件，匯出 STL 和 STEP",
+            "description": "描述一個零件，就能得到尺寸剛好的模型。\n\n請 ChatGPT 做一個支架、附鉸鏈蓋的盒子或手機架。ParCAD 用真正的 CAD 核心建立模型，並在列印前檢查：你指定的尺寸、壁厚，以及蓋子能否真的闔上。\n\n下載 3D 列印用的 STL 或 3MF，或適用於任何 CAD 軟體的 STEP。\n\n開放原始碼。使用 Google、GitHub 或電子郵件登入。"
+          }
+        }
       }
     }
   }

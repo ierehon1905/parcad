@@ -149,7 +149,7 @@ the wrong answer down as the expected one is exactly what the marker prevents.
 
 A refusal the kernel only needs on some compilers takes `or_builds`: the faces
 and volume of the part built right, which then passes in place of the refusal.
-`refuse-union-grazing-domes.json` uses it.
+No case needs it today.
 
 ## The other half
 
