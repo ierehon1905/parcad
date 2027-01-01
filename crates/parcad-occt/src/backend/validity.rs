@@ -277,7 +277,7 @@ pub(in crate::backend) fn attempt_treatment(
     before: (DVec3, DVec3),
 ) -> Result<Shape, String> {
     let mut candidate = base.clone();
-    let treatment = match kind {
+    let mut treatment = match kind {
         Treat::Chamfer => candidate.chamfer_edges_with_history(size, edges)?,
         Treat::Fillet(continuity) => candidate.fillet_edges_with_history(size, edges, continuity)?,
         Treat::Unequal(sides, legs) => {
@@ -300,7 +300,57 @@ pub(in crate::backend) fn attempt_treatment(
     if let Some(crossing) = self_crossing(&candidate, Some(&treatment.input())) {
         return Err(crossing);
     }
+    if let Treat::Fillet(BlendContinuity::Curvature { .. }) = kind {
+        measured_smooth(&mut treatment, size)?;
+    }
     Ok(candidate)
+}
+
+/// What a built `smooth()` has to measure to be one: tangent and
+/// curvature-continuous along every rail, and every edge of its blends on the
+/// faces it bounds. The `Err` finishes a sentence and names the fix.
+pub(in crate::backend) fn measured_smooth(treatment: &mut Treatment, radius: f64) -> Result<JoinContinuity, String> {
+    let join = treatment.join_continuity();
+    let gap = treatment.widest_edge_gap();
+    note(&format!(
+        "smooth by {radius} mm: {} rail(s), {:.2e}° between normals, curvature step {:.2e}/mm, edges within {gap:.1e} mm of their faces",
+        join.rails, join.angle_deg, join.curvature_jump_per_mm
+    ));
+    if join.rails == 0 {
+        return Err("the kernel's history names no edge where a blend meets the face it was \
+             rolled on, so whether it is curvature-continuous cannot be measured. This is a \
+             kernel defect; fillet() these edges, and please report the script."
+            .into());
+    }
+    if join.angle_deg > SMOOTH_TANGENT_TOLERANCE_DEG {
+        return Err(format!(
+            "the blend built is not even tangent to the faces it joins: their normals differ by \
+             {:.3}° at worst along its {} rail(s). Reduce the radius, or select fewer edges.",
+            join.angle_deg, join.rails
+        ));
+    }
+    let allowed = SMOOTH_CURVATURE_TOLERANCE / radius;
+    if join.curvature_jump_per_mm > allowed {
+        return Err(format!(
+            "the blend built is not curvature-continuous: its curvature steps by {:.3e}/mm where \
+             it meets the part, {:.1}% of the 1/R = {:.4}/mm a fillet would step by, measured \
+             along {} rail(s). A smooth() is held to {allowed:.0e}/mm here. Reduce the radius, or \
+             fillet() these edges.",
+            join.curvature_jump_per_mm,
+            100.0 * join.curvature_jump_per_mm * radius,
+            1.0 / radius,
+            join.rails
+        ));
+    }
+    if gap > SMOOTH_EDGE_GAP_MM {
+        return Err(format!(
+            "the blend does not meet the face at the end of its edge: one of its edges lies \
+             {gap:.3} mm off. The cause known is an end face that leans along a short edge. Smooth \
+             these edges while the body is still longer and cut the leaning face after, or reduce \
+             the radius."
+        ));
+    }
+    Ok(join)
 }
 
 /// What a bounded search below a failed treatment size measured.

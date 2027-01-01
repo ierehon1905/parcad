@@ -450,7 +450,7 @@ provenance reference.
 ### Source-to-viewport target preview
 
 Placing the editor caret anywhere in a treatment's selector, expectation, or
-method call (`.fillet`, `.chamfer`, `.smooth`, `.squircle`) asks the isolated
+method call (`.fillet`, `.chamfer`, `.smooth`) asks the isolated
 worker to resolve that node's target against its **input** B-rep, and draws those
 exact curves in gold over the finished part; a `vertices(...)` target also draws
 the selected corner point. Against the input, because a treatment usually
@@ -504,7 +504,8 @@ The current API applies a treatment to an **edge-set or corner-vertex target**:
 
 ```js
 shape.edges({ generatedBy: "mount_holes", role: "hole" })
-  .fillet(0.8, { continuity: "tangent", corner: "rollingBall" });
+  .fillet(0.8);
+shape.edges("|Z").smooth(4);
 shape.edges(">Z and >Y and |X").chamfer(1.0);
 shape.vertices(">X and >Y and >Z").fillet(1.0);
 ```
@@ -516,30 +517,41 @@ geometric recipe: selectors say *what* changes; the treatment says *how*.
 |---|---|---|
 | `.fillet(radius)` | tangent (G1), rolling-ball | setback, variable/chord/asymmetric size laws |
 | `.chamfer(distance)` | equal distance, or unequal legs with the face the distance lies on named (`{ face, other }`, `{ face, angle }`), both legs measured on the result; planar corner | miter and blend corners |
-| `.smooth(radius)` / `.squircle(radius)` | curvature-continuous (G2) between two faces, measured; refused where three meet | a G2 corner patch; a shape weight |
+| `.smooth(radius)` | curvature-continuous (G2) between two faces, measured, with a `reach`; refused where three meet | a G2 corner patch |
 
-`continuity: "tangent"` is G1; `"curvature"` is G2. The fillet `corner` describes
+In the graph both are a `fillet` node, whose recipe says `continuity: "tangent"`
+(G1) or `"curvature"` (G2). The fillet `corner` describes
 how several selected edges are solved at a shared vertex: `"rollingBall"` or
 `"setback"`. Chamfers independently have `"chamfer"`, `"miter"` and `"blend"`
 corner policies. Unsupported but valid recipes are rejected by the exact backend
 rather than being accepted and ignored.
 
 The G2 blend is a section law inside OpenCASCADE's own fillet machinery
-(`vendor/occt-sys/patches/0006`): it runs between the rolling ball's contact
-lines and through the circle's midpoint, so it is a `fillet()` with a different
-cross-section, a quintic whose curvature at each contact point is the face's
-own. After building, `backend.rs` measures the angle and the step in normal
-curvature between every blend and the face it was rolled on, along every rail,
+(`vendor/occt-sys/patches/0006`): a Bezier between the rolling ball's contact
+lines whose curvature at each contact point is the face's own and starts with no
+rate of change. It is a phone's corner: it eases in, runs along an arc, and eases
+out. `smooth(r)` is as round as `fillet(r)`: its middle is the middle of that
+fillet's arc. It starts `reach` times further out, 1.53 unless the script
+says otherwise, by rolling a ball of 1.53 r, and that room is what lets the
+curvature climb once, hold still and fall once. Started where the arc starts, a G2
+section has to climb to 1.31/r, sag to 0.84/r and climb again, which shows as two
+bands in a reflection; that is what `smooth()` built until 2027-01-01, and a part saved
+before then changes when it is built again. 1.53 is where a phone's corner starts,
+which people ask for by name; `smooth()` passes within 0.4 % of r of that corner,
+0.014 mm at r = 4, and its arc bends 1.073/r on a square edge where the phone's
+bends 1.074/r. The phone's is three curves with a short straight between them, and
+this is one, so nothing shows where they would join. It stays one hill to
+within 0.6 % from 15° to 172° between the faces. After building,
+`backend.rs` measures the angle and the step in normal curvature between every blend and the face it was rolled on, along every rail,
 and refuses anything that is not tangent or steps by more than 1 % of 1/R; the
 number is the reply's `curvature_jump_per_mm`. Where three or more smoothed
 edges meet, the kernel's corner patch is 2.8° off tangent, so that selection is
 refused before the kernel is asked. research_notes/g2-blend.md has the prior
 art and the measurements.
 
-`squircle` is an ergonomic alias for `.smooth()`, not a claim that this 3D edge
-treatment is a 2D superellipse. In CAD terms the intended property is G2
-curvature continuity; using that name keeps scripts and agent explanations
-geometrically honest.
+`.smooth()` is the one way to write it that `read_docs` and the editor show, so a
+model has nothing to choose between. `.squircle()` and a fillet's
+`continuity: "curvature"` still build, for the scripts that say them.
 
 Keeping the target separate leaves further targets as first-class additions
 shared by every treatment rather than special forms of `EdgeSelector`: edge sets

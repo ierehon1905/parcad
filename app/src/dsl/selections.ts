@@ -11,6 +11,8 @@ import {
   type FaceQuery,
   type FaceSelector,
   type FilletOptions,
+  type FilletRecipe,
+  type SmoothOptions,
   type SourceLocation,
   type Vec3,
   type VertexQuery,
@@ -312,8 +314,30 @@ function assertEdgeExpectation(expectation: EdgeExpectation, what: "edge" | "fac
   }
 }
 
-function assertFilletOptions(options?: FilletOptions) {
+const SMOOTH_REACH = { least: 1.25, usual: 1.53, most: 2 };
+
+/** What `smooth(radius, options)` writes in the graph. Scripts of before 2027 may pass a fillet's options here. */
+function smoothRecipe(radius: number, options: SmoothOptions = {}): FilletRecipe {
+  const unknown = isQuery(options) ? Object.keys(options).filter((key) => !["reach", "corner", "continuity"].includes(key)) : ["that"];
+  if (unknown.length) {
+    throw new Error(`smooth takes { reach } after the radius; ${unknown.join(", ")} is not an option. smooth(${radius}) alone is the usual one`);
+  }
+  return { ...options, continuity: "curvature" };
+}
+
+function assertFilletOptions(options?: FilletRecipe) {
   if (!options) return;
+  if (options.reach !== undefined) {
+    const { least, usual, most } = SMOOTH_REACH;
+    if (options.continuity !== "curvature") {
+      throw new Error("a fillet is an arc and has no reach; write .edges(selector).smooth(radius, { reach }) for a curve that eases in");
+    }
+    if (!(options.reach >= least && options.reach <= most)) {
+      throw new Error(
+        `smooth's reach is ${least} to ${most}, how many radii from a square edge the curve starts; got ${describeArgument(options.reach)}. Leave it out for ${usual}`,
+      );
+    }
+  }
   if (options.continuity && options.continuity !== "tangent" && options.continuity !== "curvature") {
     throw new Error('fillet continuity must be "tangent" or "curvature"');
   }
@@ -536,40 +560,26 @@ export class EdgeSelection {
   }
 
   /**
-   * Round the selected edges with a curvature-continuous (G2) blend.
+   * Round the selected edges as an iPhone corner is: a squircle, curvature-continuous (G2).
    *
+   * - `smooth(4)` looks as round as `fillet(4)` and eases in from further out:
+   *   1.53 × the radius from a square edge, so 6.12 mm of each flat side.
    * - Every edge must run face to face: three or more selected edges meeting
    *   at a corner are refused; `fillet()` those.
    *
    * @example return box(40, 30, 10).edges({ parallel: "z" }).expect({ count: 4 }).smooth(4);
    *
    * @remarks
-   * The section is a quintic through the rolling ball's contact points whose
-   * normal curvature matches each adjacent face along every rail.
+   * The step in curvature where the blend meets each face is measured on every
+   * built solid and is the reply's `curvature_jump_per_mm`.
    */
-  smooth(radius: number, options?: Omit<FilletOptions, "continuity">): Shape {
-    return this.owner.fillet(
-      radius,
-      this.selector,
-      this.expectation,
-      { ...options, continuity: "curvature" },
-      treatmentSource("smooth"),
-    );
+  smooth(radius: number, options?: SmoothOptions): Shape {
+    return this.owner.fillet(radius, this.selector, this.expectation, smoothRecipe(radius, options), treatmentSource("smooth"));
   }
 
-  /**
-   * Alias for {@link smooth}, for G2 "squircle" corners in 3D.
-   *
-   * @example return box(40, 30, 10).edges({ parallel: "z" }).squircle(4);
-   */
-  squircle(radius: number, options?: Omit<FilletOptions, "continuity">): Shape {
-    return this.owner.fillet(
-      radius,
-      this.selector,
-      this.expectation,
-      { ...options, continuity: "curvature" },
-      treatmentSource("squircle"),
-    );
+  /** @internal What `smooth` was also called; scripts that say so still build. */
+  squircle(radius: number, options?: SmoothOptions): Shape {
+    return this.owner.fillet(radius, this.selector, this.expectation, smoothRecipe(radius, options), treatmentSource("squircle"));
   }
 
   /**

@@ -1,0 +1,848 @@
+Draw the lines a blend ends along from the blend itself.
+
+What was wrong
+  ChFi3d_ComputeCurves finds the line where a blend meets the face it ends on.
+  Cylinder against plane is analytic. A blend that is a B-spline, as every
+  curvature-continuous one is, goes to GeomInt_IntSS, which walks the line and
+  fits what it walked, 44 to 128 poles for a line the blend holds in 10. Where
+  the section turns tightly (an edge sharper than about 27 deg) that gives up,
+  and the last resort walks again in 30 steps and fits them with one span. The
+  span misses the line by millimetres; the edge is given that miss as its
+  tolerance, and BRepCheck finds nothing wrong. One edge of a prism, 14 deg
+  inside, smoothed by 3 mm: tolerance 12.9 mm, volume 3442 mm^3 for 3718.
+
+  Two such blends that meet, at the corner of a lid or of a post on a plate, go
+  the same way. Both leave the face they share along it, a curvature-continuous
+  one to the fourth order, so for the first hundredths of a millimetre the two
+  are closer than the 1e-7 the walk tells points apart by, and where the line
+  sets off is chance. A lid of 50 x 36 smoothed by 1.2 came out crossing itself,
+  and one smoothed by 2 came out valid with 5 % too little taken off.
+
+What changes
+  A plane that crosses a blend's spine meets each of the blend's sections once,
+  so Newton along the spine finds the line at any parameter.
+  - Where one of the blend's own isoparametric lines lies in the plane, that
+    line is the answer, exactly: its poles are in the plane to 1e-7 or it is not
+    taken. This comes before the general intersection.
+  - Where the plane crosses at a slant, and the general intersection fails or
+    misses by more than the caller's tolerance, AdvApprox fits the line on the
+    plane, the line on the blend and the line in space together, each to 1e-7,
+    cutting wherever one span is not enough.
+  - Where two blends cross, the line is solved for by Newton from its middle out
+    for as long as they part by more than a ten-thousandth, and carried from
+    there into the end, which is known, by a cubic along the first blend and its
+    image on the second. It is fitted the same way.
+  Nothing else is touched: a face that is not flat, a blend that is analytic or
+  periodic, and a slant the general intersection already meets within tolerance
+  take the path they took.
+
+How it was measured
+  One edge of a triangular prism, inside 14 to 150 deg, r = 1 and 3, the prism
+  drawn square to its ends and along three slants, 64 solids, by the largest
+  tolerance on any edge:
+  - square ends: 16 of 16 at 1e-7, where 8 were; 10 poles to the line.
+  - slant (5, 0, 10): 16 of 16 at 1e-7, where 8 were.
+  - slants (0, 4, 10) and (3, -8, 10): 9 of 32 at 1e-7, as before. The ends that
+    fail lean so that the line runs past the blend's own length: the surface is
+    not there to be cut. 0054 draws it.
+  The four top edges of a 50 x 36 x 12 box, and the four at the foot of a
+  20 x 14 post on a plate, r = 0.6, 1.2, 2 and 3: 8 of 8 valid at 1e-7, where 3
+  were valid with vertices of 3e-4 to 3e-3. What the lid loses is the section
+  times its rim less a part that goes with r^3, to six digits, at all four.
+  A 20 x 20 post leaning 15 to 35 deg out of a plate, smoothed above and below,
+  whose corners are no mirror images, r = 0.6 to 3: 11 of 12 built, as before, 9
+  of them at 1e-7 and two at 1e-5 and 1e-4, where the widest edges were 3e-5 to
+  4e-3. A tube leaning 18 to 28 deg and cut off in the plate, r = 0.6 to 1.9: 30
+  of 30 valid.
+
+Upstream status
+  Not yet offered upstream. Each part stands on its own.
+
+diff --color -ru a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_0.cxx
+@@ -18,6 +18,10 @@
+ //  Modified by skv - Fri Oct 24 14:24:47 2003 OCC4077
+ //  Modified by skv - Mon Jun 16 15:50:44 2003 OCC615
+ 
++#include <AdvApprox_ApproxAFunction.hxx>
++#include <AdvApprox_DichoCutting.hxx>
++#include <AdvApprox_EvaluatorFunction.hxx>
++#include <memory>
+ #include <Bnd_Box2d.hxx>
+ #include <BndLib_Add2dCurve.hxx>
+ #include <Geom2dAPI_ProjectPointOnCurve.hxx>
+@@ -63,6 +67,7 @@
+ #include <GeomInt_WLApprox.hxx>
+ #include <GeomLib.hxx>
+ #include <GeomLProp_CLProps.hxx>
++#include <Geom_BSplineSurface.hxx>
+ #include <Geom_Ellipse.hxx>
+ #include <Geom_Line.hxx>
+ #include <Geom_CylindricalSurface.hxx>
+@@ -4885,7 +4890,694 @@
+   theTolReached = aTolReached;
+ }
+ 
++//=======================================================================
++// class    : PlaneAcrossBlend
++// purpose  : Where a plane crosses a blend, one point for each parameter along
++//           the blend's section, as where a blend ends on a flat face: the spine
++//           passes through the plane, so Newton across it has one answer. The
++//           parameter runs 0 to 1 between the two ends the caller knows.
++//           As a function it is what AdvApprox fits: the line on the plane, the
++//           line on the blend, and the line in space.
+ //=======================================================================
++class PlaneAcrossBlend : public AdvApprox_EvaluatorFunction
++{
++public:
++  PlaneAcrossBlend(const gp_Pln&                            thePlane,
++                   const occ::handle<Geom_BSplineSurface>& theBlend,
++                   const gp_Pnt2d&                          theStart,
++                   const gp_Pnt2d&                          theEnd)
++      : myPlane(thePlane),
++        myNormal(thePlane.Axis().Direction()),
++        myBlend(theBlend)
++  {
++    double aU1, aU2, aV1, aV2;
++    theBlend->Bounds(aU1, aU2, aV1, aV2);
++    myAlongU = std::abs(theEnd.X() - theStart.X()) / (aU2 - aU1)
++               > std::abs(theEnd.Y() - theStart.Y()) / (aV2 - aV1);
++    myFrom       = myAlongU ? theStart.X() : theStart.Y();
++    myTo         = myAlongU ? theEnd.X() : theEnd.Y();
++    myAcrossFrom = myAlongU ? theStart.Y() : theStart.X();
++    myAcrossTo   = myAlongU ? theEnd.Y() : theEnd.X();
++    myLow        = myAlongU ? aV1 : aU1;
++    myHigh       = myAlongU ? aV2 : aU2;
++  }
++
++  bool   AlongU() const { return myAlongU; }
++  double From() const { return myFrom; }
++  double To() const { return myTo; }
++
++  //! The blend's other parameter where the line passes @p theT, with the
++  //! blend's derivatives there, along the section first.
++  bool Solve(const double theT, double& theAcross, gp_Pnt& thePoint, gp_Vec (&theD)[5]) const
++  {
++    const double anAlong = myFrom + theT * (myTo - myFrom);
++    theAcross            = myAcrossFrom + theT * (myAcrossTo - myAcrossFrom);
++    for (int i = 0; i < 20; i++)
++    {
++      theAcross = std::min(myHigh, std::max(myLow, theAcross));
++      if (myAlongU)
++      {
++        myBlend->D2(anAlong, theAcross, thePoint, theD[0], theD[1], theD[2], theD[3], theD[4]);
++      }
++      else
++      {
++        myBlend->D2(theAcross, anAlong, thePoint, theD[1], theD[0], theD[3], theD[2], theD[4]);
++      }
++      const double aSlope = theD[1].Dot(myNormal);
++      if (std::abs(aSlope) < 1.e-3 * theD[1].Magnitude())
++      {
++        return false;
++      }
++      const double aGap = gp_Vec(myPlane.Location(), thePoint).Dot(myNormal);
++      if (std::abs(aGap) < 0.01 * Precision::Confusion())
++      {
++        return true;
++      }
++      theAcross -= aGap / aSlope;
++    }
++    return false;
++  }
++
++  void Evaluate(int*    theDimension,
++                double* /*theStartEnd*/,
++                double* theParameter,
++                int*    theOrder,
++                double* theResult,
++                int*    theError) override
++  {
++    double aV;
++    gp_Pnt aPoint;
++    gp_Vec aD[5];
++    const bool isAsked = *theDimension == 7 && *theOrder <= 2;
++    *theError          = isAsked && Solve(*theParameter, aV, aPoint, aD) ? 0 : 1;
++    if (*theError != 0)
++    {
++      return;
++    }
++    const double aSpan = myTo - myFrom;
++    double       anAlong = myFrom + *theParameter * aSpan;
++    gp_Vec       aSpace(aPoint.XYZ());
++    if (*theOrder >= 1)
++    {
++      const double aDV  = -aD[0].Dot(myNormal) / aD[1].Dot(myNormal);
++      const gp_Vec aOne = aD[0] + aDV * aD[1];
++      aV                = aDV * aSpan;
++      anAlong           = aSpan;
++      aSpace            = aSpan * aOne;
++      if (*theOrder == 2)
++      {
++        const gp_Vec aBent = aD[2] + (2. * aDV) * aD[4] + (aDV * aDV) * aD[3];
++        const double aDDV  = -aBent.Dot(myNormal) / aD[1].Dot(myNormal);
++        aV                 = aDDV * aSpan * aSpan;
++        anAlong            = 0.;
++        aSpace             = (aSpan * aSpan) * (aBent + aDDV * aD[1]);
++      }
++    }
++    const gp_Vec anInPlane =
++      *theOrder == 0 ? aSpace - gp_Vec(myPlane.Location().XYZ()) : aSpace;
++    theResult[0] = anInPlane.Dot(gp_Vec(myPlane.XAxis().Direction()));
++    theResult[1] = anInPlane.Dot(gp_Vec(myPlane.YAxis().Direction()));
++    theResult[2] = myAlongU ? anAlong : aV;
++    theResult[3] = myAlongU ? aV : anAlong;
++    theResult[4] = aSpace.X();
++    theResult[5] = aSpace.Y();
++    theResult[6] = aSpace.Z();
++  }
++
++private:
++  gp_Pln                           myPlane;
++  gp_Vec                           myNormal;
++  occ::handle<Geom_BSplineSurface> myBlend;
++  bool                             myAlongU;
++  double                           myFrom, myTo, myAcrossFrom, myAcrossTo, myLow, myHigh;
++};
++
++//! The plane and the blend of a pair, whichever way round, or false.
++static bool PlaneAndBlend(const occ::handle<Adaptor3d_Surface>& theS1,
++                          const occ::handle<Adaptor3d_Surface>& theS2,
++                          bool&                                 theIsPlaneFirst,
++                          gp_Pln&                               thePlane,
++                          occ::handle<Geom_BSplineSurface>&     theBlend)
++{
++  theIsPlaneFirst = theS1->GetType() == GeomAbs_Plane;
++  const occ::handle<Adaptor3d_Surface>& aFlat   = theIsPlaneFirst ? theS1 : theS2;
++  const occ::handle<Adaptor3d_Surface>& anOther = theIsPlaneFirst ? theS2 : theS1;
++  if (aFlat->GetType() != GeomAbs_Plane || anOther->GetType() != GeomAbs_BSplineSurface)
++  {
++    return false;
++  }
++  thePlane = aFlat->Plane();
++  theBlend = anOther->BSpline();
++  return !theBlend->IsUPeriodic() && !theBlend->IsVPeriodic();
++}
++
++//=======================================================================
++// function : ExactPlaneSection
++// purpose  : The section of a blend by a plane when one of the blend's own
++//           isoparametric lines already is that section, as where a blend ends
++//           on a face square to a straight spine. The blend holds the line; the
++//           general intersection samples it and fits the samples again.
++//=======================================================================
++static bool ExactPlaneSection(const PlaneAcrossBlend&                 theCut,
++                              const gp_Pln&                           thePlane,
++                              const occ::handle<Geom_BSplineSurface>& theBlend,
++                              occ::handle<Geom_Curve>&                theCurve,
++                              occ::handle<Geom2d_Curve>&              theOnPlane,
++                              occ::handle<Geom2d_Curve>&              theOnBlend)
++{
++  double anIso;
++  gp_Pnt aPoint;
++  gp_Vec aD[5];
++  if (std::abs(theCut.To() - theCut.From()) < Precision::PConfusion()
++      || !theCut.Solve(0.5, anIso, aPoint, aD))
++  {
++    return false;
++  }
++  occ::handle<Geom_BSplineCurve> aLine = occ::down_cast<Geom_BSplineCurve>(
++    theCut.AlongU() ? theBlend->VIso(anIso) : theBlend->UIso(anIso));
++  if (aLine.IsNull())
++  {
++    return false;
++  }
++  // A curve is within the hull of its poles, so poles in the plane are proof.
++  for (int i = 1; i <= aLine->NbPoles(); i++)
++  {
++    if (thePlane.Distance(aLine->Pole(i)) > Precision::Confusion())
++    {
++      return false;
++    }
++  }
++
++  double aBegin = theCut.From(), aFinish = theCut.To();
++  double anOrigin = 0., aSense = 1.;
++  if (aBegin > aFinish)
++  {
++    anOrigin = aLine->FirstParameter() + aLine->LastParameter();
++    aSense   = -1.;
++    aBegin   = aLine->ReversedParameter(aBegin);
++    aFinish  = aLine->ReversedParameter(aFinish);
++    aLine->Reverse();
++  }
++  NCollection_Array1<gp_Pnt2d> aPoles(1, aLine->NbPoles());
++  for (int i = 1; i <= aLine->NbPoles(); i++)
++  {
++    double aU, aV;
++    ElSLib::Parameters(thePlane, aLine->Pole(i), aU, aV);
++    aPoles(i).SetCoord(aU, aV);
++  }
++  occ::handle<Geom2d_BSplineCurve> aFlat;
++  if (aLine->IsRational())
++  {
++    NCollection_Array1<double> aWeights(1, aLine->NbPoles());
++    aLine->Weights(aWeights);
++    aFlat = new Geom2d_BSplineCurve(aPoles,
++                                    aWeights,
++                                    aLine->Knots(),
++                                    aLine->Multiplicities(),
++                                    aLine->Degree());
++  }
++  else
++  {
++    aFlat = new Geom2d_BSplineCurve(aPoles,
++                                    aLine->Knots(),
++                                    aLine->Multiplicities(),
++                                    aLine->Degree());
++  }
++  const occ::handle<Geom2d_Line> aStraight =
++    theCut.AlongU() ? new Geom2d_Line(gp_Pnt2d(anOrigin, anIso), gp_Dir2d(aSense, 0.))
++                    : new Geom2d_Line(gp_Pnt2d(anIso, anOrigin), gp_Dir2d(0., aSense));
++  theCurve   = new Geom_TrimmedCurve(aLine, aBegin, aFinish);
++  theOnPlane = new Geom2d_TrimmedCurve(aFlat, aBegin, aFinish);
++  theOnBlend = new Geom2d_TrimmedCurve(aStraight, aBegin, aFinish);
++  return true;
++}
++
++//=======================================================================
++// function : FittedLine
++// purpose  : The section of a blend by a plane that crosses its spine at a
++//           slant, fitted to the points themselves and cut in two wherever one
++//           span is not enough. The general intersection walks the line and fits
++//           what it walked: on a tight section it takes too few steps and hands
++//           back one span that misses by whole millimetres, without saying so.
++//=======================================================================
++static bool FittedLine(AdvApprox_EvaluatorFunction& theLine,
++                       occ::handle<Geom_Curve>&     theCurve,
++                       occ::handle<Geom2d_Curve>&   theOnPlane,
++                       occ::handle<Geom2d_Curve>&   theOnBlend)
++{
++  const occ::handle<NCollection_HArray1<double>> aNone;
++  const occ::handle<NCollection_HArray1<double>> aFlatTol  = new NCollection_HArray1<double>(1, 2);
++  const occ::handle<NCollection_HArray1<double>> aSpaceTol = new NCollection_HArray1<double>(1, 1);
++  aFlatTol->Init(Precision::Confusion());
++  aSpaceTol->Init(Precision::Confusion());
++  AdvApprox_DichoCutting    aCutting;
++  AdvApprox_ApproxAFunction aFit(0,
++                                 2,
++                                 1,
++                                 aNone,
++                                 aFlatTol,
++                                 aSpaceTol,
++                                 0.,
++                                 1.,
++                                 GeomAbs_C2,
++                                 9,
++                                 200,
++                                 theLine,
++                                 aCutting);
++  if (!aFit.IsDone())
++  {
++    return false;
++  }
++  NCollection_Array1<gp_Pnt2d> aFlat(1, aFit.NbPoles()), anOnBlend(1, aFit.NbPoles());
++  NCollection_Array1<gp_Pnt>   aSpace(1, aFit.NbPoles());
++  aFit.Poles2d(1, aFlat);
++  aFit.Poles2d(2, anOnBlend);
++  aFit.Poles(1, aSpace);
++  const NCollection_Array1<double>& aKnots = aFit.Knots()->Array1();
++  const NCollection_Array1<int>&    aMults = aFit.Multiplicities()->Array1();
++  theCurve   = new Geom_BSplineCurve(aSpace, aKnots, aMults, aFit.Degree());
++  theOnPlane = new Geom2d_BSplineCurve(aFlat, aKnots, aMults, aFit.Degree());
++  theOnBlend = new Geom2d_BSplineCurve(anOnBlend, aKnots, aMults, aFit.Degree());
++  return true;
++}
++
++//=======================================================================
++// class    : BlendAcrossBlend
++// purpose  : Where two blends cross, one point for each parameter along the
++//           section of the first, as at the corner of a lid. Both leave the face
++//           they share along it, so near that end they are closer than either
++//           is exact, and where they cross is chance. The line is solved for
++//           only where the two part, and carried on into the end, which is known,
++//           by a cubic along the first blend and its image on the second.
++//           As a function it is what AdvApprox fits: the line on each blend and
++//           the line in space.
++//=======================================================================
++class BlendAcrossBlend : public AdvApprox_EvaluatorFunction
++{
++public:
++  //! A point of the line: the first blend's parameter along its spine, then the
++  //! second's along its section and along its spine.
++  struct Place
++  {
++    double At[3];
++  };
++
++  BlendAcrossBlend(const occ::handle<Geom_BSplineSurface>& theBlend1,
++                   const occ::handle<Geom_BSplineSurface>& theBlend2,
++                   const NCollection_Array1<double>&       theStart,
++                   const NCollection_Array1<double>&       theEnd)
++      : myBlend1(theBlend1),
++        myBlend2(theBlend2),
++        myAlongU1(IsAlongU(theBlend1, theStart, theEnd, 1)),
++        myAlongU2(IsAlongU(theBlend2, theStart, theEnd, 3))
++  {
++    const int anAlong1 = myAlongU1 ? 1 : 2, anAlong2 = myAlongU2 ? 3 : 4;
++    myFrom = theStart(anAlong1);
++    mySpan = theEnd(anAlong1) - myFrom;
++    for (int anEnd = 0; anEnd < 2; anEnd++)
++    {
++      const NCollection_Array1<double>& aKnown = anEnd == 0 ? theStart : theEnd;
++      myEnds[anEnd] = {{aKnown(3 - anAlong1), aKnown(anAlong2), aKnown(7 - anAlong2)}};
++    }
++  }
++
++  //! Solves the line from its middle out to where the blends no longer part, and
++  //! false where they do not cross in one line between the ends the caller knows.
++  bool Trace()
++  {
++    Place aPlace;
++    for (int i = 0; i < 3; i++)
++    {
++      aPlace.At[i] = 0.5 * (myEnds[0].At[i] + myEnds[1].At[i]);
++    }
++    if (std::abs(mySpan) < Precision::PConfusion() || !Solve(0.5, aPlace)
++        || Parting(0.5, aPlace) < THE_PARTING)
++    {
++      return false;
++    }
++    myTraced[THE_STEPS / 2] = aPlace;
++    for (int anEnd = 0; anEnd < 2; anEnd++)
++    {
++      const int aSense = anEnd == 0 ? -1 : 1;
++      int       aStep  = THE_STEPS / 2;
++      while (aStep != anEnd * THE_STEPS)
++      {
++        aPlace = myTraced[aStep];
++        if (aStep != THE_STEPS / 2)
++        {
++          for (int k = 0; k < 3; k++)
++          {
++            aPlace.At[k] += myTraced[aStep].At[k] - myTraced[aStep - aSense].At[k];
++          }
++        }
++        const double aT = double(aStep + aSense) / THE_STEPS;
++        if (Parting(aT, aPlace) < THE_PARTING)
++        {
++          break;
++        }
++        if (!Solve(aT, aPlace))
++        {
++          return false;
++        }
++        aStep += aSense;
++        myTraced[aStep] = aPlace;
++      }
++      if (!Carry(anEnd, double(aStep) / THE_STEPS, myTraced[aStep]))
++      {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  void Evaluate(int*    theDimension,
++                double* /*theStartEnd*/,
++                double* theParameter,
++                int*    theOrder,
++                double* theResult,
++                int*    theError) override
++  {
++    const double aT = *theParameter;
++    Place        aPlace, aRate, aBend;
++    gp_Pnt       aPoint1, aPoint2;
++    gp_Vec       aD1[5], aD2[5];
++    const bool isAsked = *theDimension == 7 && *theOrder <= 2;
++    *theError          = isAsked && Line(aT, *theOrder, aPlace, aRate, aBend) ? 0 : 1;
++    if (*theError != 0)
++    {
++      return;
++    }
++    Values(aT, aPlace, aPoint1, aD1, aPoint2, aD2);
++    double       anAlong = myFrom + aT * mySpan;
++    gp_Vec       aSpace(0.5 * (aPoint1.XYZ() + aPoint2.XYZ()));
++    const Place* aWanted = &aPlace;
++    if (*theOrder == 1)
++    {
++      aWanted = &aRate;
++      anAlong = mySpan;
++      aSpace  = mySpan * aD1[0] + aRate.At[0] * aD1[1];
++    }
++    else if (*theOrder == 2)
++    {
++      aWanted = &aBend;
++      anAlong = 0.;
++      aSpace  = Bent1(aD1, aRate) + aBend.At[0] * aD1[1];
++    }
++    theResult[myAlongU1 ? 0 : 1] = anAlong;
++    theResult[myAlongU1 ? 1 : 0] = aWanted->At[0];
++    theResult[myAlongU2 ? 2 : 3] = aWanted->At[1];
++    theResult[myAlongU2 ? 3 : 2] = aWanted->At[2];
++    theResult[4]                 = aSpace.X();
++    theResult[5]                 = aSpace.Y();
++    theResult[6]                 = aSpace.Z();
++  }
++
++private:
++  static constexpr int    THE_STEPS   = 64;    //!< the line is solved for one after another
++  static constexpr double THE_PARTING = 1.e-4; //!< the sine below which the blends are as one
++
++  static bool IsAlongU(const occ::handle<Geom_BSplineSurface>& theBlend,
++                       const NCollection_Array1<double>&       theStart,
++                       const NCollection_Array1<double>&       theEnd,
++                       const int                               theFirst)
++  {
++    double aU1, aU2, aV1, aV2;
++    theBlend->Bounds(aU1, aU2, aV1, aV2);
++    return std::abs(theEnd(theFirst) - theStart(theFirst)) / (aU2 - aU1)
++           > std::abs(theEnd(theFirst + 1) - theStart(theFirst + 1)) / (aV2 - aV1);
++  }
++
++  //! Point and derivatives, along the section first.
++  static void Value(const occ::handle<Geom_BSplineSurface>& theBlend,
++                    const bool                              theAlongU,
++                    const double                            theAlong,
++                    const double                            theAcross,
++                    gp_Pnt&                                 thePoint,
++                    gp_Vec (&theD)[5])
++  {
++    if (theAlongU)
++    {
++      theBlend->D2(theAlong, theAcross, thePoint, theD[0], theD[1], theD[2], theD[3], theD[4]);
++    }
++    else
++    {
++      theBlend->D2(theAcross, theAlong, thePoint, theD[1], theD[0], theD[3], theD[2], theD[4]);
++    }
++  }
++
++  void Values(const double theT,
++              const Place& thePlace,
++              gp_Pnt&      thePoint1,
++              gp_Vec (&theD1)[5],
++              gp_Pnt&      thePoint2,
++              gp_Vec (&theD2)[5]) const
++  {
++    Value(myBlend1, myAlongU1, myFrom + theT * mySpan, thePlace.At[0], thePoint1, theD1);
++    Value(myBlend2, myAlongU2, thePlace.At[1], thePlace.At[2], thePoint2, theD2);
++  }
++
++  //! Sine of the angle between the first blend's spine and the second blend.
++  double Parting(const double theT, const Place& thePlace) const
++  {
++    gp_Pnt aPoint1, aPoint2;
++    gp_Vec aD1[5], aD2[5];
++    Values(theT, thePlace, aPoint1, aD1, aPoint2, aD2);
++    const gp_Vec aNormal = aD2[0].Crossed(aD2[1]);
++    return std::abs(aD1[1].Dot(aNormal)) / (aD1[1].Magnitude() * aNormal.Magnitude());
++  }
++
++  //! The second blend's part of a step that takes it by @p theLeft.
++  static void Follow(const gp_Vec (&theD2)[5], const gp_Vec& theLeft, Place& theAnswer)
++  {
++    const gp_Vec aNormal = theD2[0].Crossed(theD2[1]);
++    theAnswer.At[1]      = theLeft.Crossed(theD2[1]).Dot(aNormal) / aNormal.SquareMagnitude();
++    theAnswer.At[2]      = theD2[0].Crossed(theLeft).Dot(aNormal) / aNormal.SquareMagnitude();
++  }
++
++  //! theD1[1] * x - theD2[0] * y - theD2[1] * z = theRight
++  static void Cross(const gp_Vec (&theD1)[5],
++                    const gp_Vec (&theD2)[5],
++                    const gp_Vec& theRight,
++                    Place&        theAnswer)
++  {
++    const gp_Vec aNormal = theD2[0].Crossed(theD2[1]);
++    theAnswer.At[0]      = theRight.Dot(aNormal) / theD1[1].Dot(aNormal);
++    Follow(theD2, theAnswer.At[0] * theD1[1] - theRight, theAnswer);
++  }
++
++  //! Newton from @p thePlace, holding the first blend's point if it is known.
++  bool Solve(const double theT, Place& thePlace, const bool theIsKnown = false) const
++  {
++    double aLast = RealLast();
++    for (int i = 0; i < 30; i++)
++    {
++      gp_Pnt aPoint1, aPoint2;
++      gp_Vec aD1[5], aD2[5];
++      Place  aStep = {{0., 0., 0.}};
++      Values(theT, thePlace, aPoint1, aD1, aPoint2, aD2);
++      if (theIsKnown)
++      {
++        Follow(aD2, gp_Vec(aPoint2, aPoint1), aStep);
++      }
++      else
++      {
++        Cross(aD1, aD2, gp_Vec(aPoint1, aPoint2), aStep);
++      }
++      for (int k = 0; k < 3; k++)
++      {
++        thePlace.At[k] += aStep.At[k];
++      }
++      const double aMove = std::abs(aStep.At[0]) * aD1[1].Magnitude()
++                           + std::abs(aStep.At[1]) * aD2[0].Magnitude()
++                           + std::abs(aStep.At[2]) * aD2[1].Magnitude();
++      // Where the blends part slowly, rounding alone keeps the step from shrinking.
++      if (aMove < 1.e-4 * Precision::Confusion()
++          || (aMove < 0.1 * Precision::Confusion() && aMove > 0.5 * aLast))
++      {
++        return IsWithin(thePlace, Precision::PConfusion());
++      }
++      if (!IsWithin(thePlace, 0.1))
++      {
++        return false;
++      }
++      aLast = aMove;
++    }
++    return false;
++  }
++
++  //! The cubic along the first blend from @p theT, where the line is solved for
++  //! last, to the end it is known to have.
++  bool Carry(const int theEnd, const double theT, const Place& thePlace)
++  {
++    myLimits[theEnd] = theT;
++    Place aRate, aBend;
++    Rates(theT, thePlace, false, 2, aRate, aBend);
++    const double aX = theEnd - theT;
++    myCubic[theEnd][0] = thePlace.At[0];
++    myCubic[theEnd][1] = aRate.At[0];
++    myCubic[theEnd][2] = 0.5 * aBend.At[0];
++    myCubic[theEnd][3] = 0.;
++    if (aX == 0.)
++    {
++      return std::abs(thePlace.At[0] - myEnds[theEnd].At[0]) < Precision::Confusion();
++    }
++    const double aMiss = myEnds[theEnd].At[0] - thePlace.At[0]
++                         - aX * (aRate.At[0] + aX * myCubic[theEnd][2]);
++    myCubic[theEnd][3] = aMiss / (aX * aX * aX);
++    // A line that comes in beside the end is another one.
++    return std::abs(aMiss) < 0.1 * std::abs(aX) * (std::abs(mySpan) + std::abs(aRate.At[0]));
++  }
++
++  //! The derivatives of the line at a point of it.
++  void Rates(const double theT,
++             const Place& thePlace,
++             const bool   theIsKnown,
++             const int    theOrder,
++             Place&       theRate,
++             Place&       theBend) const
++  {
++    gp_Pnt aPoint1, aPoint2;
++    gp_Vec aD1[5], aD2[5];
++    Values(theT, thePlace, aPoint1, aD1, aPoint2, aD2);
++    if (theIsKnown)
++    {
++      Follow(aD2, mySpan * aD1[0] + theRate.At[0] * aD1[1], theRate);
++    }
++    else
++    {
++      Cross(aD1, aD2, -mySpan * aD1[0], theRate);
++    }
++    if (theOrder < 2)
++    {
++      return;
++    }
++    const gp_Vec aBent2 = (theRate.At[1] * theRate.At[1]) * aD2[2]
++                          + (2. * theRate.At[1] * theRate.At[2]) * aD2[4]
++                          + (theRate.At[2] * theRate.At[2]) * aD2[3];
++    const gp_Vec aBent1 = Bent1(aD1, theRate);
++    if (theIsKnown)
++    {
++      Follow(aD2, aBent1 + theBend.At[0] * aD1[1] - aBent2, theBend);
++    }
++    else
++    {
++      Cross(aD1, aD2, aBent2 - aBent1, theBend);
++    }
++  }
++
++  //! Whether a place is on both blends, give or take a part of their spines.
++  bool IsWithin(const Place& thePlace, const double theSlack) const
++  {
++    double aLow[3], aHigh[3], aU[2], aV[2];
++    myBlend1->Bounds(aU[0], aU[1], aV[0], aV[1]);
++    aLow[0]  = myAlongU1 ? aV[0] : aU[0];
++    aHigh[0] = myAlongU1 ? aV[1] : aU[1];
++    myBlend2->Bounds(aU[0], aU[1], aV[0], aV[1]);
++    aLow[1]  = myAlongU2 ? aU[0] : aV[0];
++    aHigh[1] = myAlongU2 ? aU[1] : aV[1];
++    aLow[2]  = myAlongU2 ? aV[0] : aU[0];
++    aHigh[2] = myAlongU2 ? aV[1] : aU[1];
++    for (int k = 0; k < 3; k++)
++    {
++      const double aSlack = theSlack * (aHigh[k] - aLow[k]);
++      if (!(thePlace.At[k] >= aLow[k] - aSlack && thePlace.At[k] <= aHigh[k] + aSlack))
++      {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  //! The second derivative of the first blend along the line but for the part of
++  //! its own second derivative.
++  gp_Vec Bent1(const gp_Vec (&theD1)[5], const Place& theRate) const
++  {
++    return (mySpan * mySpan) * theD1[2] + (2. * mySpan * theRate.At[0]) * theD1[4]
++           + (theRate.At[0] * theRate.At[0]) * theD1[3];
++  }
++
++  bool Line(const double theT,
++            const int    theOrder,
++            Place&       thePlace,
++            Place&       theRate,
++            Place&       theBend) const
++  {
++    const bool isCarried = theT < myLimits[0] || theT > myLimits[1];
++    if (isCarried)
++    {
++      const int     anEnd = theT < myLimits[0] ? 0 : 1;
++      const double* aC    = myCubic[anEnd];
++      const double  aX    = theT - myLimits[anEnd];
++      const double  aPart = aX / (anEnd - myLimits[anEnd]);
++      const Place&  aFrom = myTraced[int(std::lround(myLimits[anEnd] * THE_STEPS))];
++      for (int k = 1; k < 3; k++)
++      {
++        thePlace.At[k] = (1. - aPart) * aFrom.At[k] + aPart * myEnds[anEnd].At[k];
++      }
++      thePlace.At[0] = aC[0] + aX * (aC[1] + aX * (aC[2] + aX * aC[3]));
++      theRate.At[0]  = aC[1] + aX * (2. * aC[2] + 3. * aX * aC[3]);
++      theBend.At[0]  = 2. * aC[2] + 6. * aX * aC[3];
++    }
++    else
++    {
++      const int    i     = std::min(THE_STEPS - 1, int(theT * THE_STEPS));
++      const double aPart = theT * THE_STEPS - i;
++      for (int k = 0; k < 3; k++)
++      {
++        thePlace.At[k] = myTraced[i].At[k];
++        if (aPart > 0.)
++        {
++          thePlace.At[k] += aPart * (myTraced[i + 1].At[k] - myTraced[i].At[k]);
++        }
++      }
++    }
++    if (!Solve(theT, thePlace, isCarried))
++    {
++      return false;
++    }
++    if (theOrder > 0)
++    {
++      Rates(theT, thePlace, isCarried, theOrder, theRate, theBend);
++    }
++    return true;
++  }
++
++private:
++  occ::handle<Geom_BSplineSurface> myBlend1, myBlend2;
++  bool                             myAlongU1, myAlongU2;
++  double                           myFrom, mySpan;
++  Place                            myEnds[2];
++  double                           myLimits[2]; //!< where the line is solved for
++  double                           myCubic[2][4];
++  Place                            myTraced[THE_STEPS + 1];
++};
++
++//! The line two blends cross in, or false where the general intersection has to
++//! find it.
++static bool BlendsCross(const occ::handle<Adaptor3d_Surface>& theS1,
++                        const occ::handle<Adaptor3d_Surface>& theS2,
++                        const NCollection_Array1<double>&     theStart,
++                        const NCollection_Array1<double>&     theEnd,
++                        occ::handle<Geom_Curve>&              theCurve,
++                        occ::handle<Geom2d_Curve>&            theOn1,
++                        occ::handle<Geom2d_Curve>&            theOn2)
++{
++  if (theS1->GetType() != GeomAbs_BSplineSurface || theS2->GetType() != GeomAbs_BSplineSurface)
++  {
++    return false;
++  }
++  const occ::handle<Geom_BSplineSurface> aBlend1 = theS1->BSpline();
++  const occ::handle<Geom_BSplineSurface> aBlend2 = theS2->BSpline();
++  if (aBlend1->IsUPeriodic() || aBlend1->IsVPeriodic() || aBlend2->IsUPeriodic()
++      || aBlend2->IsVPeriodic())
++  {
++    return false;
++  }
++  BlendAcrossBlend aLine(aBlend1, aBlend2, theStart, theEnd);
++  return aLine.Trace() && FittedLine(aLine, theCurve, theOn1, theOn2);
++}
++
++//=======================================================================
+ // function : ComputeCurves
+ // purpose  : Calculates intersection between two HSurfaces.
+ //           It is necessary to know the extremities of intersection and
+@@ -4938,6 +5630,16 @@
+     distref = distreffin;
+   }
+ 
++  // A blend ending on a flat face: the line can be had without walking to it.
++  gp_Pln                            aPlane;
++  occ::handle<Geom_BSplineSurface>  aBlend;
++  bool                              isPlaneFirst = false;
++  std::unique_ptr<PlaneAcrossBlend> aCut;
++  const auto                        fitAcross = [&]() {
++    return aCut
++           && FittedLine(*aCut, C3d, isPlaneFirst ? Pc1 : Pc2, isPlaneFirst ? Pc2 : Pc1);
++  };
++
+   // Some analytic cases are processed separately.
+   // To reorientate the result of the analythic intersection,
+   // it is stated that the beginning of the tangent should be
+@@ -5092,6 +5794,29 @@
+   }
+   else
+   {
++    if (PlaneAndBlend(S1, S2, isPlaneFirst, aPlane, aBlend))
++    {
++      const int k = isPlaneFirst ? 3 : 1;
++      aCut.reset(new PlaneAcrossBlend(aPlane,
++                                      aBlend,
++                                      gp_Pnt2d(Pardeb(k), Pardeb(k + 1)),
++                                      gp_Pnt2d(Parfin(k), Parfin(k + 1))));
++      if (ExactPlaneSection(*aCut,
++                            aPlane,
++                            aBlend,
++                            C3d,
++                            isPlaneFirst ? Pc1 : Pc2,
++                            isPlaneFirst ? Pc2 : Pc1))
++      {
++        tolreached = ChFi3d_EvalTolReached(S1, Pc1, S2, Pc2, C3d);
++        return true;
++      }
++    }
++    if (BlendsCross(S1, S2, Pardeb, Parfin, C3d, Pc1, Pc2))
++    {
++      tolreached = ChFi3d_EvalTolReached(S1, Pc1, S2, Pc2, C3d);
++      return true;
++    }
+     // here GeomInt is approached.
+     occ::handle<Adaptor3d_TopolTool> dom1, dom2;
+     occ::handle<Geom_Surface>        gs1 = trsfsurf(S1, dom1);
+@@ -5266,6 +5991,10 @@
+                 Pc2->Translate(gp_Vec2d(x, y));
+               }
+               tolreached = ChFi3d_EvalTolReached(S1, Pc1, S2, Pc2, C3d);
++              if (tolreached > tol3d && fitAcross())
++              {
++                tolreached = ChFi3d_EvalTolReached(S1, Pc1, S2, Pc2, C3d);
++              }
+               if (isTurnOut(S1, Pc1, Parfin(1)) || isTurnOut(S2, Pc2, Parfin(3)))
+               {
+                 computeAwayFromSeam(S1,
+@@ -5286,6 +6015,12 @@
+         }
+       }
+     }
++  }
++
++  if (fitAcross())
++  {
++    tolreached = ChFi3d_EvalTolReached(S1, Pc1, S2, Pc2, C3d);
++    return true;
+   }
+ 
+   // At this stage :

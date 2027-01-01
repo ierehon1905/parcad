@@ -10,6 +10,7 @@
 import { effect, signal } from "@preact/signals";
 
 import * as backend from "./backend";
+import { savedName } from "./saved-name";
 import * as S from "./state";
 import type { Viewport } from "./viewport";
 import type { Eye } from "./viewport-helpers";
@@ -209,9 +210,8 @@ export async function keep(picture: () => Promise<Blob | null>) {
   const png = await picture();
   if (!png) return;
   const project = S.openPath.peek();
-  const leaf = project?.split("/").pop()?.replace(/\.(parcad|js)$/, "") || "part";
   try {
-    S.setStatus(`photo saved as ${await backend.keepPhoto(png, project, `${leaf}-photo`)}`);
+    S.setStatus(`photo saved as ${await backend.keepPhoto(png, project, savedName(project, "photo"))}`);
   } catch (err) {
     S.setStatus(`the photo was not saved: ${err instanceof Error ? err.message : err}`, "failed");
   }

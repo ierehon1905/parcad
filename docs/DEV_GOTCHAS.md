@@ -1588,6 +1588,34 @@ the three patched sources compiled against the prebuilt static libraries,
 shadowing the archive members, a two-second cycle instead of an OCCT
 rebuild — is the way to iterate on any kernel patch.
 
+### A smooth ended along the wrong line: sharp edges and the corners of a lid — fixed in the kernel
+
+A wedge 14° inside, its sharp edge smoothed by 3 mm, measured 3442 mm³ for 3718, and
+`BRepCheck` called it valid. The line where the blend ends on the flat face was one span
+fitted to 30 walked points, and the miss, 12.9 mm, was written down as the edge's tolerance.
+Any B-spline blend goes that way (a `smooth()` always is one); a cylinder does not. Patch
+`0053` takes the line from the blend.
+
+The corner of a lid, where two smoothed edges meet, was wrong by the radius: `smooth(1.2)` on
+a 50 × 36 lid crossed itself, `smooth(2)` came out valid with 5 % too little taken off. Both
+blends leave the top along it, so near there the walk cannot tell one from the other. `0053`
+solves for the line where the two do part, and carries it into the corner. To keep:
+
+- **A valid solid can carry a tolerance of millimetres.** `BRep_Tool::Tolerance` over the
+  edges finds in a second what the volume only hints at. Above 1e-3 mm, look.
+- **How far a blend has to run past its edge goes by the radius, never by the edge.** The
+  kernel went by the length: half the edge, and 3 % past where the contact lines left the
+  walls. On a part 10 mm tall with an end leaning 22° the surface stopped short of that end,
+  the same last resort answered, and the solid was 10 mm³ wrong and valid. Patch `0054` runs
+  it as far as the faces at the vertex ask.
+- `smooth()` refuses a blend with an edge more than 1e-3 mm off its faces
+  (`measured_smooth`), so what the kernel still cannot draw is an error that names the fix.
+- Still open, and a `fillet()` has it too: an end where the blend crosses two faces in turn.
+  A Ø40 disc cut to `box(295, 28, 400).at(152.5, 0, 0).rotate("x", 30)`, its top at z = 0 and
+  the arc left of its rim treated after the cut: `fillet(6)` is 1.55 mm³ off the same rim
+  treated before, `smooth(4)` 9.2 of 9404. Every edge is within 1e-5 mm, so the gap above
+  does not see it.
+
 ### A foot that touches the plate's own edge — fixed in the kernel
 
 A 60 × 60 × 10 plate, a Ø18 post at x = 17 and a 4 mm fillet at its root: the

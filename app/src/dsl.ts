@@ -260,6 +260,8 @@ export {
   type EdgeExpectation,
   type Material,
   type FilletOptions,
+  type FilletRecipe,
+  type SmoothOptions,
   type ChamferOptions,
   type SourceLocation,
   type TreatmentSource,

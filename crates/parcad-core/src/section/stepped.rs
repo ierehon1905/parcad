@@ -43,6 +43,18 @@ impl Section {
         self.inset.filter(|by| *by < 0.0).map(f64::abs)
     }
 
+    /// Refuse a turned outline whose outward step lands left of the axis;
+    /// `further` says where to draw it instead.
+    pub(crate) fn outset_clears_the_axis(&self, op: &str, drawn: &str, further: &str) -> anyhow::Result<()> {
+        let leftmost = self.leftmost();
+        match self.outset() {
+            Some(by) if leftmost < -1e-9 => anyhow::bail!(
+                "{op} {drawn}'s outline stepped outward by {by} reaches radius {leftmost:.4}, left of the axis. A {drawn} that crosses the axis sweeps through itself; draw the outline {further}"
+            ),
+            _ => Ok(()),
+        }
+    }
+
     /// Each corner of the outline with where it lands stepped outward by `by`:
     /// one that points outward `by / cos(turn / 2)` along its bisector, where
     /// the two offsets meet, and a smooth joint `by` along its normal. A

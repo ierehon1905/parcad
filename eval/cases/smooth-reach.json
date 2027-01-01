@@ -1,0 +1,18 @@
+{
+  "name": "smooth-reach",
+  "script": "eval/scripts/smooth-reach.js",
+  "why": "smooth-uprights with reach 2, the option that says how far out the curve starts. The volume is worked out from the section's control points, 12000 less 40 times the area between the corner and the curve, 11852.938, before the kernel was asked; 11857.31 here would mean the reach was dropped on the way, as a recipe's field can be.",
+  "brep": {
+    "size": [
+      40.0,
+      30.0,
+      10.0
+    ],
+    "volume_mm3": 11852.938,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 10,
+    "curvature_jump_per_mm": 1e-6
+  }
+}

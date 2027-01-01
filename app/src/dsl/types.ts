@@ -290,12 +290,21 @@ export interface Material {
   clearcoat?: number;
 }
 
-/** How a constant-radius edge fillet meets its neighbouring faces. */
+/** How a fillet closes the corner where several of its edges meet. */
 export interface FilletOptions {
-  /** Tangent (G1) is `fillet()`; curvature (G2) is `smooth()`, which sets it. */
-  continuity?: "tangent" | "curvature";
   /** Rolling-ball is available now; setback is reserved for the exact backend. */
   corner?: "rollingBall" | "setback";
+}
+
+/** How a `smooth()` eases in. */
+export interface SmoothOptions {
+  /** Where the curve starts: `reach` × radius from a square edge. 1.25 (less wall, a quicker ease) to 2 (more wall, a longer ease); 1.53, an iPhone corner's, when left out. */
+  reach?: number;
+}
+
+/** @internal A fillet's recipe as the graph holds it: `smooth()` writes the last two. */
+export interface FilletRecipe extends FilletOptions, SmoothOptions {
+  continuity?: "tangent" | "curvature";
 }
 
 /**

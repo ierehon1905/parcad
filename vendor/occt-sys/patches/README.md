@@ -68,8 +68,9 @@ dropping it.
   inside parcad's weld. Header inside the patch; not yet offered upstream.
 - `0006-curvature-continuous-fillet-section.patch` — a fourth fillet shape,
   `ChFi3d_CurvatureContinuous`: the rolling ball's contact lines with a
-  quintic section whose curvature at each contact point is the face's own, so
-  the blend is G2 to its faces where a circle is G1. Only the section changes;
+  section whose curvature at each contact point is the face's own, so
+  the blend is G2 to its faces where a circle is G1, and `SetSectionReach`,
+  which starts it further out than the arc it stands for. Only the section changes;
   the analytic cylinder and torus shortcuts are gated off for it, and a
   contour it cannot be built on is marked `ChFiDS_SectionNotApplicable`.
   Header inside the patch, with the harness measurements; not yet offered
@@ -288,3 +289,12 @@ dropping it.
   offset curve as a B-spline within 1e-7 mm of it, where it had no branch for one and the
   writer left out every face that stood on it. Header inside the patch, with the
   measurements; not yet reported upstream.
+- `0053-draw-the-lines-a-blend-ends-along-from-the-blend.patch` — `ChFi3d_ComputeCurves`
+  takes the line where a B-spline blend ends on a flat face from the blend, where it is one
+  of the blend's own, and otherwise fits it where the general intersection fails or misses;
+  and it solves for the line where two such blends cross, which the walk began by chance.
+  Header inside the patch, with the measurements; not yet reported upstream.
+- `0054-draw-a-blend-as-far-as-an-end-that-leans.patch` — a fillet runs past its edge as
+  far as the faces that end it need, which goes by the radius and the lean. It went by the
+  length of the edge, and on a short one the surface stopped short of the end. Header
+  inside the patch, with the measurements; not yet reported upstream.

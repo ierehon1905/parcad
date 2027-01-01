@@ -1,0 +1,15 @@
+{
+  "name": "smooth-knife-edge",
+  "script": "eval/scripts/smooth-knife-edge.js",
+  "why": "An edge sharper than about 27 degrees, where the kernel drew the blend's end on the flat face as one span through too few points: off by 1.06 mm here, with the miss written down as the edge's tolerance and the solid called valid (vendor/occt-sys/patches/0053). 5751.825 is worked out from the section's control points, apart from the kernel, which gave 5753.607 and a mesh that did not close.",
+  "brep": {
+    "volume_mm3": 5751.825,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 6,
+    "edges": 24,
+    "curves": 10,
+    "curvature_jump_per_mm": 1e-6
+  }
+}

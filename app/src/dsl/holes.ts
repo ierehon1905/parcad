@@ -3,6 +3,7 @@ import { runState } from "./state";
 import { type Brief } from "./brief";
 import { byNearness } from "./frames";
 import { type ImportFrame } from "./imports";
+import { INCH_SIZE, inchScrew, inchSizes, needsAThread } from "./inch";
 import { __parcadFrames } from "./modules";
 import { cylinder } from "./primitives";
 import { describeArgument } from "./selections";
@@ -13,7 +14,7 @@ import { Shape } from "./shape";
 // writes as an unchecked literal.
 // ---------------------------------------------------------------------------
 
-/** How loosely a clearance hole is drilled, per ISO 273. */
+/** How loosely a clearance hole is drilled, per ISO 273, or ASME B18.2.8 for an inch screw. */
 export type Fit = "close" | "normal" | "free";
 
 /**
@@ -22,6 +23,9 @@ export type Fit = "close" | "normal" | "free";
  * (ISO 273), `head` of a socket head cap screw (ISO 4762), `csink` of a 90°
  * countersunk screw's head at its cone's sharp edge, the widest ISO 10642
  * allows. A size not listed is refused, never guessed.
+ *
+ * Inch screws, #2 to 1/2, are not in here; the helpers know them by name:
+ * `clearance("1/4-20")`.
  */
 export const METRIC_FASTENERS: Record<
   string,
@@ -40,27 +44,89 @@ export const METRIC_FASTENERS: Record<
   M20: { pitch: 2.5, tap: 17.5, close: 21.0, normal: 22.0, free: 24.0, head: 30.0, csink: 40.32 },
 };
 
-function fastener(thread: string) {
+/** A screw by its size: what the helpers size a hole by, metric or inch. */
+interface Fastener {
+  /** `"M5"`, `"1/4"`. */
+  size: string;
+  diameter: number;
+  close: number;
+  normal: number;
+  free: number;
+  head: number;
+  counterbore: number;
+  csink: number;
+  /** The included angle its countersunk head has, degrees. */
+  csinkAngle: 90 | 82;
+  /** What a tap or a modelled thread takes; missing where an inch name leaves the thread out. */
+  thread?: { name: string; pitch: number; tap: number };
+  /** The standard each of its sizes is from. */
+  from: Record<HoleKind, string>;
+}
+
+/** A metric or inch screw by its name, `"M5"` or `"1/4-20"`; refuses one neither table has. */
+function fastener(thread: string): Fastener {
+  if (typeof thread !== "string") throw new Error(`a screw's size is its name in quotes, "M5" or "1/4-20"; got ${describeArgument(thread)}`);
   const key = thread.trim().toUpperCase().replace(".", "_");
-  const entry = METRIC_FASTENERS[key];
-  if (!entry) {
-    throw new Error(
-      `no fastener data for ${thread}. Known sizes: ${Object.keys(METRIC_FASTENERS)
-        .map((k) => k.replace("_", "."))
-        .join(", ")}. Add it to METRIC_FASTENERS, or write the diameter out and say where it came from`,
-    );
+  if (Object.prototype.hasOwnProperty.call(METRIC_FASTENERS, key)) {
+    const { pitch, tap, ...sizes } = METRIC_FASTENERS[key];
+    const size = key.replace("_", ".");
+    return {
+      ...sizes,
+      size,
+      // A script may add a size of its own; only an M size's name is its diameter.
+      diameter: Number(size.replace("M", "")),
+      counterbore: sizes.head + 1,
+      csinkAngle: 90,
+      thread: { name: size, pitch, tap },
+      from: {
+        close: "ISO 273 fine",
+        normal: "ISO 273 medium",
+        free: "ISO 273 coarse",
+        tap: "tap drill, d − pitch",
+        "self-tap": SELF_TAP_RULE,
+        counterbore: DIN_974.includes(size) ? "ISO 4762 head + 1, as DIN 974-1" : "ISO 4762 head + 1",
+        countersink: "ISO 10642 head",
+      },
+    };
   }
-  return entry;
+  const inch = inchScrew(thread);
+  if (inch) {
+    return {
+      ...inch,
+      csinkAngle: 82,
+      from: {
+        close: "ASME B18.2.8 close",
+        normal: "ASME B18.2.8 normal",
+        free: "ASME B18.2.8 loose",
+        tap: `usual ${inch.thread?.series} tap drill`,
+        "self-tap": SELF_TAP_RULE,
+        counterbore: "ASME B18.3 counterbore",
+        countersink: "ASME B18.3 flat head, 82°",
+      },
+    };
+  }
+  throw new Error(
+    `no fastener data for ${thread}. Known sizes: ${Object.keys(METRIC_FASTENERS)
+      .map((k) => k.replace("_", "."))
+      .join(", ")}, and in inches ${inchSizes().join(", ")}. Add it to METRIC_FASTENERS, or write the diameter out and say where it came from`,
+  );
 }
 
-/** The nominal diameter of a size: `"M2.5"` is 2.5. */
+/** The thread a size names, or the refusal listing the ones it comes in. */
+function threadOf(thread: string): { name: string; pitch: number; tap: number } {
+  const screw = fastener(thread);
+  if (!screw.thread) throw new Error(needsAThread(screw.size));
+  return screw.thread;
+}
+
+/** The nominal diameter of a size: `"M2.5"` is 2.5, `"1/4-20"` 6.35. */
 function threadDiameter(thread: string): number {
-  return Number(thread.trim().toUpperCase().replace("M", "").replace("_", "."));
+  return fastener(thread).diameter;
 }
 
-/** A size as a hole's name writes it: `"m2_5"` is `"M2.5"`. */
-function sizeName(thread: string): string {
-  return thread.trim().toUpperCase().replace("_", ".");
+/** A size as a hole's name writes it: `"m2_5"` is `"M2.5"`. An inch size says its thread only for a tap, the one hole the thread changes. */
+function sizeName(thread: string, kind?: HoleKind): string {
+  return kind === "tap" ? threadOf(thread).name : fastener(thread).size;
 }
 
 /** A length to the nearest micron, so 2.6 + 0.1 draws 2.7 and not 2.7000000000000002. */
@@ -70,7 +136,7 @@ function nearestMicron(mm: number): number {
 
 /**
  * What a hole helper sizes a hole for: a clearance a screw passes through
- * (`"close"`, `"normal"`, `"free"`, ISO 273), a drill for a tap (`"tap"`), or
+ * (`"close"`, `"normal"`, `"free"`), a drill for a tap (`"tap"`), or
  * a pilot a thread-forming screw cuts its own thread in (`"self-tap"`).
  */
 export type HoleFit = Fit | "tap" | "self-tap";
@@ -90,6 +156,8 @@ const HOLE_KINDS: HoleKind[] = [...HOLE_FITS, "counterbore", "countersink"];
  */
 const SELF_TAP_OF_D = 0.8;
 
+const SELF_TAP_RULE = "EJOT PT for ABS, 0.8 × d";
+
 /**
  * The sizes whose counterbore, the head plus 1 mm, is also DIN 974-1's, as two
  * fastener suppliers' charts reproduce that paid standard (Premsa, Noramark).
@@ -99,22 +167,20 @@ const DIN_974 = ["M2.5", "M3", "M4", "M6"];
 
 /** The standard's diameter for a kind of hole of a size, and the standard it is from. */
 function standardHole(thread: string, kind: HoleKind): { nominal: number; standard: string } {
-  const entry = fastener(thread);
+  const screw = fastener(thread);
+  const standard = screw.from[kind];
   switch (kind) {
     case "close":
-      return { nominal: entry.close, standard: "ISO 273 fine" };
     case "normal":
-      return { nominal: entry.normal, standard: "ISO 273 medium" };
     case "free":
-      return { nominal: entry.free, standard: "ISO 273 coarse" };
-    case "tap":
-      return { nominal: entry.tap, standard: "tap drill, d − pitch" };
-    case "self-tap":
-      return { nominal: nearestMicron(SELF_TAP_OF_D * threadDiameter(thread)), standard: "EJOT PT for ABS, 0.8 × d" };
     case "counterbore":
-      return { nominal: entry.head + 1, standard: DIN_974.includes(sizeName(thread)) ? "ISO 4762 head + 1, as DIN 974-1" : "ISO 4762 head + 1" };
+      return { nominal: screw[kind], standard };
+    case "tap":
+      return { nominal: threadOf(thread).tap, standard };
+    case "self-tap":
+      return { nominal: nearestMicron(SELF_TAP_OF_D * screw.diameter), standard };
     case "countersink":
-      return { nominal: entry.csink, standard: "ISO 10642 head" };
+      return { nominal: screw.csink, standard };
   }
 }
 
@@ -152,7 +218,7 @@ interface HoleSize {
 
 /** A hole's name: its size and kind, and "sideways" for one whose axis lies on the bed. */
 function holeName(thread: string, kind: HoleKind, sideways = false): string {
-  return `${sizeName(thread)} ${kind}${sideways ? " sideways" : ""}`;
+  return `${sizeName(thread, kind)} ${kind}${sideways ? " sideways" : ""}`;
 }
 
 /** The first brief of `frames` to state this hole, outermost first: one printer prints an assembly, so the importer's word wins over a part's own. */
@@ -468,9 +534,12 @@ export interface SizedHole {
   at?: string;
 }
 
+/** A hole's name: a metric or inch size, then its kind. */
+const NAMED_HOLE = new RegExp(`^\\s*(m\\d+(?:[._]\\d+)?|${INCH_SIZE})\\s+(\\S.*?)\\s*$`, "i");
+
 /** A size and kind of hole as a person writes it, `"M2 self-tap"`, read into its parts; refuses what names no known one. */
 function readHoleName(written: string): { name: string; thread: string; kind: HoleKind; sideways: boolean } {
-  const match = typeof written === "string" ? /^\s*(m\d+(?:[._]\d+)?)\s+(\S.*?)\s*$/i.exec(written) : null;
+  const match = typeof written === "string" ? NAMED_HOLE.exec(written) : null;
   const kinds = list(HOLE_KINDS.map((k) => `"${k}"`));
   if (!match) {
     throw new Error(
@@ -478,7 +547,7 @@ function readHoleName(written: string): { name: string; thread: string; kind: Ho
     );
   }
   const thread = match[1];
-  fastener(thread);
+  const { size, thread: { name: threadName } = {} } = fastener(thread);
   const words = match[2].split(/\s+/);
   const last = normalize(words[words.length - 1]);
   const side = words.length > 1 && ["sideways", "horizontal", "vertical"].includes(last) ? last : undefined;
@@ -489,7 +558,7 @@ function readHoleName(written: string): { name: string; thread: string; kind: Ho
     const near = byNearness(asked, HOLE_KINDS.map(normalize))[0];
     const meant = HOLE_KINDS.find((k) => normalize(k) === near);
     throw new Error(
-      `"${written}" names no kind of hole${meant ? `; did you mean "${sizeName(thread)} ${meant}"?` : "."} A hole's kind is one of ${kinds}, with "sideways" after it for a hole whose axis lies on the bed`,
+      `"${written}" names no kind of hole${meant ? `; did you mean "${threadName ?? size} ${meant}"?` : "."} A hole's kind is one of ${kinds}, with "sideways" after it for a hole whose axis lies on the bed`,
     );
   }
   if (side === "horizontal" || side === "vertical") {
@@ -541,19 +610,23 @@ function readFit<K extends HoleKind>(fit: unknown, who: string, fits: readonly K
  * The diameter for a hole of a named size and kind, sized for the user's
  * printer when the part's `brief` says how it makes holes.
  *
- * - `kind`: `"close"`, `"normal"` (the default) or `"free"` clearance (ISO
- *   273), `"tap"` (a drill for a tap), `"self-tap"` (a thread-forming
- *   screw's pilot, EJOT's 0.8 × d), or the head's `"counterbore"` or
- *   `"countersink"`.
+ * - `thread`: `"M5"`, `"1/4-20"`, or `"#8"` where no thread is cut.
+ * - `kind`: `"close"`, `"normal"` (the default) or `"free"` clearance, `"tap"`
+ *   (a drill for a tap), `"self-tap"` (a thread-forming screw's pilot), or the
+ *   head's `"counterbore"` or `"countersink"`.
  * - `brief: { holeFits: { "M2 self-tap": { diameter, because } } }` draws
  *   that tested diameter; `drawHolesLarger: true` adds
  *   `holesPrintSmallerByMm` to the rest. The reply's `holes` measures each.
- * - It is a diameter: `cylinder(holeDiameter("M2", "self-tap") / 2, 6)`.
+ * - It is a diameter in mm: `cylinder(holeDiameter("M2", "self-tap") / 2, 6)`.
  *
  * @example
  *     const pilot = holeDiameter("M2", "self-tap");   // 1.6 + 0.1
  *     const plate = box(20, 20, 6).cut(cylinder(pilot / 2, 8).at(0, 0, 4));
  *     return { bodies: { plate }, brief: { holesPrintSmallerByMm: 0.1, drawHolesLarger: true } };
+ *
+ * @remarks
+ * Clearances are ISO 273 and, for an inch screw, ASME B18.2.8; a self-tapping
+ * pilot is EJOT's 0.8 × d.
  */
 export function holeDiameter(thread: string, kind: HoleKind = "normal", options?: { sideways?: boolean }): number {
   const asked = readFit(kind, "holeDiameter()", HOLE_KINDS);
@@ -567,7 +640,7 @@ export function tapDrill(thread: string): number {
   return holeDiameter(thread, "tap");
 }
 
-/** Clearance hole diameter, ISO 273, sized for the printer as {@link holeDiameter} is: `clearance("M6")` is 6.6 uncalibrated, close fit 6.4. */
+/** Clearance hole diameter, ISO 273 or ASME B18.2.8, sized for the printer as {@link holeDiameter} is: `clearance("M6")` is 6.6 uncalibrated, close fit 6.4. */
 export function clearance(thread: string, fit: Fit = "normal"): number {
   return holeDiameter(thread, readFit(fit, "clearance()", ["close", "normal", "free"]));
 }
@@ -575,9 +648,10 @@ export function clearance(thread: string, fit: Fit = "normal"): number {
 /**
  * Counterbore for a socket head cap screw: the diameter to bore and how deep.
  *
- * The bore is the head diameter plus 1 mm of drill clearance, sized for the
- * printer as {@link holeDiameter} is; the depth is the head height, which
- * for these screws is the thread diameter itself, and is never calibrated.
+ * The bore is the head diameter plus 1 mm of drill clearance, or ASME B18.3's
+ * own for an inch screw, sized for the printer as {@link holeDiameter} is; the
+ * depth is the head height, which for these screws is the thread diameter
+ * itself, and is never calibrated.
  */
 export function counterbore(thread: string, options?: { sideways?: boolean }): { diameter: number; depth: number } {
   const sideways = readSideways(options, "counterbore()", `counterbore("M3", { sideways: true })`);
@@ -609,6 +683,7 @@ const HOLE_OPTION_KEYS = ["fit", "tapped", "through", "sideways", "diameter", "b
  * place it at the face it enters. Sized for the user's printer by
  * `brief: { holeFits }`, as {@link holeDiameter} says.
  *
+ * - `thread` is metric, `"M5"`, or inch, `"1/4-20"` or `"#8"`; never a number.
  * - `fit` says what the hole is for: `"close"`, `"normal"` (the default),
  *   `"free"`, `"tap"` or `"self-tap"`; `through` also clears the far face.
  * - It overshoots the entry face by 0.5 mm. A modelled thread is `threadedHole`.
@@ -664,4 +739,4 @@ export function holeFor(thread: string, depth: number, options: HoleOptions = {}
   return drawnAsHole(cylinder(diameter / 2, length), ask).at(0, 0, over - length / 2);
 }
 
-export { type HoleAsked, type HoleCalibration, HolesSizedEarly, HolesTraced, type RoundPrimitive, type Sizing, askHole, checkHolesSizedBy, drawnAsHole, fastener, forgetHoles, holeCalibrationOf, holeName, nearestMicron, readHoleName, roundPrimitive, sidewaysHint, sizeHole, sizeName, standardHole, threadDiameter };
+export { type HoleAsked, type HoleCalibration, HolesSizedEarly, HolesTraced, type RoundPrimitive, type Sizing, askHole, checkHolesSizedBy, drawnAsHole, fastener, forgetHoles, holeCalibrationOf, holeName, nearestMicron, readHoleName, roundPrimitive, sidewaysHint, sizeHole, sizeName, standardHole, threadDiameter, threadOf };

@@ -32,6 +32,7 @@ import type { Eye } from "./viewport-helpers";
 import type { ProjectList } from "./project-list";
 import { copyAsked, type SharedLink } from "./shared-link";
 import { route } from "./projects";
+import { savedName } from "./saved-name";
 
 /**
  * Is the Tauri bridge present, or are we a browser talking to the host?
@@ -902,7 +903,7 @@ export async function exportStl(graph: unknown, project: string | undefined, var
   if (inTauri && project) {
     return invoke<string>("export_stl", { graph, project, variant });
   }
-  const name = `part${variant === undefined ? "" : `-${variant}`}.stl`;
+  const name = `${savedName(project, variant)}.stl`;
   save(await download("export/stl", { graph }), name);
   return name;
 }
@@ -911,7 +912,7 @@ export async function export3mf(graph: unknown, project: string | undefined, var
   if (inTauri && project) {
     return invoke<string>("export_3mf", { graph, project, variant });
   }
-  const name = `part${variant === undefined ? "" : `-${variant}`}.3mf`;
+  const name = `${savedName(project, variant)}.3mf`;
   save(await download("export/3mf", { graph }), name);
   return name;
 }
@@ -920,10 +921,9 @@ export async function exportStep(graph: unknown, project: string | undefined, va
   if (inTauri && project) {
     return invoke<string>("export_step", { graph, project, variant });
   }
-  const ending = variant === undefined ? "" : `-${variant}`;
-  const name = `part${ending}.step`;
-  const title = { part: `${project?.split("/").pop() || "part"}${ending}`, file: name };
-  save(await download("export/step", { graph, title }), name);
+  const part = savedName(project, variant);
+  const name = `${part}.step`;
+  save(await download("export/step", { graph, title: { part, file: name } }), name);
   return name;
 }
 

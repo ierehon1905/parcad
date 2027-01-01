@@ -61,9 +61,9 @@ impossible, check the layer that would implement it, not the layer above.
 - **a screw thread** — `threadedRod(size, length, { clearance, chamfer, hand, pitch })`
   and `threadedHole(size, depth, { through, clearance, chamfer, hand, pitch })`, lowered
   to `Op::Thread`: the ISO 68-1 basic 60° profile, a size from
-  `METRIC_FASTENERS` (which now carries the ISO 261 coarse pitch) or
-  `{ diameter, pitch }` for anything else of that profile — a 1/4"-20 tripod
-  screw, an M40 × 3 jar neck. The tooth is swept in the axial plane along a
+  `METRIC_FASTENERS` (which now carries the ISO 261 coarse pitch), an inch
+  thread by name, `"1/4-20"`, or `{ diameter, pitch }` for anything else of
+  that profile — an M40 × 3 jar neck. The tooth is swept in the axial plane along a
   helix of one edge per turn, unioned with a core of exactly the swept height
   and squared off by cutting two boxes; every build is measured against the
   slab closed form and refused past 2e-5. Five cases hold it — M8 at 3, 8 and
@@ -276,6 +276,24 @@ is in [OP_ROADMAP.md](OP_ROADMAP.md).
 - A note the script computes can mix frames silently, a distance in a tilted
   frame added to a world height; a built extent is the reply's to measure,
   and the note stays wrong until it reads one.
+
+### Since fixed: an inch screw by name
+
+- **an inch screw by name** — every hole helper and a modelled thread takes
+  `"1/4-20"`, `"#8-32"` or, where no thread is cut, `"#8"`, from #2 to 1/2
+  (`app/src/dsl/inch.ts`; ASME B18.2.8, B18.3 and B1.1, each number read in two
+  tables, since the standards are paid). Everything stays in mm. Asked for a
+  #8 flat head with no table, Haiku drew it 0.5 to 0.9 mm too narrow 8 times of
+  8 and its checks passed, each holding the number it remembered
+  (`eval/field/name-the-inch-screws`).
+- **What stays in the part's script**, weighed the same day: a pocket for a nut
+  and a seat for a bearing. Haiku drew both right 8 times of 8 with `ngon` and
+  `cylinder`, the printer's correction added, so a word for them would save it
+  a line. GPT-6 Luna drew no whole part right in 8: a nut would not go in, or
+  would spin, in 3, and its other faults were the seat and the holes. Whether it
+  would use a word for a nut is open: it used the M5 hole helper in 1 of those
+  8, and an inch name in 16 of 16. Measure that before adding one. Washers and
+  heat-set inserts are the same case: a size that is the user's own, in one line.
 
 ### Since fixed: a hole sized for the printer
 

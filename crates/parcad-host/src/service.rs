@@ -1024,7 +1024,7 @@ fn export_path(name: &str) -> Result<PathBuf, ExportRefused> {
 
 /// `name` as a URL path: every byte outside the unreserved set escaped, the
 /// `/` before a render's name kept.
-fn percent_encoded(name: &str) -> String {
+pub(crate) fn percent_encoded(name: &str) -> String {
     use std::fmt::Write;
     let mut encoded = String::with_capacity(name.len());
     for byte in name.bytes() {
@@ -2352,7 +2352,7 @@ pub fn export_name(source: &Resolved, body: Option<&str>, format: &str) -> Strin
 
 /// `text` with whatever [`crate::projects::not_a_name`] refuses taken out: a
 /// body's name is any object key a script wrote.
-fn as_file_name(text: &str) -> String {
+pub(crate) fn as_file_name(text: &str) -> String {
     let kept: String = text.chars().map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':') { '-' } else { c }).collect();
     kept.trim_matches(|c: char| c == '.' || c == '-' || c.is_whitespace()).to_string()
 }

@@ -1,0 +1,201 @@
+Draw a blend as far as an end that leans along its edge.
+
+What was wrong
+  A blend is drawn past both ends of its edge and cut where it meets the faces
+  there. How far past went by the length of the edge, twice over:
+  - ChFi3d_FilBuilder::ExtentOneCorner lengthens the path by half the edge;
+  - ChFi3d_Builder::ComputeData stops where the lines of contact leave the two
+    faces and stretches the surface from there by 3 % of the path.
+  What an end needs goes by the radius. The lines of contact run beside the edge,
+  so one that leans along it is met sooner or later by them than by the edge, by
+  the tangent of the lean times their distance from it. Where the surface was too
+  short the line it ends along was not on it, ChFi3d_ComputeCurves answered with
+  its last resort, and the solid was valid with an edge up to 2 mm off its faces.
+  A triangular prism 10 tall, leaning 22 deg, one 60 deg edge smoothed by 4 mm,
+  was 10 mm^3 wrong.
+
+What changes
+  - The stretch counts from where the edge ends, where that is further than the
+    lines of contact went. A section lies between its two contacts and the edge,
+    so that is as far as any of it has to reach.
+  - The path is lengthened by half the edge, or by 1.25 times what the faces at
+    the vertex ask for, whichever is more: the tangent of each one's lean, across
+    the face the blend touches, times the distance of the contact from the edge.
+    To the first order at the vertex, hence the quarter over. For a constant
+    radius only, and not for a face within 3 deg of running along the edge.
+
+How it was measured
+  One edge of a triangular prism 10 tall, inside 14 to 150 deg, r = 1 and 3,
+  square to its ends and along the slants (5, 0, 10), (0, 4, 10) and (3, -8, 10),
+  64 solids: 58 built with every edge at 1e-7 (two at 1.2e-7), where 41 did, and 6 not
+  built, where some came out wrong: 3 mm on the sharpest edges, which has no room.
+
+Upstream status
+  Not yet offered upstream.
+
+diff -ru a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_Builder_6.cxx
+@@ -2163,6 +2163,11 @@
+   bool noprolfin       = (intl >= 3);
+ 
+   double Rab = 0.03 * (SpLast - SpFirst);
++  // The surface lies between the two lines it touches along and the edge, so an end
++  // that leans is crossed by all of it only once it is drawn as far as the edge goes.
++  const bool   isOpen     = !Spine.IsNull() && !Spine->IsPeriodic();
++  const double aFirstEdge = isOpen ? Spine->FirstParameter(1) : SpLast;
++  const double aLastEdge  = isOpen ? Spine->LastParameter(Spine->NbEdges()) : SpFirst;
+ 
+   bool debarc1 = false, debarc2 = false;
+   bool debcas1 = false, debcas2 = false;
+@@ -2527,7 +2532,7 @@
+     }
+     if (Gd1 && Gd2)
+     {
+-      Target = std::min((Lin->Point(1).Parameter() - Rab), First);
++      Target = std::min((std::min(Lin->Point(1).Parameter(), aFirstEdge) - Rab), First);
+       Target = std::max(Target, SpFirst);
+       Data->FirstExtensionValue(std::abs(Lin->Point(1).Parameter() - Target));
+     }
+@@ -2612,7 +2617,7 @@
+     }
+     if (Gf1 && Gf2)
+     {
+-      Target = std::max((Lin->Point(Nbpnt).Parameter() + Rab), Last);
++      Target = std::max((std::max(Lin->Point(Nbpnt).Parameter(), aLastEdge) + Rab), Last);
+       Target = std::min(Target, SpLast);
+       Data->LastExtensionValue(std::abs(Target - Lin->Point(Nbpnt).Parameter()));
+     }
+diff -ru a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx
+--- a/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx
++++ b/src/ModelingAlgorithms/TKFillet/ChFi3d/ChFi3d_FilBuilder.cxx
+@@ -17,6 +17,8 @@
+ // Modified:    MPS :  (10-04-97) portage WNT pour GetFilletShape
+ 
+ #include <Adaptor3d_TopolTool.hxx>
++#include <BRep_Tool.hxx>
++#include <BRepAdaptor_Surface.hxx>
+ #include <BRepBlend_ConstRad.hxx>
+ #include <BRepBlend_ConstRadInv.hxx>
+ #include <BRepBlend_CurvPointRadInv.hxx>
+@@ -58,7 +60,11 @@
+ #include <Standard_ConstructionError.hxx>
+ #include <Standard_Failure.hxx>
+ #include <Standard_NotImplemented.hxx>
++#include <TopExp.hxx>
++#include <TopExp_Explorer.hxx>
++#include <TopoDS.hxx>
+ #include <TopoDS_Edge.hxx>
++#include <TopoDS_Face.hxx>
+ #include <TopoDS_Shape.hxx>
+ #include <TopoDS_Vertex.hxx>
+ #include <TopOpeBRepBuild_HBuilder.hxx>
+@@ -2511,6 +2517,74 @@
+ 
+ //=================================================================================================
+ 
++//! Below this cosine a face all but runs along the edge and does not end it.
++static constexpr double THE_LEAST_SQUARE = 0.05;
++
++//! The normal of @p theFace at a vertex of it, out of the solid, or false.
++static bool OuterNormal(const TopoDS_Vertex& theVertex, const TopoDS_Face& theFace, gp_Dir& theNormal)
++{
++  const gp_Pnt2d            aPlace = BRep_Tool::Parameters(theVertex, theFace);
++  const BRepAdaptor_Surface aSurface(theFace);
++  gp_Pnt                    aPoint;
++  gp_Vec                    aDU, aDV;
++  aSurface.D1(aPlace.X(), aPlace.Y(), aPoint, aDU, aDV);
++  const gp_Vec aCross = aDU.Crossed(aDV);
++  if (aCross.Magnitude() <= std::max(gp::Resolution(), 1.e-7 * aDU.Magnitude() * aDV.Magnitude()))
++  {
++    return false;
++  }
++  theNormal = gp_Dir(theFace.Orientation() == TopAbs_REVERSED ? aCross.Reversed() : aCross);
++  return true;
++}
++
++//! How far past its edge a fillet runs before it has crossed the faces that end
++//! it. It touches its two faces off the edge, so an end that leans along the edge
++//! is met further on by one of them: by the tangent of the lean times the distance
++//! from the edge, whatever the length of the edge. To the first order at the vertex.
++static double ReachOfAnEnd(const TopoDS_Vertex& theVertex,
++                           const TopoDS_Edge&   theEdge,
++                           const gp_Dir&        theAlong,
++                           const double         theRadius,
++                           const ChFiDS_Map&    theFacesOfEdge,
++                           const ChFiDS_Map&    theFacesOfVertex)
++{
++  if (!theFacesOfEdge.Contains(theEdge) || !theFacesOfVertex.Contains(theVertex))
++  {
++    return 0.;
++  }
++  const NCollection_List<TopoDS_Shape>& aSides = theFacesOfEdge.FindFromKey(theEdge);
++  gp_Dir                                aNormal[2];
++  if (aSides.Extent() != 2 || !OuterNormal(theVertex, TopoDS::Face(aSides.First()), aNormal[0])
++      || !OuterNormal(theVertex, TopoDS::Face(aSides.Last()), aNormal[1]))
++  {
++    return 0.;
++  }
++  const double aFromEdge = theRadius * std::tan(0.5 * aNormal[0].Angle(aNormal[1]));
++  double       aReach    = 0.;
++  for (const TopoDS_Shape& anEnd : theFacesOfVertex.FindFromKey(theVertex))
++  {
++    gp_Dir anEndNormal;
++    if (anEnd.IsSame(aSides.First()) || anEnd.IsSame(aSides.Last())
++        || !OuterNormal(theVertex, TopoDS::Face(anEnd), anEndNormal))
++    {
++      continue;
++    }
++    const double aSquare = std::abs(theAlong.Dot(anEndNormal));
++    if (aSquare < THE_LEAST_SQUARE)
++    {
++      continue;
++    }
++    for (const gp_Dir& aSide : aNormal)
++    {
++      const double aLean = std::abs(gp_Vec(aSide).Crossed(theAlong).Dot(anEndNormal));
++      aReach             = std::max(aReach, aFromEdge * aLean / aSquare);
++    }
++  }
++  return aReach;
++}
++
++//=================================================================================================
++
+ void ChFi3d_FilBuilder::ExtentOneCorner(const TopoDS_Vertex& V, const occ::handle<ChFiDS_Stripe>& S)
+ {
+   // review by using the data at end of fillets (point, radius, normal
+@@ -2530,14 +2604,31 @@
+     Coeff *= 2; // It is necessary to go to the end and to evaluate the length
+   }
+ 
++  // Half the edge again is not enough where the edge is short and its end leans.
++  double                             aPast   = dU * Coeff;
++  const occ::handle<ChFiDS_FilSpine> aFillet = occ::down_cast<ChFiDS_FilSpine>(Spine);
++  if (aFillet->IsConstant())
++  {
++    gp_Pnt aPoint;
++    gp_Vec anAlong;
++    Spine->D1(Sens == 1 ? 0. : dU, aPoint, anAlong);
++    if (anAlong.Magnitude() > gp::Resolution())
++    {
++      const TopoDS_Edge& anEdge = Spine->Edges(Sens == 1 ? 1 : Spine->NbEdges());
++      aPast = std::max(
++        aPast,
++        1.25 * ReachOfAnEnd(V, anEdge, anAlong, aFillet->Radius(), myEFMap, myVFMap));
++    }
++  }
++
+   if (Sens == 1)
+   {
+-    Spine->SetFirstParameter(-dU * Coeff);
++    Spine->SetFirstParameter(-aPast);
+     Spine->SetFirstTgt(0.);
+   }
+   else
+   {
+-    Spine->SetLastParameter(dU * (1. + Coeff));
++    Spine->SetLastParameter(dU + aPast);
+     Spine->SetLastTgt(dU);
+   }
+ }

@@ -26,9 +26,9 @@ pub type NodeId = usize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FilletContinuity {
-    /// Tangent (G1) continuity. This is the exact backend's current mode.
+    /// Tangent (G1) continuity: the rolling ball's circle.
     Tangent,
-    /// Curvature (G2) continuity. Reserved until the exact backend supports it.
+    /// Curvature (G2) continuity: see [`FilletRecipe::reach`].
     Curvature,
 }
 
@@ -63,16 +63,27 @@ impl Default for FilletCorner {
 /// corner vertices and full-round face sets later). Keeping this recipe
 /// independent makes those additions additive rather than variants of an edge
 /// selector.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilletRecipe {
     #[serde(default)]
     pub continuity: FilletContinuity,
     #[serde(default)]
     pub corner: FilletCorner,
+    /// How many times further from the edge than a fillet of the same radius a
+    /// curvature-continuous blend starts. Absent is [`FilletRecipe::REACH`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<f64>,
 }
 
 impl FilletRecipe {
+    /// Where a phone's corner starts, and room enough to ease in, run along an arc
+    /// and ease out (docs/ARCHITECTURE.md, "Edge treatments are a feature family").
+    pub const REACH: f64 = 1.53;
+    /// Below the first the curvature overshoots and sags between its eases, two
+    /// bands in a reflection; past the second the eases leave little arc between them.
+    pub const REACHES: std::ops::RangeInclusive<f64> = 1.25..=2.0;
+
     pub fn is_default(recipe: &Self) -> bool {
         *recipe == Self::default()
     }
@@ -450,6 +461,7 @@ mod tests {
 
         assert_eq!(json["recipe"]["continuity"], "curvature");
         assert_eq!(json["recipe"]["corner"], "setback");
+        assert!(json["recipe"].get("reach").is_none(), "a reach nobody set is not written");
     }
 
     #[test]
@@ -2217,14 +2229,11 @@ impl Op {
         }
         let section = Self::validate_section(profile, SectionKind::Revolve)?;
         let leftmost = section.leftmost();
+        section.outset_clears_the_axis("revolve", "profile", "at least that much further from the axis, or, for a wall round a turned part, revolve the larger section")?;
         match section.inset {
             // The inset lies `by` inside its outline, so the outline may reach
             // `by` past the axis; where the inset itself lands is the
             // kernel's to measure, on the wire it built.
-            Some(by) if by < 0.0 && leftmost < -1e-9 => anyhow::bail!(
-                "revolve profile's outline stepped outward by {} reaches radius {leftmost:.4}, left of the axis. A profile that crosses the axis sweeps through itself; draw the outline at least that much further from the axis, or, for a wall round a turned part, revolve the larger section",
-                -by
-            ),
             Some(by) if by > 0.0 && leftmost + by < -1e-9 => anyhow::bail!(
                 "revolve profile's inset outline reaches radius {leftmost:.4}, which an inset of {by} leaves at {:.4}, left of the axis. A profile that crosses the axis sweeps through itself; an outline for a turned wall may reach at most `by` past the axis, so that its inset lands on it",
                 leftmost + by
@@ -2462,11 +2471,7 @@ impl Op {
         }
         let section = Self::validate_curve(curve, closed, "surfaceRevolve curve")?;
         let leftmost = section.leftmost();
-        if let Some(by) = section.outset().filter(|_| leftmost < -1e-9) {
-            anyhow::bail!(
-                "surfaceRevolve curve's outline stepped outward by {by} reaches radius {leftmost:.4}, left of the axis. A curve that crosses the axis sweeps through itself; draw the outline further from the axis"
-            );
-        }
+        section.outset_clears_the_axis("surfaceRevolve", "curve", "further from the axis")?;
         if leftmost < -1e-9 {
             anyhow::bail!(
                 "surfaceRevolve curve reaches radius {leftmost:.4}, left of the axis: an arc bulges past it or a curve's control point lies there. Keep every arc and control point at radius >= 0"

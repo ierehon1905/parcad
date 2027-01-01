@@ -8,7 +8,7 @@
 //! This code runs only inside the worker process. It is allowed to die.
 
 use anyhow::{bail, Result};
-use opencascade::primitives::{BlendContinuity, Treatment, Unification};
+use opencascade::primitives::{BlendContinuity, JoinContinuity, Treatment, Unification};
 use parcad_core::selectors::Dihedral;
 use std::collections::HashMap;
 use glam::{DMat3, DVec3};
@@ -22,7 +22,7 @@ use opencascade::{
 use parcad_core::{
     compat,
     graph::{
-        loft_extent, ChamferCorner, ChamferFace, ChamferLegs, Doc, EdgeTarget, FilletContinuity, FilletCorner, Hand, NodeId, Op, ShellCorners,
+        loft_extent, ChamferCorner, ChamferFace, ChamferLegs, Doc, EdgeTarget, FilletContinuity, FilletCorner, FilletRecipe, Hand, NodeId, Op, ShellCorners,
         js_string, tightest_bend, SpinePiece, SweepSection, SweepSpine, ThreadEnd, ThreadForm, V3,
     },
     section::{Section, Segment},

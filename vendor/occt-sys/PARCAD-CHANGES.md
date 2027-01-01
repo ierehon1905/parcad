@@ -268,20 +268,26 @@ so a wrong corner is refused rather than built. Not yet offered upstream.
 `ChFi3d_FilletShape`, `ChFi3d_CurvatureContinuous`, behind parcad's
 `.smooth()`. The fillet keeps the rolling ball's contact lines, walking,
 extremities and corners; only the cross-section changes, from the circle to
-the quintic Bezier that leaves each contact point along the circle's tangent
-with the face's own normal curvature in that direction and passes through the
-circle's midpoint, so the blend is G2 to its faces where a fillet is G1 (Pegna
-and Wolter's linkage curve theorem is why one transverse direction suffices).
+the Bezier that leaves each contact point along the circle's tangent
+with the face's own normal curvature in that direction, so the blend is G2 to
+its faces where a fillet is G1 (Pegna and Wolter's linkage curve theorem is why
+one transverse direction suffices). `SetSectionReach` puts the section's middle
+on the arc a ball that many times smaller would roll: `.smooth(r)` rolls a ball
+of 1.53 r, so the blend is as round as `fillet(r)` and starts 1.53 times further
+out, eases in, runs along an arc and eases out. Until 2027-01-01 it was a quintic
+between the contact lines of r itself, G2 by measure and wrong to the eye: two
+humps of curvature with a dip between.
 `BlendFunc_ConstRad` builds the section and its two derivatives along the
 spine as central differences of the pole function at contact data carried to
 first and second order, exact to O(h²); the shape travels on
-`ChFiDS_FilSpine` so `ChFi3d_KParticular` keeps the analytic cylinder and
+`ChFiDS_FilSpine` with the reach, so `ChFi3d_KParticular` keeps the analytic cylinder and
 torus for the circular shapes only; a variable radius, a blend along a face
 boundary or a circular simulation is marked `ChFiDS_SectionNotApplicable` and
-abandoned rather than given a circle. Measured on a box's four uprights (R =
-4 and 4.9), its top loop, a boss's root and rim, and a bar half buried along a
-plate (where the matched curvature is 1/6): every rail G2 to 1e-13/mm or
-better, every solid valid, the circular shapes unchanged. Where three such
+abandoned rather than given a circle. Measured on a box's four uprights, its
+top loop, a boss's root and rim, a bar half buried along a plate (where the
+matched curvature is 1/6) and a prism's edge from 15° to 172°: every rail G2 to
+2e-13/mm or better, and to 4e-6/mm round a tube that leans out of a plate; one
+hill of curvature on each, every solid valid, the circular shapes unchanged. Where three such
 edges meet, the generic corner patch sits 2.8° off tangent, which is why
 `backend.rs` refuses that selection before asking. Held by
 `eval/cases/smooth-*.json`, `refuse-smooth-corner.json` and the planter
@@ -581,3 +587,12 @@ had not, so an edit in a worker that keeps its parts could end in other bits tha
 
 `patches/0052`: a STEP file lacked every face with an edge on an offset curve, which is what an
 inset of a Bezier or a spline is, and the writer reported success.
+
+`patches/0053`: a smoothed edge sharper than about 27° ended on a flat face along a line that
+missed by millimetres, and the solid was called valid. It came up when a longer section made the
+mesh refuse what an older one had let through with the wrong volume. Two smoothed edges that
+meet at a corner went the same way: whether a lid built, and to the right volume, went by its
+radius.
+
+`patches/0054`: the same silence with another cause. A short edge with a leaning end was given
+a blend too short to reach it, 10 mm³ wrong on a part 10 mm tall, and the solid was valid.

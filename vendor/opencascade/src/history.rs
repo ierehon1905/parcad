@@ -43,7 +43,7 @@ pub(crate) mod ffi {
 
         fn parcad_fillet_with_history(
             base: &TopoDS_Shape,
-            curvature_continuous: bool,
+            reach: f64,
         ) -> UniquePtr<ParcadEdgeTreatment>;
         fn parcad_chamfer_with_history(base: &TopoDS_Shape) -> UniquePtr<ParcadEdgeTreatment>;
         fn add(self: Pin<&mut ParcadEdgeTreatment>, distance: f64, edge: &TopoDS_Edge);
@@ -62,6 +62,7 @@ pub(crate) mod ffi {
             angle_deg: &mut f64,
             curvature_jump_per_mm: &mut f64,
         ) -> usize;
+        fn widest_edge_gap(self: Pin<&mut ParcadEdgeTreatment>) -> f64;
         fn result(self: Pin<&mut ParcadEdgeTreatment>) -> &TopoDS_Shape;
         fn input(self: &ParcadEdgeTreatment) -> &TopoDS_Shape;
         fn generated(

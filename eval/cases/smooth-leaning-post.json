@@ -1,0 +1,13 @@
+{
+  "name": "smooth-leaning-post",
+  "script": "eval/scripts/smooth-leaning-post.js",
+  "why": "Corners where two blends of different walls meet. Both leave the plate along it, so near the corner they are closer than either is exact, and a walk along their crossing begins by chance: the part was refused or built by its radius (vendor/occt-sys/patches/0053).",
+  "brep": {
+    "volume_mm3": 63993.555,
+    "bodies": 1,
+    "voids": 0,
+    "watertight": true,
+    "faces": 23,
+    "curvature_jump_per_mm": 1e-6
+  }
+}

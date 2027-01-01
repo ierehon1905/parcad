@@ -666,9 +666,11 @@ it made nothing and is deleted.
 ## `BlendContinuity`, `Treatment::join_continuity`, and a fillet's own reasons
 
 `Shape::fillet_edges_with_history` takes a `BlendContinuity`: `Tangent` is the
-rolling ball's circle, `Curvature` the G2 section `vendor/occt-sys/patches/0006`
-adds (`ChFi3d_CurvatureContinuous`), passed as the `BRepFilletAPI_MakeFillet`
-shape. Three things came with it in `history.hxx`:
+rolling ball's circle, `Curvature { reach }` the G2 section
+`vendor/occt-sys/patches/0006` adds (`ChFi3d_CurvatureContinuous`), passed as the
+`BRepFilletAPI_MakeFillet` shape. The radius stays that of the circle the blend
+is as round as: `history.hxx` rolls a ball `reach` times larger and hands the
+reach to `SetSectionReach`. Four things came with it in `history.hxx`:
 
 - `ParcadEdgeTreatment::join_continuity(angle_deg, curvature_jump_per_mm)`,
   reached as `Treatment::join_continuity()`: on the built result, along every
@@ -681,6 +683,11 @@ shape. Three things came with it in `history.hxx`:
   and are not rails. The rails are found through the history, not by an angle
   threshold, so a blend that failed to be tangent is measured rather than
   skipped.
+- `ParcadEdgeTreatment::widest_edge_gap()`, reached as
+  `Treatment::widest_edge_gap()`: the largest tolerance on any edge of a blend
+  face, which is how far the kernel measured the edge to run off its faces. A
+  blend too short for the face that ends it is valid to `BRepCheck` and says so
+  here alone.
 - When `Build` reports not done without raising, `failure()` now carries each
   abandoned contour's `StripeStatus` in words (walking failure, no starting
   section, twisted surface, the section not applicable here) instead of the

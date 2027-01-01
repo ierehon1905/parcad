@@ -10,6 +10,7 @@ mod phase3;
 mod phase4a;
 mod phase4b;
 mod seams;
+mod smooth;
 
 fn polygon_wire(points: &[[f64; 2]]) -> Wire {
     let edges: Vec<Edge> = points
