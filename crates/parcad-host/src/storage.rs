@@ -316,7 +316,11 @@ pub fn sweep_every_hour(tenants: std::path::PathBuf, link_lifetime: Duration, li
     tokio::spawn(async move {
         loop {
             let (tenants, limits) = (tenants.clone(), limits);
-            let swept = tokio::task::spawn_blocking(move || sweep(&tenants, link_lifetime, &limits, SystemTime::now())).await;
+            let swept = tokio::task::spawn_blocking(move || {
+                crate::service::let_go_of_the_unused();
+                sweep(&tenants, link_lifetime, &limits, SystemTime::now())
+            })
+            .await;
             match swept {
                 Ok(swept) if swept != Swept::default() => eprintln!(
                     "parcad: swept {} exports and renders past their links, {} parts unused for their lifetime, \

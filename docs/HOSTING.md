@@ -66,7 +66,8 @@ a fresh host is 3.9 MB; a warm worker holding a part is 45–100 MB.
 **The host keeps finished builds by weight.** The last eight stay whatever they
 weigh, and older ones while all of them come to under 256 MB (`HOSTED_BYTES`,
 `crates/parcad-host/src/service/builds.rs`), out of the gigabyte the workers'
-caps leave the host. Every account shares them and none is on disk. With eight
+caps leave the host. Every account shares them and none is on disk, and
+one nobody has asked for in a day goes with the hourly sweep. With eight
 alone, a photo of a part whose build had been crowded out built it again:
 `pleated-shade` took 10.1 s from the press to the first picture, where parts whose build
 was still held took 0.4 to 0.6 s (2027-01-01, M4 Pro). A part of over

@@ -37,6 +37,7 @@ mod door;
 #[cfg(all(test, target_os = "linux"))]
 mod past_the_cap_tests;
 pub use builds::patience_of_a_window;
+pub(crate) use builds::let_go_of_the_unused;
 mod card;
 pub use card::{card, card_of_kept, link_pictures};
 use card::{colours_of_faces, faces_of_triangles};

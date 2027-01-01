@@ -6,7 +6,7 @@ use parcad_evaluation::{MeshMeasures, PrintCheck};
 use parcad_occt::MeshFor;
 use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What a build came out of, for the copy of it on disk; a tab keeps none.
 #[cfg(not(target_os = "emscripten"))]
@@ -40,6 +40,8 @@ pub(super) struct Build {
     /// The part meshed light, once a chat was sent it so; in memory only.
     glance: Option<Arc<parcad_occt::Success>>,
     wall_ms: u64,
+    /// When somebody last asked for it.
+    used: Instant,
 }
 
 /// Recent builds, newest first. A model's turn is evaluate, then render or
@@ -69,6 +71,18 @@ fn let_go_of_the_oldest(builds: &mut VecDeque<Build>, most_bytes: usize) {
     while builds.len() > BUILDS_KEPT && bytes > most_bytes {
         bytes -= builds.pop_back().map_or(0, |oldest| oldest.bytes());
     }
+}
+
+/// How long a server keeps a build nobody asks for: no longer than a part made before signing in (`edge/src/pages.ts`).
+const UNUSED_FOR: Duration = Duration::from_secs(24 * 3_600);
+
+/// Let go of the builds nobody has asked for in a day, as the hourly sweep does on a server.
+pub(crate) fn let_go_of_the_unused() {
+    with_builds(|builds| keep_the_used(builds, Instant::now()));
+}
+
+fn keep_the_used(builds: &mut VecDeque<Build>, now: Instant) {
+    builds.retain(|build| now.saturating_duration_since(build.used) < UNUSED_FOR);
 }
 
 /// What the builds here may weigh past the first [`BUILDS_KEPT`]: nothing where a disk keeps them too.
@@ -163,7 +177,8 @@ pub(super) fn found(key: &str, want_step: bool, mesh_for: MeshFor) -> Option<Bui
         let i = builds
             .iter()
             .position(|b| b.key == key && (b.step.is_some() || !want_step) && fine_enough(&b.success))?;
-        let hit = builds.remove(i).expect("the index was just found");
+        let mut hit = builds.remove(i).expect("the index was just found");
+        hit.used = Instant::now();
         let built = hit.held(false);
         builds.push_front(hit);
         Some(built)
@@ -187,6 +202,7 @@ pub(super) fn found(key: &str, want_step: bool, mesh_for: MeshFor) -> Option<Bui
             step: None,
             glance: None,
             wall_ms: loaded.wall_ms,
+            used: Instant::now(),
         };
         let built = build.held(true);
         put_first(build);
@@ -228,6 +244,7 @@ pub(super) fn keep(key: String, made_by: MadeBy, success: parcad_occt::Success, 
         step,
         glance: None,
         wall_ms,
+        used: Instant::now(),
     };
     build.save();
     let built = Built { reused: false, ..build.held(false) };
@@ -319,10 +336,11 @@ pub fn patience_of_a_window() -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{let_go_of_the_oldest, take_mesh, Build, BUILDS_KEPT, HOSTED_KEPT};
+    use super::{keep_the_used, let_go_of_the_oldest, take_mesh, Build, BUILDS_KEPT, HOSTED_KEPT, UNUSED_FOR};
     use crate::disk_cache::tests::sample_cube_success;
     use std::collections::VecDeque;
     use std::sync::Arc;
+    use std::time::Instant;
 
     fn cube(key: usize) -> Build {
         Build {
@@ -335,6 +353,7 @@ mod tests {
             step: None,
             glance: None,
             wall_ms: 1,
+            used: Instant::now(),
         }
     }
 
@@ -353,6 +372,15 @@ mod tests {
         assert_eq!(left(40, 100 * one), 40);
         assert_eq!(left(3, 0), 3);
         assert_eq!(left(HOSTED_KEPT + 9, usize::MAX), HOSTED_KEPT);
+    }
+
+    #[test]
+    fn a_build_nobody_asks_for_goes_after_a_day() {
+        let now = Instant::now() + 2 * UNUSED_FOR;
+        let asked_for = Build { used: now - UNUSED_FOR / 2, ..cube(1) };
+        let mut builds = VecDeque::from([cube(0), asked_for]);
+        keep_the_used(&mut builds, now);
+        assert_eq!(builds.iter().map(|build| build.key.as_str()).collect::<Vec<_>>(), ["0001"]);
     }
 
     #[test]
