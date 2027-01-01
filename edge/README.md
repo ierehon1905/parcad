@@ -6,7 +6,7 @@ and forwards their requests to `parcad serve --hosted` behind it.
 - **Authorization server.** It runs `@cloudflare/workers-oauth-provider` (MIT),
   which provides discovery, client registration (DCR, and CIMD under
   `--env production`), PKCE, tokens and refresh. Access tokens last 7 days,
-  refresh tokens 30.
+  refresh tokens 30 from the last renewal, so an app in use stays signed in.
 - **Sign-in.** One page offers Google, GitHub, ChatGPT, or a six-digit code
   sent by email. Each ends in a verified address, and sign-up is open: every
   verified address gets an account. The host's per-account limits are what

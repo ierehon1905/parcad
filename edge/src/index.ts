@@ -34,6 +34,7 @@ import { MID_CHAT, pages } from "./signin";
 
 /** Long, because claude.ai often fails to refresh (anthropics/claude-ai-mcp #228); a grant is revoked by deleting it. */
 const ACCESS_TOKEN_S = 7 * 86_400;
+/** Counted from the last renewal, so an app in use stays signed in: counted from the sign-in, it cut people off mid-use. */
 const REFRESH_TOKEN_S = 30 * 86_400;
 
 /**
@@ -89,6 +90,7 @@ function provider(env: Env): OAuthProvider<Env> {
       clientIdMetadataDocumentEnabled: true,
       accessTokenTTL: ACCESS_TOKEN_S,
       refreshTokenTTL: REFRESH_TOKEN_S,
+      refreshTokenIdleTTL: REFRESH_TOKEN_S,
       tokenExchangeCallback: async ({ props, env }) => {
         const { waiting, ...kept } = props as Props;
         if (waiting === undefined) return;

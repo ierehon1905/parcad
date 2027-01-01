@@ -5,7 +5,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import type { Env } from "../src/env";
@@ -72,6 +72,8 @@ beforeEach(() => {
   counts = database();
   env = { PUBLIC_HOST: EDGE, ORIGIN: host.url.origin, EDGE_KEY, TEST_SIGN_IN: "1", GUESTS: "1", OAUTH_KV: namespace(), ACCOUNTS: namespace(), COUNTS: counts } as unknown as Env;
 });
+
+afterEach(() => void setSystemTime());
 
 const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} } as unknown as ExecutionContext;
 const ask = (path: string, init?: RequestInit) => edge.fetch!(new Request(new URL(path, EDGE), init) as Parameters<NonNullable<typeof edge.fetch>>[0], env, ctx) as Promise<Response>;
@@ -180,4 +182,29 @@ test("totals that cannot be reached keep nobody waiting, and no sign-in from fin
   const token = /name="t" value="([0-9a-f]{32})"/.exec(await finished.text())![1];
   expect((await go(`/chat/ready?t=${token}`)).status).toBe(204);
   await connects(codeIn(await go("/welcome", form({ t: token, a: "" }))));
+});
+
+/** ChatGPT lost My parts on the thirtieth day of a sign-in it had used all month. */
+test("a sign-in lasts for as long as its app is used, and ends after 30 days without it", async () => {
+  const DAY = 86_400_000;
+  const signedInAt = Date.now();
+  const onDay = (day: number) => setSystemTime(new Date(signedInAt + day * DAY));
+  const renew = (refresh_token: string) => ask("/oauth/token", form({ grant_type: "refresh_token", refresh_token, client_id: CLAUDE }));
+
+  const { finished } = await signIn({ scope: "mcp mid-chat offline_access" });
+  let token = (await connects(codeIn(finished))).refresh_token;
+  const lastUse = 91;
+  for (let day = 7; day <= lastUse; day += 7) {
+    onDay(day);
+    const renewed = await renew(token);
+    expect([day, renewed.status]).toEqual([day, 200]);
+    const given = (await renewed.json()) as { refresh_token: string; expires_in: number };
+    expect([day, given.expires_in]).toEqual([day, 7 * 86_400]);
+    token = given.refresh_token;
+  }
+
+  onDay(lastUse + 31);
+  const late = await renew(token);
+  expect(late.status).toBe(400);
+  expect(await late.json()).toMatchObject({ error: "invalid_grant" });
 });

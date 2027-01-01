@@ -3293,6 +3293,15 @@ still `part.<format>`; the tool's schema says so beside `filename`.
 `a_link_handed_out_earlier_still_fetches_its_own_part` (`http.rs`) holds the
 link, `an_unnamed_export_is_called_after_its_project_and_its_body` the name.
 
+### Every app was signed out 30 days after its sign-in, used or not *(fixed 2027-01-01)*
+
+`workers-oauth-provider`'s `refreshTokenTTL` counts from the sign-in, and a
+renewal does not move it: ChatGPT then shows "Couldn't display My parts" or
+"Connect ParCAD to continue". `refreshTokenIdleTTL` is the setting that counts
+from the last renewal. A sign-in whose current access token was given out in
+its last 7 days before the fix still ends on its old day, because that token
+ends with it.
+
 ## The window, the editor and the chat viewer
 
 ### Parts are not in Documents
