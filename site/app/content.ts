@@ -247,7 +247,7 @@ or expectation. The edges matched, shortest first:
   18.84 mm arc at (18.00, 20.00, 4.00), convex 90°`;
 
 /** A muted loop under public/media: the recording, and the frame shown until it plays. */
-export type Clip = { kind: "clip"; name: string; alt: string; square?: boolean };
+export type Clip = { kind: "clip"; name: string; alt: string; square?: boolean; /** Its own captions run along the bottom, so the pause button goes to the top. */ captioned?: boolean };
 export type Media = Clip | { kind: "image"; src: string; alt: string; square?: boolean };
 
 export type Feature = { id: string; title: string; body: string; hue: Hue; media: Media };
@@ -282,7 +282,7 @@ export const FEATURES: Feature[] = [
     title: "Moving parts are checked through the whole swing",
     body: "This lid prints in place. ParCAD turned it through its whole range and found 0.4 mm of air at the tightest point. Then it checked that the added latch catches, by 0.52 mm.",
     hue: "good",
-    media: { kind: "clip", name: "latch", alt: "Claude adds a snap latch to a hinged box while ParCAD swings the lid shut and measures the gap and the bite" },
+    media: { kind: "clip", name: "latch", captioned: true, alt: "Claude adds a snap latch to a hinged box while ParCAD swings the lid shut and measures the gap and the bite" },
   },
   {
     id: "versions",

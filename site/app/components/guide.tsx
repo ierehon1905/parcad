@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { FEATURES, GUIDES, HUE, SITE, asset, type Guide } from "../content";
-import { countCopy } from "../counts";
 import { MediaFrame } from "./clip";
+import { useCopy } from "./copy";
 import { FeatureRows } from "./features";
 import { Button, Divider, Label, Rail, Rails, SectionHead, Square, cn } from "./frame";
 import { Nav } from "./hero";
@@ -134,34 +133,28 @@ export function GuidePage({ guide: g }: { guide: Guide }) {
   );
 }
 
-function useCopy(text: string) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    countCopy(text);
-    navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
-    });
-  };
-  return { copied, copy };
-}
-
 function CopyLine({ text }: { text: string }) {
-  const { copied, copy } = useCopy(text);
+  const { copied, copy, said } = useCopy(text);
   return (
-    <button type="button" onClick={copy} className="mt-auto flex w-full min-w-0 items-start justify-between gap-3 border border-line bg-panel px-3 py-2.5 text-left font-mono text-[12px] leading-relaxed text-ink transition-colors hover:border-line-strong">
-      <span className="min-w-0 wrap-anywhere">{text}</span>
-      <span className="text-ink-faint">{copied ? "copied" : "copy"}</span>
-    </button>
+    <>
+      <button type="button" onClick={copy} className="mt-auto flex w-full min-w-0 items-start justify-between gap-3 border border-line bg-panel px-3 py-2.5 text-left font-mono text-[12px] leading-relaxed text-ink transition-colors hover:border-line-strong">
+        <span className="min-w-0 wrap-anywhere">{text}</span>
+        <span className="text-ink-faint">{copied ? "copied" : "copy"}</span>
+      </button>
+      {said}
+    </>
   );
 }
 
 function CopyPrompt({ text }: { text: string }) {
-  const { copied, copy } = useCopy(text);
+  const { copied, copy, said } = useCopy(text);
   return (
-    <button type="button" onClick={copy} className="flex flex-col justify-between gap-5 border border-line bg-panel p-5 text-left transition-colors hover:border-line-strong">
-      <span className="text-[15.5px] leading-relaxed">{text}</span>
-      <span className="font-mono text-[11px] tracking-wider text-ink-faint uppercase">{copied ? "copied" : "copy"}</span>
-    </button>
+    <>
+      <button type="button" onClick={copy} className="flex flex-col justify-between gap-5 border border-line bg-panel p-5 text-left transition-colors hover:border-line-strong">
+        <span className="text-[15.5px] leading-relaxed">{text}</span>
+        <span className="font-mono text-[11px] tracking-wider text-ink-faint uppercase">{copied ? "copied" : "copy"}</span>
+      </button>
+      {said}
+    </>
   );
 }

@@ -10,7 +10,7 @@
   --color-line-strong: rgb(255 255 255 / 0.18);
   --color-ink: #eef1f5;
   --color-ink-dim: #9aa2af;
-  --color-ink-faint: #5f6672;
+  --color-ink-faint: #7a8290;
 
   --color-accent: #6ea8fe;
   --color-gold: #f5b942;
@@ -38,6 +38,18 @@
     scroll-behavior: smooth;
     -webkit-text-size-adjust: 100%;
     color-scheme: dark;
+    /* The fixed header's height: what a link or the Tab key scrolls to stays below it. */
+    scroll-padding-top: 5rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+  /* Our own, because a browser's blue ring does not show on an accent button. */
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
   }
   body {
     @apply bg-bg text-ink font-sans antialiased;
