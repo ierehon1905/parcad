@@ -631,6 +631,32 @@ by the walls that close round. The selector still wants a full circle.
   `holeFor(thread, depth, { through })` does the overshoot itself, at both ends
   when the hole goes through. Round holes for named fasteners only; a slot or a
   pocket still oversizes by hand.
+- **A hole helper on the bottom face only scrapes it, and the reply counts the
+  scrape — OPEN, found 2027-01-01.** `holeFor()` and `countersink()` cut
+  downwards from z = 0, so a screw from below needs `.rotate("x", 180)` first.
+  Without it the cutter lies outside the part but for its 0.5 mm overshoot. That
+  removes something, so the refusal of a cut that removed nothing does not see
+  it, and `holes` reports "M6 countersink, count 1, measured 13.44" for a mark
+  0.5 mm deep. Haiku 5.5 turned it over in 8 plates of 8. GPT-6 Luna has 0 of 8:
+  the scrape in all six it built, and one that stopped at `.rotateX(180)`,
+  refused as "not a function" (`eval/field/sink-the-metric-flat-heads.md`). A
+  search of `examples/` and the corpus scripts finds no part with one.
+- **`counterbore()` returns numbers, and stays so.** It looked like the odd one
+  beside `countersink()`, which returns a cutter, after Luna cut the recess of a
+  1/4" socket head right in 3 plates of 16. Measured on metric screws, M6 from
+  below and M4 from above, each part rebuilt and its recesses read by rays:
+  Haiku 8 of 8, Luna 10 of 16, with a recess left out in two
+  (`eval/field/sink-the-metric-socket-heads.md`). The numbers cost Luna three
+  plates: a doubled radius in two, a cylinder centred on the face in two. A
+  cutter would cost it more: from below, where the cylinder needs no turning,
+  Luna has 10 of 16 right with `counterbore()` and 0 of 8 with `countersink()`.
+  Why the inch plate lost more is not settled; its last lines ask for three
+  other sizes.
+- **`.cut()`, `union` and `intersect` take any object as their options — OPEN.**
+  `plate.cut(counterbore("M6"))` and `plate.cut(hole, { bland: 1 })` build, and
+  the object is ignored: the first is the plate untouched. Only `{ blend }`
+  means anything there. No trial here ended that way; one on the inch plate came
+  close.
 - **`grid()` returns `[x, y]`, but placements are `[x, y, z]`.** Lifting a
   pattern onto another plane is `.map(([x, z]) => [x, 0, z + h])`.
 - **A DSL export was a reserved word inside a script — FIXED 2026-11-09.** A
