@@ -30,10 +30,11 @@ were produced by ParCAD. License them however you like, including for sale or
 under closed terms. This permission does not extend to changes to ParCAD
 itself, the DSL's implementation included.
 
-### `examples/` — MIT
+### `examples/` and `showcase/` — MIT
 
-The seed parts in `examples/` are under the [MIT licence](LICENSE-MIT), so a
-part started from one of them can be used for anything.
+The models in `examples/` and `showcase/` are under the
+[MIT licence](LICENSE-MIT), so a part started from one of them can be used for
+anything. This covers the part scripts only; ParCAD's own code is AGPL.
 
 ### `packaging/cursor-plugin/` — MIT
 
