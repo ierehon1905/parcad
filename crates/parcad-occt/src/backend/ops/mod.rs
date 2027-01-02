@@ -209,7 +209,7 @@ pub(in crate::backend) fn lower_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
                 .iter()
                 .map(|&t| build_node(doc, t, offset))
                 .collect::<Result<Vec<_>>>()?;
-            cut_node(doc, id, label, node.tag.as_deref(), *base, tools, *blend, acc, cutters)?
+            cut_node(doc, id, label, node.tag.as_deref(), *base, tools, *blend, offset, acc, cutters)?
         }
 
         Op::Intersection { children, blend } => {

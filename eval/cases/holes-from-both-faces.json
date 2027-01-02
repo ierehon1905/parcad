@@ -1,0 +1,103 @@
+{
+  "name": "holes-from-both-faces",
+  "script": "eval/scripts/holes-from-both-faces.js",
+  "why": "The cutters the scrape refusal must let through: a flat head from below, turned over; a spot 0.4 mm deep that was asked for; and one set of lid screws cut from both bodies, whose tapped hole starts at the joint and so puts only its 0.5 mm overshoot into the lid, inside the lid's own clearance hole. In closed form the M6 takes 573.693 mm³ (pi x 3.3² x 12, and the cone's pi x 3.42/3 x (6.72² + 6.72 x 3.3 + 3.3²) - pi x 3.3² x 3.42), the two M4 taps 2 x pi x 1.65² x 8 = 136.848, so the base is 36000 - 573.693 - 136.848 = 35289.460; the lid is 12000 - 2 x pi x 2.25² x 4 - pi x 1.7² x 0.4 = 11869.134.",
+  "brep": {
+    "size": [
+      60.0,
+      50.0,
+      16.0
+    ],
+    "volume_mm3": 47158.593,
+    "area_mm2": 15893.7,
+    "triangles": 1656,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2858.269,
+    "stands_on_patches": 1,
+    "watertight": false,
+    "faces": 22,
+    "edges": 88,
+    "curves": 37,
+    "tangent_curves": 0,
+    "holes": [
+      {
+        "hole": "M6 normal",
+        "count": 1,
+        "measured_mm": 6.6,
+        "drawn_mm": 6.6,
+        "nominal_mm": 6.6,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "M6 countersink",
+        "count": 1,
+        "measured_mm": 13.44,
+        "drawn_mm": 13.44,
+        "nominal_mm": 13.44,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "M4 normal",
+        "count": 2,
+        "measured_mm": 4.5,
+        "drawn_mm": 4.5,
+        "nominal_mm": 4.5,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "M4 tap",
+        "count": 2,
+        "measured_mm": 3.3,
+        "drawn_mm": 3.3,
+        "nominal_mm": 3.3,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "M3 normal",
+        "count": 1,
+        "measured_mm": 3.4,
+        "drawn_mm": 3.4,
+        "nominal_mm": 3.4,
+        "from": "uncalibrated"
+      }
+    ],
+    "named_bodies": {
+      "base": {
+        "size": [
+          60.0,
+          50.0,
+          12.0
+        ],
+        "volume_mm3": 35289.46,
+        "faces": 12,
+        "edges": 46,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      },
+      "lid": {
+        "size": [
+          60.0,
+          50.0,
+          4.0
+        ],
+        "volume_mm3": 11869.134,
+        "faces": 10,
+        "edges": 42,
+        "watertight": true,
+        "pieces": 1,
+        "voids": 0
+      }
+    },
+    "between_bodies": {
+      "base/lid": {
+        "verdict": "touching",
+        "clearance_mm": 0.0,
+        "interference_mm3": 0.0,
+        "contact_mm2": 2933.979,
+        "contact_patches": 1
+      }
+    }
+  }
+}

@@ -72,7 +72,7 @@ pub(in crate::backend) fn build_node(doc: &Doc, id: NodeId, offset: DVec3) -> Re
     REUSE.with(|slot| {
         if let Some(reuse) = slot.borrow_mut().as_mut() {
             let deps = reuse.under.pop().unwrap_or_default();
-            if let Ok(built) = &built {
+            if let Some(built) = built.as_ref().ok().filter(|_| !reuse.excused_from_outside(&ids)) {
                 let generation = reuse.cache.generation;
                 reuse.cache.entries.insert(
                     key.clone(),
@@ -441,6 +441,7 @@ pub(in crate::backend) fn cut_node(
     base: NodeId,
     tools: &[NodeId],
     blend: f64,
+    offset: DVec3,
     acc: BuiltShape,
     cutters: Vec<BuiltShape>,
 ) -> Result<BuiltShape> {
@@ -577,6 +578,8 @@ pub(in crate::backend) fn cut_node(
              cavity that is wanted is what shell() builds. See docs/GOTCHAS.md"
         );
     }
+
+    require_holes_cut(doc, id, &which, tools, offset, &material, &cut.shape)?;
 
     cut.collisions.extend(cut_collisions(doc, id, tools, &material, &features, &cut.tools));
 

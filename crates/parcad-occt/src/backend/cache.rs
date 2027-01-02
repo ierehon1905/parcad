@@ -104,6 +104,15 @@ pub(in crate::backend) struct Reuse {
     pub(in crate::backend) doc: *const Doc,
     pub(in crate::backend) memo: Vec<Option<String>>,
     pub(in crate::backend) under: Vec<Vec<CacheKey>>,
+    /// Each cut let through for what the part makes above it, with the nodes that settled it.
+    pub(in crate::backend) excused: Vec<(NodeId, Vec<NodeId>)>,
+}
+
+impl Reuse {
+    /// Whether the subtree `ids` holds a cut that only nodes outside it excused: without them it is refused.
+    pub(in crate::backend) fn excused_from_outside(&self, ids: &[NodeId]) -> bool {
+        self.excused.iter().any(|(cut, by)| ids.contains(cut) && by.iter().any(|node| !ids.contains(node)))
+    }
 }
 
 thread_local! {
@@ -121,6 +130,7 @@ pub fn with_reuse<T>(cache: &mut BuildCache, doc: &Doc, build: impl FnOnce() -> 
             doc,
             memo: vec![None; doc.nodes.len()],
             under: vec![Vec::new()],
+            excused: Vec::new(),
         })
     });
     let out = build();
@@ -141,18 +151,28 @@ pub(in crate::backend) fn in_document<T>(doc: &Doc, build: impl FnOnce() -> T) -
             (
                 std::mem::replace(&mut reuse.doc, doc),
                 std::mem::replace(&mut reuse.memo, vec![None; doc.nodes.len()]),
+                std::mem::take(&mut reuse.excused),
             )
         })
     });
     let out = build();
-    if let Some((outer_doc, outer_memo)) = outer {
+    if let Some((outer_doc, outer_memo, outer_excused)) = outer {
         REUSE.with(|slot| {
             if let Some(reuse) = slot.borrow_mut().as_mut() {
                 reuse.doc = outer_doc;
                 reuse.memo = outer_memo;
+                reuse.excused = outer_excused;
             }
         });
     }
+    out
+}
+
+/// Run `build` with no cache installed: nothing it makes is kept.
+pub(in crate::backend) fn without_reuse<T>(build: impl FnOnce() -> T) -> T {
+    let held = REUSE.with(|slot| slot.borrow_mut().take());
+    let out = build();
+    REUSE.with(|slot| *slot.borrow_mut() = held);
     out
 }
 

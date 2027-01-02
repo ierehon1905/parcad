@@ -56,6 +56,7 @@ mod kind;
 mod lineage;
 mod measure;
 mod ops;
+mod scrape;
 mod section;
 mod selector_eval;
 mod selectors;
@@ -104,6 +105,7 @@ use lineage::*;
 use measure::*;
 #[allow(unused_imports)]
 use ops::*;
+use scrape::*;
 #[allow(unused_imports)]
 use section::*;
 #[allow(unused_imports)]

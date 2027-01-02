@@ -2,7 +2,7 @@ import { isObject, spelled, unknownKeys } from "../selectors";
 import { type Frame, boxFaces, capFaces, capHull, extrudeFaces, outlineOf, type Arc, type HullPart, type LocalFace } from "./frames";
 import { drawnOn, noteStrayKeys, refuseNamedPoints } from "./drawing-plane";
 import { Group, refuseGroupAsSolid } from "./group";
-import { askHole, drawnAsHole, fastener, roundPrimitive, sizeHole } from "./holes";
+import { OVERSHOOT_MM, askHole, callOf, drawnAsHole, fastener, roundPrimitive, sizeHole } from "./holes";
 import { checkSection, revolve, type SectionEntry, type SectionPoint } from "./section";
 import { EdgeSelection, VertexSelection, describeArgument } from "./selections";
 import { Shape } from "./shape";
@@ -192,10 +192,11 @@ export function countersink(head: number | string, includedAngle?: number): Shap
   // into the face and the rim stopped being an edge the cut had generated.
   // The section at z = 0 still has radius r, so the visible countersink is the
   // size the drawing calls for.
-  const over = 0.5;
+  const over = OVERSHOOT_MM;
   const cutter = cone(0, r + over * slope, depth + over);
   if (sized) drawnAsHole(cutter, askHole(sized, { asNumber: false, check: { thread: head as string, kind: "countersink", sideways: false } }));
-  return cutter.at(0, 0, over - (depth + over) / 2);
+  const call = includedAngle === undefined ? callOf("countersink", head) : callOf("countersink", head, includedAngle);
+  return Shape.cutsHole(cutter, { call, overshoot: over }).at(0, 0, over - (depth + over) / 2);
 }
 
 /** A point in an extruded outline: `[x, y]`, in the plane the shape is drawn on. */

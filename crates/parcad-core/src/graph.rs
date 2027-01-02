@@ -3043,6 +3043,11 @@ pub struct Node {
     /// unless asked. See [`Doc::body_materials`] for which one a body wears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material: Option<Material>,
+
+    /// Set where this node is the cutter a hole helper drew. It changes no geometry: the cut
+    /// reads it to refuse a hole that came out as a scrape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hole_cutter: Option<crate::hole_cutter::HoleCutter>,
 }
 
 /// The reference colour, sRGB; an agent's render draws every reference in
@@ -3401,7 +3406,9 @@ impl Doc {
             .into_iter()
             .map(|child| self.subtree_key(child, memo))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let key = format!("{}|{:?}|[{}]", op, node.tag, children.join(","));
+        // A cut that reads the mark may refuse where the same solid unmarked builds.
+        let mark = node.hole_cutter.as_ref().map(|hole| format!("|{hole:?}")).unwrap_or_default();
+        let key = format!("{}|{:?}{mark}|[{}]", op, node.tag, children.join(","));
         if let Some(slot) = memo.get_mut(id) {
             *slot = Some(key.clone());
         }

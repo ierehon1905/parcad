@@ -28,6 +28,11 @@ why: |
   hole through and 2 whole: in 3 the cutter for the screw from below was not
   turned over, so it scraped the face 0.5 mm deep, and the reply's `holes` still
   gave that scrape as Ø7.14; in 6 it left out the recess for the head.
+  The cut refuses such a scrape since 2027-01-02. Measured that day with the host
+  before and the host after run at once, 16 Luna trials each: 5 plates whole before
+  and 3 after, built with a scrape 3 and 0. All 3 that met the refusal went on to a
+  plate with every hole through and no recess for the head. Haiku, 8 each at once:
+  8 and 8.
   A ChatGPT account with the ParCAD app on sends codex to the hosted server
   whatever the config says: run it with `--disable apps`.
   Nothing is saved.

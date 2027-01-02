@@ -1,0 +1,15 @@
+{
+  "name": "refuse-hole-from-the-wrong-side",
+  "script": "eval/scripts/refuse-hole-from-the-wrong-side.js",
+  "why": "A hole helper cuts downwards from the face it enters, so on the bottom face it has to be turned over. Left as it is, all that meets the part is the 0.5 mm it is drawn taller by: the plate came back with a scrape for a countersink, and `holes` vouched for it as M6, Ø13.44. The refusal names the hole as the script wrote it, where it is, and the call with its turn in place.",
+  "brep": {
+    "refuses": {
+      "kind": "rejected",
+      "message_contains": [
+        "countersink(\"M6\") at [0.00, 0.00, -6.00] made a scrape where a hole was meant",
+        "only the 0.5 mm it starts behind its own face met the part",
+        "countersink(\"M6\").rotate(\"x\", 180).at(...)"
+      ]
+    }
+  }
+}

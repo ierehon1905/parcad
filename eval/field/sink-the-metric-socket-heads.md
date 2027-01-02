@@ -31,7 +31,12 @@ why: |
   diameter as the radius, one did that to all five, and one drew them half as deep,
   centred on the face. Two of the ten have no hole under the middle recess: holeFor
   goes down, so from the bottom face it has to be turned over
-  (sink-the-metric-flat-heads). Nothing is saved.
+  (sink-the-metric-flat-heads).
+
+  The cut refuses such a holeFor since 2027-01-02. Measured that day with the host
+  before and the host after run at once, 16 Luna trials each: 6 plates whole on
+  both. The refusal met 4, and 3 of those stopped there. Haiku 16 of 16 on both.
+  Nothing is saved.
 ---
 Use the parcad MCP tools.
 

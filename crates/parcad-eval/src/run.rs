@@ -565,6 +565,7 @@ pub fn brep_available() -> std::result::Result<(), String> {
             },
             tag: None,
             material: None,
+            hole_cutter: None,
         }],
         root: 0,
         units: "mm".to_string(),

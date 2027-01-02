@@ -631,16 +631,20 @@ by the walls that close round. The selector still wants a full circle.
   `holeFor(thread, depth, { through })` does the overshoot itself, at both ends
   when the hole goes through. Round holes for named fasteners only; a slot or a
   pocket still oversizes by hand.
-- **A hole helper on the bottom face only scrapes it, and the reply counts the
-  scrape — OPEN, found 2027-01-01.** `holeFor()` and `countersink()` cut
-  downwards from z = 0, so a screw from below needs `.rotate("x", 180)` first.
-  Without it the cutter lies outside the part but for its 0.5 mm overshoot. That
-  removes something, so the refusal of a cut that removed nothing does not see
-  it, and `holes` reports "M6 countersink, count 1, measured 13.44" for a mark
-  0.5 mm deep. Haiku 5.5 turned it over in 8 plates of 8. GPT-6 Luna has 0 of 8:
-  the scrape in all six it built, and one that stopped at `.rotateX(180)`,
-  refused as "not a function" (`eval/field/sink-the-metric-flat-heads.md`). A
-  search of `examples/` and the corpus scripts finds no part with one.
+- **A hole helper on the bottom face only scraped it — REFUSED since 2027-01-02.**
+  `holeFor()`, `countersink()` and `threadedHole()` cut downwards from z = 0, so a
+  screw from below needs `.rotate("x", 180)` first. Without it the cutter lies
+  outside the part but for its 0.5 mm overshoot, and `holes` reported "M6
+  countersink, count 1, measured 13.44" for a mark 0.5 mm deep. The cut now
+  refuses that, naming the hole, where it is and the call with its turn in place;
+  docs/DEV_GOTCHAS.md, "A hole cutter that runs out of the part still cuts", says
+  what has to be measured first. GPT-6 Luna, 16 plates a side with both hosts run
+  at once: the flat head from below right in 1 before and 7 after, plates with a
+  scrape 9 and none. It does not always recover. Refused in 37 trials of 96, it
+  built a plate afterwards in 23 and stopped in 14. Haiku 5.5 turned its cutters
+  over unasked and met the refusal once in 64
+  (`eval/field/sink-the-metric-flat-heads.md`). Left alone, because nothing
+  measured says which was meant: a cutter over an edge or into a slope.
 - **`counterbore()` returns numbers, and stays so.** It looked like the odd one
   beside `countersink()`, which returns a cutter, after Luna cut the recess of a
   1/4" socket head right in 3 plates of 16. Measured on metric screws, M6 from

@@ -190,6 +190,7 @@ fn a_collision_names_its_two_features_and_the_volume_it_took() {
         op: Op::Rotate { child: 6, axis: V3::new(0.0, 0.0, 1.0), degrees: 90.0 },
         tag: None,
         material: None,
+        hole_cutter: None,
     });
     turned.root = 8;
     let c = &build_part(&turned).unwrap().collisions[0];

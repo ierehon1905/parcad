@@ -1,5 +1,5 @@
 import { isObject, list, normalize, spelled, unknownKeys } from "../selectors";
-import { askHole, drawnAsHole, fastener, holeName, nearestMicron, readHoleName, sidewaysHint, standardHole, threadDiameter, threadOf, type HoleKind } from "./holes";
+import { OVERSHOOT_MM, askHole, callOf, drawnAsHole, fastener, holeName, nearestMicron, readHoleName, sidewaysHint, standardHole, threadDiameter, threadOf, type HoleKind } from "./holes";
 import { box, cone, cylinder, union } from "./primitives";
 import { describeArgument } from "./selections";
 import { Shape } from "./shape";
@@ -321,13 +321,14 @@ export function threadedHole(
 ): Shape {
   if (!(depth > 0)) throw new Error("threadedHole depth must be positive");
   const t = threadForm(size, options, "threadedHole");
-  const over = 0.5;
+  const over = OVERSHOOT_MM;
   const past = options.through ? over : 0;
   const finished = finishedEnds(options.chamfer, "threadedHole");
   if (options.chamfer === "bottom" && !options.through) {
     throw new Error('threadedHole chamfer: "bottom" opens the face a through hole leaves by, and this one is blind; its mouth is "top", or give it through: true');
   }
-  return new Shape(() => ({
+  const call = Object.keys(options).length ? callOf("threadedHole", size, depth, options) : callOf("threadedHole", size, depth);
+  const cutter = new Shape(() => ({
     op: "thread",
     diameter: t.diameter,
     pitch: t.pitch,
@@ -338,4 +339,5 @@ export function threadedHole(
     ...(finished.bottom && options.through ? { bottom: { countersink: { face: -depth } } } : {}),
     ...(finished.top ? { top: { countersink: { face: 0 } } } : {}),
   }), []);
+  return Shape.cutsHole(cutter, { call, overshoot: over });
 }

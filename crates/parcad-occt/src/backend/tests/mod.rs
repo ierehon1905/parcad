@@ -9,6 +9,7 @@ mod phase2;
 mod phase3;
 mod phase4a;
 mod phase4b;
+mod scrape;
 mod seams;
 mod smooth;
 

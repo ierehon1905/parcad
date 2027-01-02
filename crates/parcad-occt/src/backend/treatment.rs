@@ -675,7 +675,7 @@ pub(in crate::backend) fn treat_before_cuts(
             unreachable!("cuts_under keeps only cuts");
         };
         let cut_label = cut_node_ref.tag.as_deref().unwrap_or("untagged");
-        acc = cut_node(doc, cut, cut_label, cut_node_ref.tag.as_deref(), *cut_base, tools, *blend, acc, cutters)?;
+        acc = cut_node(doc, cut, cut_label, cut_node_ref.tag.as_deref(), *cut_base, tools, *blend, offset, acc, cutters)?;
     }
     if let Some(tag) = node.tag.as_deref() {
         acc.lineage.solids_by_source.insert(tag.to_owned(), acc.shape.clone());

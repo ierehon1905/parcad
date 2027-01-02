@@ -43,11 +43,12 @@ const NOT_IN_THE_LANGUAGE: [&str; 24] = [
 ];
 
 /// Members the classes carry for the editor rather than for a script.
-const NOT_CALLABLE: [&str; 17] = [
+const NOT_CALLABLE: [&str; 18] = [
     "constructor",
     "treatmentCall",
     "tagName",
     "roundIndex",
+    "holeCutter",
     "materialSpec",
     "referenceBody",
     "printedUpDirection",

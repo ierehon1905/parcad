@@ -16,6 +16,12 @@ import { cross3, orient, type V3, unit3 } from "./text-layout";
 import { type AxisDirection, type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FilletOptions, type MateOptions, type Material, type ShellOptions, type SplitOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
 import { Shape } from "./shape";
 
+/** @internal What a cut reads to refuse a hole that came out as a scrape: `HoleCutter` in crates/parcad-core/src/hole_cutter.rs. */
+export interface HoleCutter {
+  call: string;
+  overshoot: number;
+}
+
 interface ShapeState {
   site: Site;
   readonly emit: Emit;
@@ -29,6 +35,7 @@ interface ShapeState {
   purchase?: string;
   look?: Material;
   round?: number;
+  holeCutter?: HoleCutter;
   firstCutter: number;
   declared: Set<string>;
   definedKernelAnchors: { name: string; frame: Frame }[];

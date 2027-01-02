@@ -335,6 +335,15 @@ function drawnAsHole(cutter: Shape, ask: number): Shape {
   return cutter;
 }
 
+/** How much taller than its hole a helper's cutter is drawn, mm; why is in {@link holeFor}'s remarks. */
+const OVERSHOOT_MM = 0.5;
+
+/** A helper's call as a script writes it, for a refusal to name: `holeFor("M6", 12)`. */
+function callOf(helper: string, ...args: unknown[]): string {
+  const written = (arg: unknown) => (typeof arg === "number" ? String(nearestMicron(arg)) : typeof arg === "string" ? JSON.stringify(arg) : "{...}");
+  return `${helper}(${args.map(written).join(", ")})`;
+}
+
 /**
  * A brief that says how holes are drawn for this printer, reached after a
  * helper sized a hole without it. A runner that catches it runs the part
@@ -733,10 +742,12 @@ export function holeFor(thread: string, depth: number, options: HoleOptions = {}
     diameter = size.drawn;
     ask = askHole(size, { asNumber: false, check: { thread, kind, sideways } });
   }
-  const over = 0.5;
+  const over = OVERSHOOT_MM;
   const past = options.through ? over : 0;
   const length = depth + over + past;
-  return drawnAsHole(cylinder(diameter / 2, length), ask).at(0, 0, over - length / 2);
+  const cutter = drawnAsHole(cylinder(diameter / 2, length), ask);
+  const call = Object.keys(options).length ? callOf("holeFor", thread, depth, options) : callOf("holeFor", thread, depth);
+  return Shape.cutsHole(cutter, { call, overshoot: over }).at(0, 0, over - length / 2);
 }
 
-export { type HoleAsked, type HoleCalibration, HolesSizedEarly, HolesTraced, type RoundPrimitive, type Sizing, askHole, checkHolesSizedBy, drawnAsHole, fastener, forgetHoles, holeCalibrationOf, holeName, nearestMicron, readHoleName, roundPrimitive, sidewaysHint, sizeHole, sizeName, standardHole, threadDiameter, threadOf };
+export { type HoleAsked, type HoleCalibration, HolesSizedEarly, HolesTraced, OVERSHOOT_MM, type RoundPrimitive, type Sizing, askHole, callOf, checkHolesSizedBy, drawnAsHole, fastener, forgetHoles, holeCalibrationOf, holeName, nearestMicron, readHoleName, roundPrimitive, sidewaysHint, sizeHole, sizeName, standardHole, threadDiameter, threadOf };

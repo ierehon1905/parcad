@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import * as dsl from "./dsl";
 import { readFile } from "./modules";
-import { box, brief, clearance, counterbore, countersink, cylinder, holeCoupon, holeDiameter, holeFor, tapDrill } from "./dsl";
+import { box, brief, clearance, counterbore, countersink, cylinder, holeCoupon, holeDiameter, holeFor, tapDrill, threadedHole } from "./dsl";
 
 /** A part as the sandbox runs it: its graph, and beside it the holes its helpers sized, traced to the primitives they became. */
 function run(part: () => dsl.Part, trace: () => boolean = () => true) {
@@ -40,6 +40,29 @@ describe("the graph", () => {
       return plate();
     });
     expect(Object.keys(only.doc).sort()).toEqual(["nodes", "root", "units"]);
+  });
+
+  test("marks the cutter a helper drew with its call, for a cut to refuse one that only scraped", () => {
+    const { doc } = run(() =>
+      plate().cut(
+        holeFor("M3", 5, { through: true }).at(0, 0, 5),
+        holeFor("M3", 12.7 / 3).at(8, 0, 5),
+        countersink("M3").at(0, 0, 5),
+        countersink(6.72, 82).at(8, 0, 5),
+        threadedHole("M2.5", 6, { through: true }).at(-8, 0, 5),
+        cylinder(clearance("M2") / 2, 8),
+      ),
+    );
+    const marks = doc.nodes.filter((n) => ["cylinder", "revolve", "thread"].includes(n.op as string)).map((n) => n.hole_cutter);
+    expect(marks).toEqual([
+      { call: 'holeFor("M3", 5, {...})', overshoot: 0.5 },
+      { call: 'holeFor("M3", 4.233333)', overshoot: 0.5 },
+      { call: 'countersink("M3")', overshoot: 0.5 },
+      { call: "countersink(6.72, 82)", overshoot: 0.5 },
+      { call: 'threadedHole("M2.5", 6, {...})', overshoot: 0.5 },
+      undefined,
+    ]);
+    expect(doc.requires).toBeUndefined();
   });
 
   test("carries a helper's number as it is, never with a trace's signature", () => {

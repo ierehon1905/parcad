@@ -314,7 +314,7 @@ describe("fasteners", () => {
   test("a threaded rod is centred and shrinks by its clearance; a threaded hole hangs below its face and grows", () => {
     const rod = build(threadedRod("M8", 20, { clearance: 0.2 })).nodes[0];
     expect(rod).toEqual({ op: "thread", diameter: 8, pitch: 1.25, from: -10, to: 10, shift: -0.2 });
-    const hole = build(threadedHole("M2.5", 6, { through: true, hand: "left", clearance: 0.1 })).nodes[0];
+    const { hole_cutter: _, ...hole } = build(threadedHole("M2.5", 6, { through: true, hand: "left", clearance: 0.1 })).nodes[0];
     expect(hole).toEqual({ op: "thread", diameter: 2.5, pitch: 0.45, from: -6.5, to: 0.5, hand: "left", shift: 0.1 });
     // The tooth's phase is anchored at z = 0 of the node, so nothing is translated.
     expect(build(threadedHole("M6", 8)).nodes).toHaveLength(1);

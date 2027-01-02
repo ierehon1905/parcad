@@ -1853,6 +1853,41 @@ boundary geometry as a name's are: `BRepBuilderAPI_Transform` copies faces in
 the order it finds them, measured on a move, a turn, a mirror and both
 scales by `a_moved_copy_lists_its_faces_in_the_originals_order`.
 
+### A hole cutter that runs out of the part still cuts
+
+`holeFor()`, `countersink()` and `threadedHole()` draw their cutter 0.5 mm taller
+than the hole, so that it crosses the face it enters. Put on the face below and
+not turned over, the cutter runs out into the air, and that 0.5 mm is the only
+part of it in the material. The cut removes something, so the missed-cut check
+has nothing to say, and `holes` used to report the scrape as the hole.
+
+The check is in `scrape.rs`, at the cut, because the finished part cannot show
+it: a recess cut later, or in the same cut, takes the scrape with it, and the
+part is then only a plate with a hole missing. The helper marks its node
+(`hole_cutter`), since a cylinder somebody drew 0.5 mm into a face is a pocket.
+Three things must all be measured before a cutter is refused:
+
+- **The overshoot went in and stopped inside the material.** In sheet 0.5 mm thick
+  or less it goes right through, which is a hole. A cutter over an edge, or one
+  into a slope, has part of its rim in the air and is left alone.
+- **Nothing below the face was taken.** A plain cylinder round the rest of the
+  cutter is clear of the material, held to `clear_of_material`. It is 1 µm short
+  of the face, or a face drawn to touch reads as met.
+- **The hole is missing from the result.** One set of screws cut from a lid and
+  from its base puts the base's tapped hole 0.5 mm into the lid, inside the lid's
+  own clearance hole. Nothing is wrong there: turned over, that cutter would
+  find nothing left to take. The clearance may come in a later `.cut()`, so before
+  a refusal the cutters taken from this part afterwards are built and asked too.
+
+A cutter under an op that reshapes it (a fillet, a cut, a blended union, a scale
+that differs by axis) is not followed, and is not refused. Nor is one in a part that
+is turned or reshaped and then cut again.
+
+This makes one cut's answer depend on cuts above it, and a built node is cached by what
+is under it. So a cut let through for a later one is kept only with that later cut:
+`excused` in `cache.rs`. Without it, an edit that takes the clearance hole away gets
+the scrape back from the cache, unrefused.
+
 ### A shape inside another is zero apart only where the holder is a bare solid
 
 `Shape::least_distance_to` is `BRepExtrema_DistShapeShape`, which measures

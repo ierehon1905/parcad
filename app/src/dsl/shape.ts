@@ -12,7 +12,7 @@ import { trimBy, type TrimKeep } from "./surfaces";
 import { type PathPoint } from "./sweeps";
 import { type V3, unit3 } from "./text-layout";
 import { type BoolOptions, type ChamferOptions, type EdgeExpectation, type EdgeSelector, type Emit, type Expectable, type FaceSelector, type FilletOptions, type MateOptions, type Material, type PieceQuery, type ShellOptions, type SourceLocation, type SplitOptions, type TreatmentCall, type Vec3, type VertexSelector } from "./types";
-import { cutting, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_piece, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut } from "./shape-ops";
+import { cutting, type HoleCutter, type ShapeState, upOnThePrinter, shape_material, shape_translate, shape_rotate, shape_mirror, shape_scale, shape_face, shape_frame, shape_in, shape_anchor, shape_anchors, shape_mate, shape_shell, shape_bridgeHoles, shape_teardropHoles, shape_splitAt, shape_pieces, shape_piece, shape_thicken, shape_trim, shape_fillet, shape_chamfer, shape_filletVertices, shape_chamferVertices, shape_expect, shape_cut } from "./shape-ops";
 
 /**
  * A solid, or a step on the way to one. Every method returns a new shape, so a
@@ -270,6 +270,17 @@ export class Shape {
   /** @internal */
   get roundIndex(): number | undefined {
     return this.__s.round;
+  }
+
+  /** @internal Mark the cutter a hole helper drew; static, so a script never sees it on a shape. */
+  static cutsHole(shape: Shape, cutter: HoleCutter): Shape {
+    shape.__s.holeCutter = cutter;
+    return shape;
+  }
+
+  /** @internal */
+  get holeCutter(): HoleCutter | undefined {
+    return this.__s.holeCutter;
   }
 
   /** @internal Shapes this one is built from. */

@@ -24,8 +24,17 @@ why: |
   5. Six of its eight built, and all six have the scrape; one wrote `.rotateX(180)`,
   was told "not a function" and stopped. Three of those six answers say the
   countersink is on the bottom face. In one of them, and in three of its sixteen
-  plates for socket heads, the bottom screw's hole is such a scrape too. Nothing is
-  saved.
+  plates for socket heads, the bottom screw's hole is such a scrape too.
+
+  Since 2027-01-02 the cut refuses such a scrape and names the turn. Measured that day
+  with the host before and the host after run at once, 16 Luna trials each: bottom
+  head right 1 and 7, built with a scrape 9 and 0. The refusal met 10 of the 16; 8
+  then built, 7 of them right, and 2 stopped. Haiku, 8 each at once: 6 and 6 plates
+  whole, none refused; its misses are head sizes it typed, such as 12 mm
+  for 13.44.
+  Compare Luna only with both hosts run at once. At one setting it spent 300 to 600
+  reasoning tokens a trial in one round and none in the next, and the socket plate
+  went from 1 whole of 8 to 8 with nothing changed. Nothing is saved.
 ---
 Use the parcad MCP tools.
 

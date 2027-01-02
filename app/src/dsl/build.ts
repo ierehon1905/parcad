@@ -328,6 +328,7 @@ export function build(
     const node = s.toNode(kids, visit);
     if (s.tagName) node.tag = s.tagName;
     if (s.materialSpec) node.material = s.materialSpec;
+    if (s.holeCutter) node.hole_cutter = s.holeCutter;
 
     let id = nodes.length;
     nodes.push(node);
