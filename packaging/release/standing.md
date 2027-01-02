@@ -40,6 +40,9 @@ photo renderers, the seed parts and the licence texts; keep them
 beside `parcad`.
 `parcad-mcp-*.mcpb` is the same host as an MCP bundle, for Claude
 Desktop and the MCP Registry. `SHA256SUMS.txt` checksums all of it.
+`gh attestation verify <file> --repo ierehon1905/parcad` (the GitHub
+CLI, signed in) shows that our release workflow built a file, and from
+which tag. It does not replace Apple's or Microsoft's signature.
 `parcad-server-*` is one server for many accounts, as
 `ghcr.io/ierehon1905/parcad:<version>` runs it (docs/HOSTING.md).
 
