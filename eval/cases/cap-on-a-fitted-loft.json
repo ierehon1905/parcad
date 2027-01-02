@@ -24,6 +24,7 @@
     "requires": [
       "section-curves",
       "fitted-sections"
-    ]
+    ],
+    "step_reads_back": true
   }
 }

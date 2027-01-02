@@ -1,0 +1,140 @@
+Bound a face closed at two poles so that it reads back.
+
+What it fixes
+  An ellipsoid or a lens with a hole in it is a sound file that OCCT's own reader, and so every
+  program built on it, makes another part of. Two faults of the reader, two ways round them:
+  A wire that is only the seam was written as a vertex_loop at one pole. Beside the hole's loop,
+  ShapeFix_Face::FixMissingSeam has to find the other pole, and on a B-spline surface it always
+  takes the low one: where the loop is at that one the face came back as the plug cut out of it.
+  On a surface of revolution it looks for none. The seam is now written as the edges it is,
+  unless it is the only bound or the surface is a sphere, which the reader knows.
+  A hole across the seam leaves one loop that goes up the seam to a pole and back.
+  StepToTopoDS_TranslateEdgeLoop puts a seam's two pcurves in the order its last use asks, the
+  wrong one where that use is reversed, ShapeFix_Wire::FixShifted cannot mend it past two poles,
+  and FixNotchedEdges then cuts the seam off as a spur. The loop now begins at the pole from which
+  each seam edge is used along its sense last.
+
+How it was measured
+  Written and read back by the reader as it was: balls, ellipsoids and lenses with holes beside
+  the seam, across it, twice across it and both, as parts and as cavities, 27 shapes, 14 wrong
+  before and none after. eval/cases: union-ellipsoids-round-a-point, step-closed-at-a-point.
+  Still wrong with either writer: a hole in an offset of a surface closed at two poles. No
+  operation of parcad gives one.
+
+Upstream status: not yet reported.
+
+--- a/src/DataExchange/TKDESTEP/TopoDSToStep/TopoDSToStep_MakeStepWire.cxx	2027-01-01 23:51:11
++++ b/src/DataExchange/TKDESTEP/TopoDSToStep/TopoDSToStep_MakeStepWire.cxx	2027-01-01 23:57:44
+@@ -20,6 +20,7 @@
+ #include <BRepTools_WireExplorer.hxx>
+ #include <Geom2d_Curve.hxx>
+ #include <Geom2d_Line.hxx>
++#include <Geom_SphericalSurface.hxx>
+ #include <ShapeAnalysis_Edge.hxx>
+ #include <ShapeFix_Wire.hxx>
+ #include <StdFail_NotDone.hxx>
+@@ -28,6 +29,7 @@
+ #include <StepShape_OrientedEdge.hxx>
+ #include <NCollection_Array1.hxx>
+ #include <NCollection_HArray1.hxx>
++#include <NCollection_Map.hxx>
+ #include <StepShape_PolyLoop.hxx>
+ #include <StepShape_TopologicalRepresentationItem.hxx>
+ #include <StepShape_Vertex.hxx>
+@@ -36,14 +38,79 @@
+ #include <Standard_Transient.hxx>
+ #include <NCollection_Sequence.hxx>
+ #include <TopExp.hxx>
++#include <TopExp_Explorer.hxx>
+ #include <TopoDS.hxx>
+ #include <TopoDS_Wire.hxx>
++#include <TopTools_ShapeMapHasher.hxx>
+ #include <TopoDSToStep_MakeStepEdge.hxx>
+ #include <TopoDSToStep_MakeStepVertex.hxx>
+ #include <TopoDSToStep_MakeStepWire.hxx>
+ #include <TopoDSToStep_Tool.hxx>
+ #include <Transfer_FinderProcess.hxx>
+ #include <TransferBRep_ShapeMapper.hxx>
++
++namespace
++{
++//! Whether a vertex_loop says enough in place of a wire of theFace that is only its seam. Alone
++//! it means the whole surface, by ISO 10303-42. Beside another bound a reader has to find both
++//! poles itself, and ShapeFix_Face::FixMissingSeam does so on a sphere: on a B-spline surface it
++//! adds the low one even where the loop is at it, and on a surface of revolution none.
++bool isVertexLoopEnough(const TopoDS_Face& theFace)
++{
++  if (BRep_Tool::Surface(theFace)->IsKind(STANDARD_TYPE(Geom_SphericalSurface)))
++  {
++    return true;
++  }
++  int aNbWires = 0;
++  for (TopExp_Explorer aWires(theFace, TopAbs_WIRE); aWires.More(); aWires.Next())
++  {
++    ++aNbWires;
++  }
++  return aNbWires == 1;
++}
++
++//! Begins theWire, where it goes by two poles of theFace, past the one from which the last use of
++//! every seam edge is along theSense. StepToTopoDS_TranslateEdgeLoop puts the two pcurves of a
++//! seam the way its last use in the loop asks, which is wrong where that use is reversed, and
++//! ShapeFix_Wire::FixShifted cannot set it right past two poles. In STEP a loop begins anywhere.
++void beginPastPole(const occ::handle<ShapeExtend_WireData>& theWire,
++                   const TopoDS_Face&                       theFace,
++                   const TopAbs_Orientation                 theSense)
++{
++  const int                 aNbEdges = theWire->NbEdges();
++  NCollection_Sequence<int> aPoles;
++  for (int i = 1; i <= aNbEdges; ++i)
++  {
++    if (BRep_Tool::Degenerated(theWire->Edge(i)))
++    {
++      aPoles.Append(i);
++    }
++  }
++  if (aPoles.Length() < 2)
++  {
++    return;
++  }
++  for (const int aPole : aPoles)
++  {
++    bool                                                   isAlong = true;
++    NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> aMetSeams;
++    for (int aBack = 1; aBack < aNbEdges && isAlong; ++aBack)
++    {
++      const TopoDS_Edge anEdge = theWire->Edge((aPole - 1 - aBack + aNbEdges) % aNbEdges + 1);
++      if (!BRep_Tool::Degenerated(anEdge) && BRep_Tool::IsClosed(anEdge, theFace)
++          && aMetSeams.Add(anEdge))
++      {
++        isAlong = anEdge.Orientation() == theSense;
++      }
++    }
++    if (isAlong)
++    {
++      theWire->SetLast(aPole);
++      return;
++    }
++  }
++}
++} // namespace
+ 
+ //=================================================================================================
+ 
+@@ -195,7 +262,7 @@
+     }
+     // check for seam edges
+     int nb = anExtWire2->NbEdges();
+-    if (nb % 2 == 0)
++    if (nb % 2 == 0 && isVertexLoopEnough(aTool.CurrentFace()))
+     {
+       int ie;
+       // check if two adjacent edges are the same
+@@ -236,6 +303,7 @@
+       }
+     }
+ 
++    beginPastPole(anExtWire, aTool.CurrentFace(), aWire.Orientation());
+     for (int nEdge = 1; nEdge <= anExtWire->NbEdges(); nEdge++)
+     {
+       const TopoDS_Edge anEdge = anExtWire->Edge(nEdge);

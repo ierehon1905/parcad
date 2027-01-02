@@ -298,3 +298,13 @@ dropping it.
   far as the faces that end it need, which goes by the radius and the lean. It went by the
   length of the edge, and on a short one the surface stopped short of the end. Header
   inside the patch, with the measurements; not yet reported upstream.
+- `0056-write-an-arc-turned-past-its-axis-as-a-b-spline.patch` — an arc whose whole circle
+  or ellipse reaches the axis it is turned about goes to STEP as a B-spline within 1e-7 mm of
+  it. Written as the whole circle, which is all STEP allows, it was a surface that passes
+  through itself, and a dome read back as nothing. Header inside the patch, with the
+  measurements; not yet reported upstream.
+- `0057-bound-a-face-closed-at-two-poles-so-it-reads-back.patch` — a hole in an ellipsoid or
+  a lens goes to STEP with the seam written as edges, and a loop that runs along the seam
+  begins at the pole OCCT's reader needs it to. The file was sound and every program built on
+  OCCT made the plug of it. Header inside the patch, with the measurements; not yet reported
+  upstream.

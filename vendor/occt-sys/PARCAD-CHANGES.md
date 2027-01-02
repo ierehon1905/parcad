@@ -596,3 +596,7 @@ radius.
 
 `patches/0054`: the same silence with another cause. A short edge with a leaning end was given
 a blend too short to reach it, 10 mm³ wrong on a part 10 mm tall, and the solid was valid.
+
+`patches/0056` and `0057`: a pointed dome, a lens or a drilled ellipsoid came back from its own
+STEP file as another part, or none. For the first two the file was wrong; for the third it was
+sound and OCCT's reader is at fault, so the file is now written in the form that reader gets right.

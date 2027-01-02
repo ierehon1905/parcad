@@ -6,6 +6,7 @@
     "volume_mm3": 10738.98,
     "watertight": true,
     "bodies": 1,
-    "voids": 0
+    "voids": 0,
+    "step_reads_back": true
   }
 }

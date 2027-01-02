@@ -1,0 +1,8 @@
+{
+  "name": "step-closed-at-a-point",
+  "script": "eval/scripts/step-closed-at-a-point.js",
+  "why": "Turned and scaled bodies whose face closes at a point, whole and with holes beside the seam and across it. Each was another part once read back from its STEP file: the lens 249800 mm3 of 5733, the egg the plug drilled out of it (vendor patches 0056 and 0057). The lens is a circular segment turned about its chord, 2 pi (2 h^3/3 - d (R^2 asin(h/R) - d h)) with R 26.7222, d 17.7222 and h 20, so 5732.87 mm3.",
+  "brep": {
+    "step_reads_back": true
+  }
+}

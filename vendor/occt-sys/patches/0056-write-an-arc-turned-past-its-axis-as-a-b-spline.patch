@@ -1,0 +1,118 @@
+Write an arc turned past its axis to STEP as a B-spline.
+
+What it fixes
+  GeomToStep_MakeCurve writes an arc as its whole circle or ellipse: a face's edges say how much
+  is used, and ISO 10303-511 lets no trimmed curve be swept. Turned about an axis the whole circle
+  reaches, that is a surface which passes through itself. ISO 10303-42 does not allow one, and a
+  reader that looks for the poles of a surface at the ends of its swept curve, as
+  ShapeAnalysis_Surface::ComputeSingularities does, misses the one the arc ends at, half way
+  along the circle. A dome whose arc is not centred on its axis read back as no face at all, or as
+  one of no area; a lens, 5732.87 mm3, as 249800.36.
+  Such an arc is now written as a B-spline in the same parameter, so the pcurves still fit, within
+  Precision::Confusion() of it. Where none comes that close the surface has no result.
+  TopoDSToStep_MakeStepFace has long done the same for a torus that passes through itself.
+
+How it was measured
+  Written and read back by the reader as it was: domes, lenses and a horn whole, cut, drilled and
+  turned in space, and arcs of ellipses, 19 shapes, 12 wrong before and none after.
+  eval/cases: dome-pointed-at-its-top, cap-on-a-fitted-loft, step-closed-at-a-point.
+
+Upstream status: not yet reported.
+
+--- a/src/DataExchange/TKDESTEP/GeomToStep/GeomToStep_MakeSurfaceOfRevolution.cxx	2027-01-01 23:51:11
++++ b/src/DataExchange/TKDESTEP/GeomToStep/GeomToStep_MakeSurfaceOfRevolution.cxx	2027-01-01 23:57:44
+@@ -14,11 +14,17 @@
+ // Alternatively, this file may be used under the terms of Open CASCADE
+ // commercial license or contractual agreement.
+ 
++#include <Geom_BSplineCurve.hxx>
++#include <Geom_Circle.hxx>
++#include <Geom_Ellipse.hxx>
+ #include <Geom_SurfaceOfRevolution.hxx>
++#include <Geom_TrimmedCurve.hxx>
++#include <GeomConvert_ApproxCurve.hxx>
+ #include <GeomToStep_MakeAxis1Placement.hxx>
+ #include <GeomToStep_MakeCurve.hxx>
+ #include <GeomToStep_MakeSurfaceOfRevolution.hxx>
+ #include <gp_Ax1.hxx>
++#include <Precision.hxx>
+ #include <StdFail_NotDone.hxx>
+ #include <StepData_Factors.hxx>
+ #include <StepGeom_Axis1Placement.hxx>
+@@ -26,6 +32,61 @@
+ #include <StepGeom_SurfaceOfRevolution.hxx>
+ #include <TCollection_HAsciiString.hxx>
+ 
++#include <cmath>
++
++namespace
++{
++//! Whether the whole of theConic reaches theAxis, which lies in its plane. A parabola and a
++//! hyperbola have no end to stop short of it.
++bool wholeMeetsAxis(const occ::handle<Geom_Conic>& theConic, const gp_Ax1& theAxis)
++{
++  double aMajor = 0., aMinor = 0.;
++  if (const auto aCircle = occ::down_cast<Geom_Circle>(theConic); !aCircle.IsNull())
++  {
++    aMajor = aMinor = aCircle->Radius();
++  }
++  else if (const auto anEllipse = occ::down_cast<Geom_Ellipse>(theConic); !anEllipse.IsNull())
++  {
++    aMajor = anEllipse->MajorRadius();
++    aMinor = anEllipse->MinorRadius();
++  }
++  else
++  {
++    return true;
++  }
++  const gp_XYZ anAcross = theConic->Axis().Direction().XYZ().Crossed(theAxis.Direction().XYZ());
++  const double aCenter  = anAcross.Dot(theConic->Location().XYZ() - theAxis.Location().XYZ());
++  const double aReach   = std::hypot(aMajor * anAcross.Dot(theConic->XAxis().Direction().XYZ()),
++                                   aMinor * anAcross.Dot(theConic->YAxis().Direction().XYZ()));
++  return std::abs(aCenter) <= aReach + Precision::Confusion();
++}
++
++//! The curve to sweep in the file. An arc there is its whole conic, and where that reaches the
++//! axis the surface passes through itself, which ISO 10303-42 does not allow, and has the pole the
++//! arc ends at in the middle of it, where a reader looks for none. Such an arc is a B-spline in
++//! the same parameter. Null where none comes within Precision::Confusion() of it.
++occ::handle<Geom_Curve> sweptCurve(const occ::handle<Geom_SurfaceOfRevolution>& theSurface)
++{
++  const occ::handle<Geom_Curve> aCurve = theSurface->BasisCurve();
++  const auto                    anArc  = occ::down_cast<Geom_TrimmedCurve>(aCurve);
++  if (anArc.IsNull())
++  {
++    return aCurve;
++  }
++  const auto aConic = occ::down_cast<Geom_Conic>(anArc->BasisCurve());
++  if (aConic.IsNull() || !wholeMeetsAxis(aConic, theSurface->Axis()))
++  {
++    return aCurve;
++  }
++  const GeomConvert_ApproxCurve anApprox(anArc, Precision::Confusion(), GeomAbs_C2, 1000, 9);
++  if (!anApprox.HasResult() || anApprox.MaxError() > Precision::Confusion())
++  {
++    return nullptr;
++  }
++  return anApprox.Curve();
++}
++} // namespace
++
+ //=============================================================================
+ // Creation d' une surface_of_revolution de prostep a partir d' une
+ // SurfaceOfRevolution de Geom
+@@ -38,7 +99,13 @@
+   occ::handle<StepGeom_Curve>               aSweptCurve;
+   occ::handle<StepGeom_Axis1Placement>      aAxisPosition;
+ 
+-  GeomToStep_MakeCurve          MkSwept(S->BasisCurve(), theLocalFactors);
++  const occ::handle<Geom_Curve> aSwept = sweptCurve(S);
++  if (aSwept.IsNull())
++  {
++    done = false;
++    return;
++  }
++  GeomToStep_MakeCurve          MkSwept(aSwept, theLocalFactors);
+   GeomToStep_MakeAxis1Placement MkAxis1(S->Axis(), theLocalFactors);
+   aSweptCurve                                = MkSwept.Value();
+   aAxisPosition                              = MkAxis1.Value();
