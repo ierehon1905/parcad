@@ -4,7 +4,7 @@ import { Rail, SectionHead, Square, cn } from "./frame";
 
 export function Features() {
   return (
-    <section id="features" className="scroll-mt-20 py-20 md:py-28">
+    <section id="features" className="py-20 md:py-28">
       <Rail className="space-y-16 md:space-y-24">
         <SectionHead label="What ParCAD adds" hue="gold" title="Your AI draws it. ParCAD measures it">
           <p>Every build is measured on the finished solid, and your AI reads the result before it answers you.</p>

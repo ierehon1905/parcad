@@ -1,6 +1,6 @@
 import { ARTICLES, AUTHOR, type Article, type Block } from "../articles";
 import { HUE, SITE, asset } from "../content";
-import { Button, Label, Rail, Rails, Square, cn } from "./frame";
+import { Button, Label, Rail, Rails, SideScroll, Square, cn } from "./frame";
 import { socialCard } from "./head";
 import { Nav } from "./hero";
 import { Footer } from "./sections";
@@ -105,15 +105,19 @@ function ArticleBlock({ block, hue }: { block: Block; hue: Article["hue"] }) {
   return (
     <figure className={cn("space-y-3", !wide && "max-w-3xl")}>
       <figcaption className="text-[15px] tracking-tight">{block.caption}</figcaption>
-      <div className="overflow-x-auto border border-line">
+      <SideScroll label={block.caption} className="border border-line">
         <table className={cn("w-full border-collapse text-left text-[14px] leading-snug", wide && "min-w-[980px]")}>
           <thead>
             <tr className="border-b border-line bg-panel text-[12.5px] text-ink-dim">
-              {block.head.map((cell) => (
-                <th key={cell} scope="col" className="px-4 py-3 font-normal">
-                  {cell}
-                </th>
-              ))}
+              {block.head.map((cell) =>
+                cell ? (
+                  <th key={cell} scope="col" className="px-4 py-3 font-normal">
+                    {cell}
+                  </th>
+                ) : (
+                  <td key="corner" />
+                ),
+              )}
             </tr>
           </thead>
           <tbody>
@@ -134,7 +138,7 @@ function ArticleBlock({ block, hue }: { block: Block; hue: Article["hue"] }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </SideScroll>
     </figure>
   );
 }

@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "react-router dev",
-    "build": "bun pictures/listing/card.ts && react-router build && bun llms.ts",
+    "build": "bun test test && bun pictures/listing/card.ts && react-router build && bun llms.ts",
     "preview": "vite preview --outDir build/client",
+    "test": "bun test test",
     "typecheck": "react-router typegen && tsc"
   },
   "dependencies": {
