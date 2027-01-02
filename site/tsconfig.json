@@ -1,6 +1,6 @@
 {
   "include": ["**/*", ".react-router/types/**/*"],
-  "exclude": ["node_modules", "build", "dist", "pictures/shoot.ts", "pictures/chrome.ts", "pictures/link-mark.ts", "pictures/listing"],
+  "exclude": ["node_modules", "build", "dist", "pictures/shoot.ts", "pictures/chrome.ts", "pictures/link-mark.ts", "pictures/listing", "test"],
   "compilerOptions": {
     "lib": ["DOM", "DOM.Iterable", "ES2022"],
     "types": ["node", "vite/client"],

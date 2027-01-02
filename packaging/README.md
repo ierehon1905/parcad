@@ -80,6 +80,38 @@ stops it once Claude Desktop has unpacked it has not been checked.
 `tools/release-mac.sh` builds the app and a DMG from source instead, notarises
 the DMG and staples both.
 
+The files `sign-mac-release.sh` puts back no longer match what GitHub attested
+("Where a file was built", below), and a new attestation would be untrue: they were last
+changed on the owner's Mac. The script says so in the release's text. Signing inside
+`release.yml`, before its attest step, would keep them covered.
+
+## Where a file was built
+
+Before it uploads, the `release` job has GitHub sign a statement of the workflow, the
+ref and the commit for everything in `dist/`, `SHA256SUMS.txt` and the server's archive
+included (`actions/attest`). GitHub stores it beside the repository, so a release has
+no file more. Anyone with the GitHub CLI signed in can check a file:
+
+```bash
+gh attestation verify <file> --repo ierehon1905/parcad --source-ref refs/tags/v<version>
+```
+
+Without `--source-ref` a file attested by a rehearsal passes too.
+
+- **What it claims:** SLSA v1.0 Build Level 2, by GitHub's documentation. Level 3 needs
+  the building and the signing together in a reusable workflow. Until then the tools the
+  `release` job runs could forge a statement. It is no word on whether a file is safe,
+  and no substitute for Apple's or Microsoft's signature.
+- **Which run it names:** the one that released the file. Where `main` had built the
+  commit already, the compiling was in `main`'s run, which `release/plan.py` takes only
+  from our own workflows at the same commit.
+- **When it fails**, nothing is uploaded, though the server has the version by then.
+  `gh run rerun <run> --failed` does the job again; a second attestation does no harm.
+- **The container image is not covered.** A rehearsal pushes none, so the step would run
+  for the first time on a real release.
+- **It is public for good:** Sigstore's log keeps every statement, so a push to `main`
+  makes none, and a rehearsal only with `-f attest=true`.
+
 ## A hosted server
 
 Not a channel: the published Linux CLI archive, run as one host for many
@@ -131,7 +163,7 @@ there `release.yml` runs by itself:
 | `spare` | `live` | puts the image to sleep in the server's spare (docs/HOSTING.md, "A spare"); nothing waits for it |
 | `server` | `live` | watches mcp.parcad.dev take that image by itself (`hetzner/README.md`, "Upgrading") and keep it; fails if it went back |
 | `web` | `live` | builds the site if `main` has not |
-| `release` | every platform and `server` | signs the updater bundles, uploads to a draft, compares it with what was built, publishes |
+| `release` | every platform and `server` | signs the updater bundles, attests every file, uploads to a draft, compares it with what was built, publishes |
 | `channels` | `release` | `publish.yml`: Homebrew, winget, the MCP Registry, the image's `latest` |
 | `site` | `web` and `server` | deploys parcad.dev, unless that would undo a commit deployed there by hand since: it names the commit, and the rest of the release goes on |
 
@@ -170,7 +202,8 @@ channels wait for the Mac.
 gh workflow run release.yml --ref <branch>
 ```
 
-That is the same route with every push, publish and deploy left out. A tag on
+That is the same route with every push, publish and deploy left out. It attests
+nothing unless `-f attest=true` asks, which writes to a permanent public log. A tag on
 the same commit then takes what it built.
 
 To check a published release's manifests without sending anything:

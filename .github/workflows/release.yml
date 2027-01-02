@@ -11,7 +11,8 @@
 #           desktop builds are at; the release, its channels and the site follow
 #           once every platform passed and the server kept it.
 # by hand   `gh workflow run release.yml --ref <branch>`: the tag's whole route on
-#           that branch, stopping short of every push, publish and deploy.
+#           that branch, stopping short of every push, publish and deploy. With
+#           `-f attest=true` it also attests the files, in a public log for good.
 #
 # Pushing the tag is the decision to distribute: it triggers the LGPL's relinking
 # obligation NOTICE.md records, and publishes packaging/notes/<version>.md word
@@ -27,6 +28,11 @@ on:
     tags: ['v*']
     paths-ignore: ['**.md', 'docs/**', 'LICENSE-*', 'site/**', 'relay/**', 'edge/**', 'field/**', 'eval/field/**']
   workflow_dispatch:
+    inputs:
+      attest:
+        description: Attest the files as a tag does. A public log keeps that for good
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -228,6 +234,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -313,6 +321,13 @@ jobs:
             exit 1
           fi
           grep -q "HTTP 404" answer.txt || { cat answer.txt >&2; exit 1; }
+
+      # packaging/README.md, "Where a file was built". Before the draft, so a failure here leaves nothing behind.
+      - name: Attest where the files were built
+        if: needs.plan.outputs.stage == 'release' || inputs.attest
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*
 
       - name: Upload it all to a draft
         if: needs.plan.outputs.stage == 'release'

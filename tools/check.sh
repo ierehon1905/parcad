@@ -210,6 +210,9 @@ fast_front_lane() {
   lane_step "app: tsc, bun test"
   (cd app && bun x tsc --noEmit && bun test src)
 
+  lane_step "site: bun test"
+  (cd site && bun test test)
+
   lane_step "file sizes"
   tools/check-file-sizes.sh
 
@@ -240,6 +243,9 @@ fi
 light_lane() {
   lane_step "app: tsc, bun test"
   (cd app && bun x tsc --noEmit && bun test src)
+
+  lane_step "site: bun test"
+  (cd site && bun test test)
 
   lane_step "file sizes"
   tools/check-file-sizes.sh

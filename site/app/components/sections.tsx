@@ -13,7 +13,7 @@ const CARD_ART: Record<Hue, string> = {
 
 export function Agents() {
   return (
-    <section id="agents" className="scroll-mt-20 py-20 md:py-28">
+    <section id="agents" className="py-20 md:py-28">
       <Rail className="space-y-12">
         <SectionHead label="Built so models can make models" hue="tag" title="A CAD MCP server for Claude, ChatGPT and Cursor">
           <p>
@@ -52,7 +52,10 @@ export function Agents() {
                     HUE[card.hue].text,
                   )}
                 >
-                  {card.cta} <span className="ml-2 opacity-70">›</span>
+                  {card.cta}{" "}
+                  <span aria-hidden className="ml-2 opacity-70">
+                    ›
+                  </span>
                 </a>
               </div>
             </article>
@@ -90,7 +93,7 @@ function GridArt({ hue }: { hue: Hue }) {
 
 export function Plans() {
   return (
-    <section id="install" className="scroll-mt-20 py-20 md:py-28">
+    <section id="install" className="py-20 md:py-28">
       <Rail className="space-y-14">
         <SectionHead hue="cut" title="Free. Four ways to run it">
           <p>Each one runs the same kernel, with the same tools and reports.</p>
@@ -162,7 +165,7 @@ export function Operations() {
 
 export function Examples() {
   return (
-    <section id="examples" className="scroll-mt-20 py-20 md:py-28">
+    <section id="examples" className="py-20 md:py-28">
       <Rail className="space-y-12">
         <div className="flex flex-wrap items-end justify-between gap-6">
           <SectionHead hue="good" title="Thirty-five example parts">
@@ -182,10 +185,10 @@ export function Examples() {
               href={`${BLOB}/examples/${ex.file}.js`}
               target="_blank"
               rel="noreferrer"
-              className="group relative flex flex-col border-r border-b border-line transition-colors hover:bg-white/[0.02]"
+              className="group relative flex flex-col border-r border-b border-line transition-colors hover:bg-white/[0.02] focus-visible:-outline-offset-2"
             >
               <Corner />
-              <div className="relative aspect-square overflow-hidden bg-tile">
+              <div className="aspect-square overflow-hidden bg-tile">
                 <img
                   src={asset(`renders/${ex.file}.webp`)}
                   alt={ex.name}
@@ -215,7 +218,7 @@ function Corner() {
 
 export function FAQ() {
   return (
-    <section id="faq" className="scroll-mt-20 py-20 md:py-28">
+    <section id="faq" className="py-20 md:py-28">
       <Rail className="space-y-12">
         <div className="flex flex-wrap items-end justify-between gap-6">
           <SectionHead hue="accent" title="Frequently asked questions">
@@ -286,6 +289,7 @@ export function Footer() {
         ["ParCAD in ChatGPT", CHATGPT],
         ["ParCAD for Claude", ADD_TO_CLAUDE],
         ["ParCAD web", WEB],
+        ["Install", asset("#install")],
         ["Homebrew", `${GH}#install-it`],
         ["Hosted server", HOSTED_HOME],
         ["Build from source", `${GH}#build-it`],
@@ -306,7 +310,7 @@ export function Footer() {
             </Button>
           </div>
         </div>
-        <nav className="grid gap-12 sm:grid-cols-3">
+        <nav aria-label="Footer" className="grid gap-12 sm:grid-cols-3">
           {tree.map((t) => (
             <div key={t.root} className="font-mono text-[11px] tracking-wider uppercase">
               <span className={cn("inline-block border px-2 py-1", HUE[t.hue].border, HUE[t.hue].text)}>{t.root}</span>

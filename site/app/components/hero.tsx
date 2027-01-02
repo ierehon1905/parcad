@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ADD_TO_CLAUDE, CHATGPT, FILM, GH, HERO_CLIP, HOSTED, HUE, NAV, REFUSAL, SHOWCASE, WEB, asset } from "../content";
-import { countCopy } from "../counts";
 import { MediaFrame } from "./clip";
 import { Code } from "./code";
-import { Button, Rail, SectionHead, Square, cn } from "./frame";
+import { useCopy } from "./copy";
+import { Button, PauseButton, Rail, SectionHead, SideScroll, Square, cn } from "./frame";
 import { PartViewer } from "./part-viewer";
 
 export function Nav() {
   return (
     <header className="fixed inset-x-0 top-0 z-50 px-3 pt-3 md:pt-4">
-      <nav className="mx-auto flex h-12 max-w-[1100px] items-center gap-2 border border-line bg-black/80 pr-1.5 pl-1.5 backdrop-blur-md">
+      <nav aria-label="Main" className="mx-auto flex h-12 max-w-[1100px] items-center gap-2 border border-line bg-black/80 pr-1.5 pl-1.5 backdrop-blur-md">
         <a href={asset("")} className="flex items-center gap-2.5 pr-3">
           <img src={asset("favicon.svg")} alt="" className="size-8" />
           <span className="text-[15px] font-medium tracking-tight">ParCAD</span>
@@ -85,23 +85,19 @@ export function Hero() {
 
 /** The one line every other client needs. */
 function CopyAddress() {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy, said } = useCopy(HOSTED);
   return (
     <p className="mt-5 text-[13.5px] text-ink-dim">
       Cursor, Codex, Antigravity and any MCP client:{" "}
       <button
         type="button"
         className="font-mono text-[12.5px] text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-        onClick={() => {
-          countCopy(HOSTED);
-          navigator.clipboard?.writeText(HOSTED).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1400);
-          });
-        }}
+        aria-label={`Copy ${HOSTED.replace("https://", "")}`}
+        onClick={copy}
       >
         {copied ? "copied" : HOSTED.replace("https://", "")}
       </button>
+      {said}
     </p>
   );
 }
@@ -118,7 +114,9 @@ function Announcement() {
     >
       <span className="shrink-0 bg-accent px-1.5 py-0.5 font-mono text-[10.5px] tracking-wider text-black uppercase">New</span>
       <span>Describe a part and the assistant builds it. Free.</span>
-      <span className="opacity-60 transition-transform group-hover:translate-x-0.5">›</span>
+      <span aria-hidden className="opacity-60 transition-transform group-hover:translate-x-0.5">
+        ›
+      </span>
     </a>
   );
 }
@@ -126,7 +124,7 @@ function Announcement() {
 /** The same parts as code, for a reader who writes it. */
 export function InCode() {
   return (
-    <section id="code" className="scroll-mt-20 pt-20 md:pt-28">
+    <section id="code" className="pt-20 md:pt-28">
       <Rail>
         <SectionHead label="Under the hood" hue="accent" title="A part is a short script you can read">
           <p>
@@ -140,10 +138,10 @@ export function InCode() {
       <Rail className="px-0 md:px-0">
         <div className="border-b border-line bg-panel p-5 font-mono text-[11.5px] leading-relaxed md:p-7 md:text-[12.5px]">
           <p className="mb-4 text-ink-faint">The same bracket, told to expect three edges</p>
-          <pre className="overflow-x-auto whitespace-pre text-ink-dim">
+          <SideScroll as="pre" label="The error" className="whitespace-pre text-ink-dim">
             <span className="text-bad">error </span>
             {REFUSAL}
-          </pre>
+          </SideScroll>
         </div>
       </Rail>
     </section>
@@ -152,7 +150,13 @@ export function InCode() {
 
 function Showcase() {
   const [active, setActive] = useState(0);
-  const [auto, setAuto] = useState(true);
+  // The tabs take turns until someone chooses one or starts reading it; the pause stops them and the turntable.
+  const [chosen, setChosen] = useState(false);
+  const [moving, setMoving] = useState(true);
+  const [inView, setInView] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
+  const auto = moving && !chosen;
   const item = SHOWCASE[active];
   const hue = HUE[item.hue];
   // The viewer stays mounted under image tabs, so its WebGL context and mesh cache survive a tab change.
@@ -162,34 +166,60 @@ function Showcase() {
   }, [item]);
 
   useEffect(() => {
-    if (!auto) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) setMoving(false);
+    const io = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
+    io.observe(root.current!);
+    return () => io.disconnect();
+  }, []);
+
+  // Only while it is on the screen: each tab is as tall as its code, and a change above moves the text being read below.
+  useEffect(() => {
+    if (!auto || !inView) return;
     const t = setTimeout(() => setActive((i) => (i + 1) % SHOWCASE.length), 9000);
     return () => clearTimeout(t);
-  }, [active, auto]);
+  }, [active, auto, inView]);
+
+  const choose = (i: number) => {
+    setActive(i);
+    setChosen(true);
+  };
+  const onTabKey = (e: React.KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const last = SHOWCASE.length - 1;
+    const to = { ArrowRight: active === last ? 0 : active + 1, ArrowLeft: active === 0 ? last : active - 1, Home: 0, End: last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    choose(to);
+    tabs.current[to]?.focus();
+  };
 
   return (
-    <div className="mt-12 md:mt-14">
+    <div ref={root} className="mt-12 md:mt-14">
       <Rail className="px-0 md:px-0">
-        <div role="tablist" className="flex overflow-x-auto border-y border-line md:grid md:grid-cols-5">
+        <div role="tablist" aria-label="Examples in code" onKeyDown={onTabKey} onFocus={() => setChosen(true)} className="flex overflow-x-auto border-y border-line md:grid md:grid-cols-5">
           {SHOWCASE.map((s, i) => {
             const on = i === active;
             return (
               <button
                 key={s.id}
-                role="tab"
-                aria-selected={on}
-                onClick={() => {
-                  setActive(i);
-                  setAuto(false);
+                ref={(el) => {
+                  tabs.current[i] = el;
                 }}
+                type="button"
+                role="tab"
+                id={`code-tab-${s.id}`}
+                aria-selected={on}
+                aria-controls="code-panel"
+                tabIndex={on ? 0 : -1}
+                onClick={() => choose(i)}
                 className={cn(
-                  "relative flex h-11 min-w-36 shrink-0 items-center gap-2.5 border-r border-line px-4 font-mono text-[11px] tracking-wider uppercase transition-colors last:border-r-0",
+                  "relative flex h-11 min-w-36 shrink-0 items-center gap-2.5 border-r border-line px-4 font-mono text-[11px] tracking-wider uppercase transition-colors last:border-r-0 focus-visible:-outline-offset-2",
                   on ? cn(HUE[s.hue].tint, HUE[s.hue].text) : "text-ink-dim hover:bg-white/[0.03] hover:text-ink",
                 )}
               >
                 <Square hue={s.hue} className="size-2" />
                 {s.label}
-                {on && auto && (
+                {on && auto && inView && (
                   <span key={active} className={cn("absolute inset-x-0 bottom-0 h-px origin-left animate-tab-progress", HUE[s.hue].bg)} />
                 )}
               </button>
@@ -197,18 +227,18 @@ function Showcase() {
           })}
         </div>
 
-        <div className="grid border-b border-line md:h-[600px] md:grid-cols-[11fr_13fr]">
-          <div className="flex min-w-0 flex-col border-line md:border-r">
+        <div role="tabpanel" id="code-panel" aria-labelledby={`code-tab-${item.id}`} className="grid border-b border-line md:h-[600px] md:grid-cols-[11fr_13fr]">
+          <div onFocus={() => setChosen(true)} className="flex min-w-0 flex-col border-line md:border-r">
             <div className="flex h-10 items-center justify-between border-b border-line px-4 font-mono text-[11px] text-ink-faint">
               <span>{item.file}</span>
               <span className={hue.text}>{item.lang === "js" ? "part.js" : "MCP"}</span>
             </div>
-            <Code key={item.id} source={item.code} lang={item.lang} className="min-h-0 flex-1 bg-panel py-4 pr-4" />
+            <Code key={item.id} source={item.code} lang={item.lang} label={`The code of ${item.file}`} className="min-h-0 flex-1 bg-panel py-4 pr-4" />
             <p className="border-t border-line px-5 py-4 text-[13.5px] leading-relaxed text-ink-dim">{item.caption}</p>
           </div>
 
           <div className="relative h-[380px] overflow-hidden bg-tile md:h-auto">
-            <PartViewer src={lastMesh} paused={item.visual.kind !== "stl"} />
+            <PartViewer src={lastMesh} label={`${item.label}: the part in 3D. The arrow keys turn it.`} paused={item.visual.kind !== "stl"} turning={moving} />
             {item.visual.kind === "image" && (
               <img
                 key={item.visual.src}
@@ -220,7 +250,7 @@ function Showcase() {
             <span className="pointer-events-none absolute top-3 right-4 font-mono text-[10.5px] tracking-wider text-ink-faint uppercase">
               {item.visual.kind === "stl" ? "Exported mesh · drag to orbit" : "Kernel render"}
             </span>
-            <dl className="pointer-events-none absolute bottom-3 left-3 grid grid-cols-[auto_auto] gap-x-4 gap-y-1 border border-line bg-black/70 px-3 py-2.5 font-mono text-[11px] backdrop-blur-sm">
+            <dl className="pointer-events-none absolute bottom-3 left-3 grid max-w-[calc(100%-4.75rem)] grid-cols-[auto_auto] gap-x-4 gap-y-1 border border-line bg-black/85 px-3 py-2.5 font-mono text-[11px] backdrop-blur-sm">
               {item.readout.map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="tracking-wider text-ink-faint uppercase">{k}</dt>
@@ -228,6 +258,7 @@ function Showcase() {
                 </div>
               ))}
             </dl>
+            {(!chosen || item.visual.kind === "stl") && <PauseButton paused={!moving} what="the examples" onPress={() => setMoving(!moving)} />}
           </div>
         </div>
       </Rail>
