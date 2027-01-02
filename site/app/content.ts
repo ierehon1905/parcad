@@ -471,7 +471,7 @@ export const FAQS: Faq[] = [
   {
     q: "What can I export?",
     a: [
-      "STEP for exact surfaces, 3MF for a slicer with each body as its own named object, and STL for a bare mesh. Each export reports the file's size, volume, watertightness and the deflection of every triangle.",
+      "STEP for exact surfaces, 3MF for a slicer with each body as its own named object, and STL for a bare mesh. The 3MF follows the open 3MF standard, ISO/IEC 25422. Each export reports the file's size, volume, watertightness and the deflection of every triangle.",
     ],
   },
   {
