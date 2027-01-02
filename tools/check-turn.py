@@ -42,9 +42,6 @@ PASS_LASTS = 7 * 24 * 3600
 UTILITY_PRIORITY = 20
 LOOK_EVERY = 0.5
 SAY_EVERY = 60
-COPY = "parcad-content."
-# How long a copy whose maker left no lock file is taken to be still in the making.
-COPY_LASTS = 3600
 
 # Read by the fast pass only when edited: see fast_rust_lane in tools/check.sh.
 SERVED = ["app/src/dsl.ts", "app/src/dsl", "docs/DSL_GAPS.md", "docs/GOTCHAS.md", "docs/OP_ROADMAP.md", "docs/styles/field-instrument.md"]
@@ -95,53 +92,52 @@ def leave_when_told():
         signal.signal(number, lambda number, _: sys.exit(128 + number))
 
 
-@contextmanager
-def copy_of_new_files():
-    """A folder for what git would add, gigabytes in a checkout with untracked videos.
+def files():
+    """What `git add -A` would stage, as sorted `mode hash path` lines, with nothing stored.
 
-    Its owner keeps a file in it locked, so one left by a killed check is known at once and cleared here.
+    `git add` itself writes every new file into the repository's objects: 11 GB a time in a checkout with
+    untracked videos. `--info-only` hashes them and stores none. Their index is kept between calls, so git
+    reads a new file again only once its size, times or inode changed, as it does for a tracked one.
     """
-    for left in Path(tempfile.gettempdir()).glob(f"{COPY}*"):
+    indexes = HOME / "new-files"
+    indexes.mkdir(parents=True, exist_ok=True)
+    clear_old(indexes)
+    kept = indexes / hashlib.sha256(os.getcwd().encode()).hexdigest()[:16]
+
+    def git(index, *command, paths=None):
+        given = None if paths is None else b"".join(path + b"\0" for path in sorted(paths))
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        found = subprocess.run(["git", *command], input=given, env=env, capture_output=True, check=True).stdout
+        return [line for line in found.split(b"\0") if line]
+
+    def stage(index, paths):
+        git(index, "update-index", "--info-only", "--add", "--remove", "--replace", "-z", "--stdin", paths=paths)
+
+    with tempfile.TemporaryDirectory(dir=indexes) as scratch:
+        tracked, new = Path(scratch) / "tracked", Path(scratch) / "new"
+        # With its time: an edit in the second the index was written is found by comparing the two.
+        shutil.copy2(output_of("git", "rev-parse", "--path-format=absolute", "--git-path", "index"), tracked)
+        untracked = {path.rstrip(b"/") for path in git(tracked, "ls-files", "-z", "--others", "--exclude-standard")}
+        stage(tracked, set(git(tracked, "ls-files", "-z", "--modified")))
         try:
-            with open(left / "owner") as owner:
-                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            shutil.copy2(kept, new)
         except FileNotFoundError:
-            try:
-                if time.time() - left.stat().st_mtime < COPY_LASTS:
-                    continue
-            except OSError:
-                continue  # its owner cleared it first
-        except OSError:
-            continue  # in use, or not ours to read
-        shutil.rmtree(left, ignore_errors=True)
-    scratch = Path(tempfile.mkdtemp(prefix=COPY))
-    try:
-        with open(scratch / "owner", "w") as owner:
-            fcntl.flock(owner, fcntl.LOCK_EX)
-            yield scratch
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+            git(new, "read-tree", "--empty")
+        gone = set(git(new, "ls-files", "-z")) - untracked
+        git(new, "update-index", "--force-remove", "-z", "--stdin", paths=gone)
+        stage(new, untracked)
+        lines = [line for index in (tracked, new) for line in git(index, "ls-files", "-z", "--stage")]
+        os.replace(new, kept)
+    return b"\0".join(sorted(lines))
 
 
 def content():
     """A name for every file git would add, and for the tools that read them; None if it cannot be told."""
     try:
-        with copy_of_new_files() as scratch:
-            index = scratch / "index"
-            shutil.copyfile(output_of("git", "rev-parse", "--path-format=absolute", "--git-path", "index"), index)
-            objects = scratch / "objects"
-            objects.mkdir()
-            aside = {
-                **os.environ,
-                "GIT_INDEX_FILE": str(index),
-                "GIT_OBJECT_DIRECTORY": str(objects),
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES": output_of("git", "rev-parse", "--path-format=absolute", "--git-path", "objects"),
-            }
-            subprocess.run(["git", "add", "-A"], env=aside, check=True, capture_output=True)
-            tree = output_of("git", "write-tree", env=aside)
-            # OpenCASCADE's own .gitignore hides a new source from git, so its cache key speaks for it.
-            kernel = output_of("tools/occt-cache.sh", "--key") if Path("tools/occt-cache.sh").exists() else ""
-            tools = [kernel, output_of("rustc", "-V"), output_of("bun", "--version"), str(shutil.which("cargo-nextest"))]
+        tree = hashlib.sha256(files()).hexdigest()
+        # OpenCASCADE's own .gitignore hides a new source from git, so its cache key speaks for it.
+        kernel = output_of("tools/occt-cache.sh", "--key") if Path("tools/occt-cache.sh").exists() else ""
+        tools = [kernel, output_of("rustc", "-V"), output_of("bun", "--version"), str(shutil.which("cargo-nextest"))]
     except (OSError, subprocess.CalledProcessError):
         return None
     switches = [f"{name}={os.environ.get(name, '')}" for name in ("PARCAD_NO_NEXTEST", "PARCAD_OCCT_PREBUILT", "RUSTFLAGS", "EMSDK")]
@@ -165,10 +161,14 @@ def passed_before(kind, name):
 def remember(kind, name):
     PASSED.mkdir(parents=True, exist_ok=True)
     (PASSED / f"{name}.{kind}").touch()
-    for old in PASSED.iterdir():
+    clear_old(PASSED)
+
+
+def clear_old(folder):
+    for old in folder.iterdir():
         try:
             if time.time() - old.stat().st_mtime > PASS_LASTS:
-                old.unlink()
+                shutil.rmtree(old) if old.is_dir() else old.unlink()
         except FileNotFoundError:
             continue  # the other line cleared it first
 
