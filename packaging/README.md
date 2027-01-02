@@ -212,6 +212,22 @@ To check a published release's manifests without sending anything:
 gh workflow run publish.yml -f tag=v0.0.6
 ```
 
+### Tools from outside
+
+Actions that are not GitHub's own are pinned to a commit: they run beside the signing key,
+or beside code that ships. `mcp-publisher` and Komac are pinned to a version and its
+SHA-256. Nothing moves a pin by itself. To move one:
+
+1. Read what changed, and take the commit from the action's own repository:
+   `gh api repos/<owner>/<name>/commits/<tag> --jq .sha`.
+2. Change it in every workflow, with the exact version in the comment.
+3. Rehearse the branch, as above. That runs all of them except `action-gh-release` and
+   Komac, which first run in a real release.
+
+`dtolnay/rust-toolchain` reads the toolchain from the ref's name, so a commit needs
+`toolchain: stable` beside it. Take that commit from its `master`, where `v1` points: it
+garbage-collects those of its `stable` branch.
+
 ### What it needs
 
 | secret | for | made by |

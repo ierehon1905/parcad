@@ -117,7 +117,9 @@ jobs:
             echo "::notice::WINGET_TOKEN is not set; the manifests are in this run's manifests artifact."
             exit 0
           fi
-          curl -sfL https://github.com/russellbanks/Komac/releases/download/v2.16.0/komac-2.16.0-x86_64-unknown-linux-gnu.tar.gz | tar xz
+          curl -sfLo komac.tar.gz https://github.com/russellbanks/Komac/releases/download/v2.16.0/komac-2.16.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "7d2707fa6210f2789a3702de49fbd150b736dbf426ee0b9bc8e098736f9fd82d  komac.tar.gz" | sha256sum -c -
+          tar xzf komac.tar.gz
           version="${TAG#v}"
           dry=""; [ "$PUSH" = true ] || dry="--dry-run"
           # The first version goes in as the manifests rendered here; after
@@ -144,7 +146,9 @@ jobs:
           MCP_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_KEY }}   # Ed25519, hex; its public half is the v=MCPv1 TXT record on parcad.dev
         run: |
           set -euo pipefail
-          curl -sfL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          curl -sfLo mcp-publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.69/mcp-publisher_linux_amd64.tar.gz
+          echo "f750aaa8036cc1073286149f22e1d45a11bbc06b6854b64486d812d24e4217be  mcp-publisher.tar.gz" | sha256sum -c -
+          tar xzf mcp-publisher.tar.gz mcp-publisher
           cd rendered/mcpb
           ../../mcp-publisher validate
           if [ "$PUSH" != true ]; then echo "validated; not publishing a manual dry run"; exit 0; fi
