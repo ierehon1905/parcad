@@ -19,6 +19,7 @@
     "faces": 12,
     "edges": 68,
     "curves": 22,
-    "tangent_curves": 0
+    "tangent_curves": 0,
+    "step_reads_back": true
   }
 }

@@ -2429,12 +2429,26 @@ offset curve, but ISO 10303-511 does not let one bound a face. And `step::write_
 asks the writer for an entity for every face of the part and writes no file when one
 lacks it, so the next kind it cannot write is a refusal. A case with `step_reads_back`
 writes its STEP, reads it back and compares faces, volume, place, names and colours, and
-`parcad-eval --step` asks that of every case. Three parts fail it, as they did before the
-file had names, and none is diagnosed: `dome-pointed-at-its-top` has its four faces in the
-file and the reader brings back none; `union-ellipsoids-round-a-point` comes back with all
-twelve faces and 122 mm³ of its 730, where the line two ellipsoids cross on crosses itself;
-and the dome of `cap-on-a-fitted-loft`, an arc turned to a point on its axis as the first
-part's are, comes back as a face no mesh can be made of, at 70 mm of the part's 78.3.
+`parcad-eval --step` asks that of every case.
+
+### A STEP file that reads back as another part
+
+Every face was in the file, and a dome came back as nothing, a lens as 249800 mm³ of
+5733, an ellipsoid with a hole in it as the plug. All are faces that close at a point, and
+there were two causes:
+
+- **The file was wrong** for an arc turned about an axis that its circle reaches. STEP
+  lets no piece of a curve be swept, so OpenCASCADE wrote the whole circle, and that
+  surface passes through itself, which ISO 10303-42 does not allow. Patch 0056 writes such
+  an arc as a B-spline within 1e-7 mm.
+- **The reader was wrong** for an ellipsoid or a lens with a hole. OpenCASCADE's reader
+  puts the second pole of such a face at the wrong end, or cuts its seam off. Other
+  programs are built on the same reader, so patch 0057 changes what we write, and the
+  reader stays as it is: with it mended, `step_reads_back` would stop showing what others
+  get. So a STEP file from elsewhere can still be misread here in the same two ways.
+
+Still wrong: a hole in an offset of such a surface. No script gave one; the offsets we
+make read back whole. `step-closed-at-a-point` holds the shapes that were wrong.
 
 ### A name in a STEP file that is not plain English
 

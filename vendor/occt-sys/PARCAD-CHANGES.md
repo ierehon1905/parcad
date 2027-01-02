@@ -581,3 +581,7 @@ had not, so an edit in a worker that keeps its parts could end in other bits tha
 
 `patches/0052`: a STEP file lacked every face with an edge on an offset curve, which is what an
 inset of a Bezier or a spline is, and the writer reported success.
+
+`patches/0056` and `0057`: a pointed dome, a lens or a drilled ellipsoid came back from its own
+STEP file as another part, or none. For the first two the file was wrong; for the third it was
+sound and OCCT's reader is at fault, so the file is now written in the form that reader gets right.
