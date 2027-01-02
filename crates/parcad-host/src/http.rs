@@ -75,8 +75,9 @@ struct InspectRequest {
 }
 
 #[derive(Deserialize)]
-struct StepRequest {
+struct ExportRequest {
     graph: serde_json::Value,
+    /// An older window sends none.
     #[serde(default)]
     title: parcad_occt::StepTitle,
 }
@@ -690,19 +691,19 @@ async fn inspect_edge_target(Json(request): Json<InspectRequest>) -> Result<Resp
     Ok(Json(preview).into_response())
 }
 
-async fn export_stl(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
+async fn export_stl(Json(request): Json<ExportRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let export = blocking(move || counted(service::export_stl(&doc, None)?)).await?;
     Ok(download(export.filename, export.content_type, export.bytes))
 }
 
-async fn export_3mf(Json(request): Json<EvaluateRequest>) -> Result<Response, Failed> {
+async fn export_3mf(Json(request): Json<ExportRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
-    let export = blocking(move || counted(service::export_3mf(&doc, None, "part", None)?)).await?;
+    let export = blocking(move || counted(service::export_3mf(&doc, None, &request.title.part, None)?)).await?;
     Ok(download(export.filename, export.content_type, export.bytes))
 }
 
-async fn export_step(Json(request): Json<StepRequest>) -> Result<Response, Failed> {
+async fn export_step(Json(request): Json<ExportRequest>) -> Result<Response, Failed> {
     let doc = service::parse_graph(request.graph).map_err(Failed)?;
     let export = blocking(move || counted(service::export_step(&doc, None, &request.title)?)).await?;
     Ok(download(export.filename, export.content_type, export.bytes))
@@ -1740,6 +1741,33 @@ pub(crate) mod tests {
         let bare = route.split_once('?').unwrap().0;
         assert_eq!(exchange(port, "GET", bare, &[("Authorization", &bearer(&acme))], "").bytes, fetched.bytes);
         assert_eq!(exchange(port, "GET", bare, &[("Authorization", &bearer(&bolt))], "").status, 404);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A window's 3MF is the agent's, byte for byte: each calls the part by its
+    /// own name, and a part written `{ bodies: { part } }` too.
+    #[test]
+    #[ignore = "needs the kernel worker"]
+    fn a_window_and_an_agent_call_a_part_the_same_in_a_3mf() {
+        let (dir, acme, _, port) = two_accounts();
+        let sign_in = bearer(&acme);
+        let headers = [("Authorization", sign_in.as_str()), ("Content-Type", "application/json")];
+        for script in ["return box(10, 20, 31);", "return { bodies: { part: box(10, 20, 32).printedUp('+x') } };"] {
+            let exported = call_tool(port, &acme, "export_part", serde_json::json!({ "script": script, "format": "3mf", "filename": "Wall hook.3mf" }));
+            let reply: serde_json::Value = serde_json::from_str(&exported.body).unwrap();
+            let path = reply["result"]["structuredContent"]["path"].as_str().unwrap_or_else(|| panic!("no file: {}", exported.body));
+            let agents = std::fs::read(dir.join("tenants/acme").join(path)).unwrap();
+
+            let graph = crate::script::build(script).unwrap().graph;
+            let window = |name: &str| {
+                let body = serde_json::json!({ "graph": graph, "title": { "part": name, "file": format!("{name}.3mf") } });
+                let reply = exchange(port, "POST", "/api/export/3mf", &headers, &body.to_string());
+                assert_eq!(reply.status, 200, "{}", reply.body);
+                reply.bytes
+            };
+            assert!(window("Wall hook") == agents, "{script}: the window's file is not the agent's");
+            assert!(window("Shelf") != agents, "{script}: the name is nowhere in the file");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

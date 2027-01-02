@@ -576,6 +576,12 @@ pub fn export_path(path: &str, variant: Option<&str>, extension: &str) -> Result
     })
 }
 
+/// What an export of the part says it is: the name [`export_path`] saves it under.
+pub fn export_title(path: &str, variant: Option<&str>, extension: &str) -> Result<parcad_occt::StepTitle, String> {
+    let file = export_path(path, variant, extension)?;
+    Ok(parcad_occt::StepTitle::of_file(&file.file_name().unwrap_or_default().to_string_lossy()))
+}
+
 /// The one authoritative file of a project: `part.js`, or the loose `.js`.
 ///
 /// Derived files beside it are disposable, so this is the only path worth
@@ -1724,6 +1730,9 @@ pub(crate) mod tests {
                 export_path("flange", None, "step").unwrap(),
                 root.join("flange.step"),
             );
+            let called = |variant, extension| export_title("Mounts/bracket", variant, extension).unwrap();
+            assert_eq!((called(None, "3mf").part, called(Some("M6"), "3mf").part), ("bracket".into(), "bracket-M6".into()));
+            assert_eq!(called(Some("M6"), "step").file, "bracket-M6.step", "its name, and no folder");
             assert!(
                 export_path("nothing-here", None, "stl").is_err(),
                 "an export must not invent a destination for a part that is not there",

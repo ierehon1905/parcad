@@ -1020,20 +1020,18 @@ export const fmt = (v: number) =>
 
 // -------------------------------------------------------------- exporting
 
-const EXPORTERS = { "3mf": backend.export3mf, stl: backend.exportStl, step: backend.exportStep };
-
 /**
  * Write one of the files, and report where it went: the geometry on screen,
  * called by the variant that was built as, whichever one was pressed since.
  */
-export async function runExport(format: keyof typeof EXPORTERS) {
+export async function runExport(format: backend.ExportFormat) {
   const graph = S.lastGraph.value;
   const of = S.lastVariant.value;
   if (!graph) return;
   S.setStatus(`exporting ${format.toUpperCase()}`, "busy");
   try {
     const project = S.openPath.value;
-    const name = await EXPORTERS[format](graph, project, of?.opens === false ? of.name : undefined);
+    const name = await backend.exportPart(format, graph, project, of?.opens === false ? of.name : undefined);
     // The whole path, not the file name. On the desktop it is where the file
     // actually is, and the file manager has just been opened on it; saying only
     // "exported part.stl" is what made the old export impossible to find.

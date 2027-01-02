@@ -127,7 +127,8 @@ fn refuse_surfaces(s: &parcad_occt::Success, format: &str) -> Result<(), String>
 /// A part as 3MF, measured as [`stl`] is: the same welded triangles as
 /// [`stl`], with each named body its own object so a slicer can place it
 /// apart, bodies in one `printedTogether` one object of several parts, each in
-/// its body's colour. A one-solid part is one object called `name`.
+/// its body's colour. `name` is what a one-solid part's object is called, and the
+/// object of a part whose only printed body is `part`.
 pub fn three_mf(
     doc: &Doc,
     s: &parcad_occt::Success,
@@ -141,10 +142,7 @@ pub fn three_mf(
     let (reports, fits) = body_reports(s);
     let bed = doc.brief.as_ref().and_then(|brief| brief.bed());
     let layout = print_layout::lay(print_layout::pieces(doc, s, &report, &reports, &fits), bed);
-    let mut objects = file_objects(doc, name, &tess, &bodies);
-    for object in &mut objects {
-        object.pose = layout.as_ref().and_then(|layout| layout.pose_of(object.parts[0].name));
-    }
+    let objects = file_objects(doc, name, &tess, &bodies, layout.as_ref());
     let bytes = parcad_core::threemf::write_3mf(&objects, description).map_err(|e| format!("writing 3MF: {e:#}"))?;
     let mut measured = ExportMeasured::of(&report, s, (reports, fits), Some(report.mesh.resolution_mm), reused);
     measured.laid = layout.and_then(|layout| layout.told()).unwrap_or_default();
@@ -153,12 +151,13 @@ pub fn three_mf(
 }
 
 /// The 3MF's objects: each body alone, or gathered under the object its
-/// `printedTogether` names, in the order the script returned them.
+/// `printedTogether` names, in the order the script returned them, stood as `layout` lays it.
 fn file_objects<'a>(
     doc: &'a Doc,
     name: &'a str,
     whole: &'a Tessellation,
     bodies: &'a [(String, Tessellation)],
+    layout: Option<&print_layout::PrintLayout>,
 ) -> Vec<parcad_core::threemf::Object<'a>> {
     use parcad_core::threemf::{Object, Part};
     let declared = doc.bodies().unwrap_or_default();
@@ -167,19 +166,24 @@ fn file_objects<'a>(
         let at = declared.iter().position(|b| b.name == body)?;
         materials.get(at).copied().flatten().and_then(|m| m.rgb())
     };
+    let pose_of = |body: &str| layout.and_then(|layout| layout.pose_of(body));
     if bodies.is_empty() {
-        return vec![Object { name, parts: vec![Part { name, mesh: whole, color: materials.first().copied().flatten().and_then(|m| m.rgb()) }], pose: None }];
+        let color = materials.first().copied().flatten().and_then(|m| m.rgb());
+        return vec![Object { name, parts: vec![Part { name, mesh: whole, color }], pose: pose_of(name) }];
     }
+    // `{ bodies: { part } }` is how the docs write a part of one body, and a slicer's list would say only "part".
+    let unnamed = matches!(bodies, [(only, _)] if only == "part");
     let mut objects: Vec<Object<'a>> = Vec::new();
     for (body, mesh) in bodies {
         let together = declared.iter().find(|b| b.name == *body).and_then(|b| b.printed_together.as_deref());
-        let part = Part { name: body.as_str(), mesh, color: color_of(body) };
+        let called = if unnamed { name } else { body.as_str() };
+        let part = Part { name: called, mesh, color: color_of(body) };
         match together {
             Some(object) => match objects.iter_mut().find(|o| o.name == object) {
                 Some(existing) => existing.parts.push(part),
-                None => objects.push(Object { name: object, parts: vec![part], pose: None }),
+                None => objects.push(Object { name: object, parts: vec![part], pose: pose_of(body) }),
             },
-            None => objects.push(Object { name: body.as_str(), parts: vec![part], pose: None }),
+            None => objects.push(Object { name: called, parts: vec![part], pose: pose_of(body) }),
         }
     }
     objects
@@ -1886,6 +1890,30 @@ mod tests {
         let named: Vec<&str> = measured.named_bodies.iter().map(|b| b.name.as_str()).collect();
         assert_eq!(named, ["near", "far"], "the file's report still says what the reference measured");
         assert!(measured.named_bodies[1].reference);
+    }
+
+    /// A slicer lists a file's objects by name: a body the docs had called `part`
+    /// says the part's own, and still lies on the bed as that body was laid.
+    #[test]
+    fn a_body_that_is_the_whole_part_is_called_what_the_part_is() {
+        let in_file = |bodies: serde_json::Value, built: &[&str]| -> Vec<(String, bool)> {
+            let doc = doc(serde_json::json!({ "units": "mm", "root": 1, "nodes": [
+                { "op": "cuboid", "size": { "x": 1, "y": 1, "z": 1 } },
+                { "op": "bodies", "bodies": bodies }
+            ] }));
+            let mesh = || Tessellation { vertices: Vec::new(), triangles: Vec::new(), resolution_mm: 0.0 };
+            let meshes: Vec<(String, Tessellation)> = built.iter().map(|name| (name.to_string(), mesh())).collect();
+            let layout = print_layout::lay(print_layout::tests::cubes(built), None);
+            let whole = mesh();
+            let objects = file_objects(&doc, "Wall hook", &whole, &meshes, layout.as_ref());
+            objects.iter().map(|o| { assert_eq!(o.name, o.parts[0].name); (o.name.to_string(), o.pose.is_some()) }).collect()
+        };
+        let body = |name: &str| serde_json::json!({ "name": name, "child": 0 });
+        let named = |names: &[&str]| names.iter().map(|name| (name.to_string(), true)).collect::<Vec<_>>();
+        assert_eq!(in_file(serde_json::json!([body("part")]), &["part"]), named(&["Wall hook"]));
+        assert_eq!(in_file(serde_json::json!([body("arm")]), &["arm"]), named(&["arm"]), "a name the script chose stands");
+        let two = serde_json::json!([body("part"), body("lid")]);
+        assert_eq!(in_file(two, &["part", "lid"]), named(&["part", "lid"]), "beside another body it tells them apart");
     }
 
     /// The reply's volume, area and centroid are the worker's B-rep figures

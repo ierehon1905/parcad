@@ -32,7 +32,7 @@ import type { Eye } from "./viewport-helpers";
 import type { ProjectList } from "./project-list";
 import { copyAsked, type SharedLink } from "./shared-link";
 import { route } from "./projects";
-import { savedName } from "./saved-name";
+import { exportTitle } from "./saved-name";
 
 /**
  * Is the Tauri bridge present, or are we a browser talking to the host?
@@ -899,32 +899,16 @@ export async function photograph(graph: unknown, view: { azimuthDeg: number; ele
   return filename;
 }
 
-export async function exportStl(graph: unknown, project: string | undefined, variant?: string): Promise<string> {
-  if (inTauri && project) {
-    return invoke<string>("export_stl", { graph, project, variant });
-  }
-  const name = `${savedName(project, variant)}.stl`;
-  save(await download("export/stl", { graph }), name);
-  return name;
-}
+export type ExportFormat = "3mf" | "stl" | "step";
 
-export async function export3mf(graph: unknown, project: string | undefined, variant?: string): Promise<string> {
+/** Writes the part on screen to a file: beside the part on the desktop, a download in a browser. */
+export async function exportPart(format: ExportFormat, graph: unknown, project: string | undefined, variant?: string): Promise<string> {
   if (inTauri && project) {
-    return invoke<string>("export_3mf", { graph, project, variant });
+    return invoke<string>(`export_${format}`, { graph, project, variant });
   }
-  const name = `${savedName(project, variant)}.3mf`;
-  save(await download("export/3mf", { graph }), name);
-  return name;
-}
-
-export async function exportStep(graph: unknown, project: string | undefined, variant?: string): Promise<string> {
-  if (inTauri && project) {
-    return invoke<string>("export_step", { graph, project, variant });
-  }
-  const part = savedName(project, variant);
-  const name = `${part}.step`;
-  save(await download("export/step", { graph, title: { part, file: name } }), name);
-  return name;
+  const title = exportTitle(project, variant, format);
+  save(await download(`export/${format}`, { graph, title }), title.file);
+  return title.file;
 }
 
 /**

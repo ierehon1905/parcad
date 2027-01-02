@@ -592,8 +592,13 @@ fn offered_knob_mm(face_mm: f64) -> Option<f64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A cube under each name, printed on its side, so that the bed turns every one.
+    pub(crate) fn cubes(names: &[&str]) -> Vec<Piece> {
+        names.iter().map(|name| piece(name, V3::new(1.0, 0.0, 0.0), [-5.0; 3], [5.0; 3])).collect()
+    }
 
     fn piece(name: &str, up: V3, min: [f64; 3], max: [f64; 3]) -> Piece {
         Piece::standing(name.into(), vec![name.into()], up, &corners(min, max))

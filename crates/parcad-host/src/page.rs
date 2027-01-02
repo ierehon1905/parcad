@@ -752,7 +752,7 @@ fn route(method: &str, path: &str, body: Value) -> Reply {
             let doc = service::parse_graph(request.graph)?;
             let export = match rest {
                 "stl" => service::export_stl(&doc, None),
-                "3mf" => service::export_3mf(&doc, None, "part", None),
+                "3mf" => service::export_3mf(&doc, None, &request.title.part, None),
                 "step" => service::export_step(&doc, None, &request.title),
                 other => {
                     return Err(format!(
@@ -1271,6 +1271,26 @@ mod tests {
                 "a binary STL with triangles"
             );
             assert!(events().contains(&Event::Download { path }));
+        })
+    }
+
+    /// Every format went out under the part's name but 3MF, which a slicer listed as "part".
+    #[test]
+    fn a_3mf_from_the_window_is_called_what_the_part_is() {
+        in_tab(|_| {
+            let export = |title: Value| {
+                call(Input::Route {
+                    method: "POST".into(),
+                    path: "export/3mf".into(),
+                    body: json!({ "graph": graph(17), "title": title }),
+                })
+            };
+            let title = json!({ "part": "Wall hook v1.2", "file": "Wall hook v1.2.3mf" });
+            let Reply::Bytes { bytes, .. } = through_kernel(export(title), |_| cube(17.0)) else { panic!("a file") };
+            let doc = service::parse_graph(graph(17)).unwrap();
+            let named = |name: &str| service::export_3mf(&doc, None, name, None).unwrap().bytes;
+            assert!(bytes == named("Wall hook v1.2"), "the object carries the part's name");
+            assert!(bytes != named("part"), "and the two files do differ by it");
         })
     }
 

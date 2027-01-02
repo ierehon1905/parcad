@@ -3451,6 +3451,12 @@ still `part.<format>`; the tool's schema says so beside `filename`.
 `a_link_handed_out_earlier_still_fetches_its_own_part` (`http.rs`) holds the
 link, `an_unnamed_export_is_called_after_its_project_and_its_body` the name.
 
+The name inside the file is the same one: a slicer lists the 3MF's object by it.
+Until 2027-01-02 a browser's 3MF said `part` whatever the part was called, since
+only the STEP request carried a title. Every export request carries one now, and
+a part whose only printed body is `part`, as the docs write it, takes it too
+(`a_window_and_an_agent_call_a_part_the_same_in_a_3mf`, `http.rs`).
+
 ### Every app was signed out 30 days after its sign-in, used or not *(fixed 2027-01-01)*
 
 `workers-oauth-provider`'s `refreshTokenTTL` counts from the sign-in, and a
