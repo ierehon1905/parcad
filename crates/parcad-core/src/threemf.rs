@@ -45,6 +45,9 @@ pub struct Part<'a> {
 /// object by its group, so each colour is a group of its own.
 const MATERIALS: &str = "http://schemas.microsoft.com/3dmanufacturing/material/2015/02";
 
+/// The line every file carries in its `Description`, as a STEP file does in its header.
+const MADE_WITH: &str = "Made with ParCAD, parcad.dev";
+
 /// Write objects as one 3MF package, one build item each.
 ///
 /// Vertices keep the part's own coordinates, and an object's `pose` is its
@@ -54,9 +57,9 @@ const MATERIALS: &str = "http://schemas.microsoft.com/3dmanufacturing/material/2
 /// `m:colorgroup` of its own, in order of first use, since Bambu Studio
 /// numbers filaments in that order. Every triangle must use three distinct vertices
 /// — the spec rejects anything else, which [`Tessellation::weld`] already
-/// guarantees. `description` becomes the model's `Description`, one of the
-/// metadata names the core specification defines, which a slicer may show.
-pub fn write_3mf(objects: &[Object], description: Option<&str>) -> Result<Vec<u8>> {
+/// guarantees. `note` opens the model's `Description`, one of the metadata
+/// names the core specification defines, which a slicer may show.
+pub fn write_3mf(objects: &[Object], note: Option<&str>) -> Result<Vec<u8>> {
     if objects.is_empty() {
         bail!("a 3MF needs at least one object, and the part has no bodies");
     }
@@ -77,9 +80,8 @@ pub fn write_3mf(objects: &[Object], description: Option<&str>) -> Result<Vec<u8
         write!(model, " xmlns:m=\"{MATERIALS}\"")?;
     }
     model.push_str(">\n<metadata name=\"Application\">ParCAD</metadata>\n");
-    if let Some(description) = description {
-        writeln!(model, "<metadata name=\"Description\">{}</metadata>", escape(description))?;
-    }
+    let note = note.map(|note| format!("{}\n", escape(note))).unwrap_or_default();
+    writeln!(model, "<metadata name=\"Description\">{note}{MADE_WITH}</metadata>")?;
     model.push_str("<resources>\n");
     for (i, [r, g, b]) in colors.iter().enumerate() {
         writeln!(model, "<m:colorgroup id=\"{}\"><m:color color=\"#{r:02X}{g:02X}{b:02X}\"/></m:colorgroup>", i + 1)?;
@@ -340,7 +342,7 @@ mod tests {
         let a = cube(3.0, 0.0);
         assert_eq!(write_3mf(&[alone("a", &a)], None).unwrap(), write_3mf(&[alone("a", &a)], None).unwrap());
         let described = write_3mf(&[alone("a", &a)], Some("written over <checks> & a reason")).unwrap();
-        assert_ne!(described, write_3mf(&[alone("a", &a)], None).unwrap(), "the description is in the package");
+        assert_ne!(described, write_3mf(&[alone("a", &a)], None).unwrap(), "the note is in the package");
     }
 
     /// A keychain's base and its stripe print as one object, a lid as another;
@@ -429,7 +431,7 @@ mod tests {
         let bytes = write_3mf(&[alone("Крышка 蓋 🙂\tM3\n\u{7}\u{ffff}", &a)], Some("bell \u{7}")).unwrap();
         let model = String::from_utf8(unzip(&bytes)[2].1.clone()).unwrap();
         assert!(model.contains("name=\"Крышка 蓋 🙂\tM3\n\u{fffd}\u{fffd}\""), "{model}");
-        assert!(model.contains("<metadata name=\"Description\">bell \u{fffd}</metadata>"), "{model}");
+        assert!(model.contains("<metadata name=\"Description\">bell \u{fffd}\nMade with ParCAD, parcad.dev</metadata>"), "{model}");
         assert!(model.contains(" xml:lang=\"und\""), "no one said which language the names are in");
     }
 
@@ -438,6 +440,7 @@ mod tests {
         let a = cube(3.0, 0.0);
         let model = String::from_utf8(unzip(&write_3mf(&[alone("a", &a)], None).unwrap())[2].1.clone()).unwrap();
         assert!(!model.contains("xmlns:m=") && !model.contains("colorgroup"));
+        assert!(model.contains("<metadata name=\"Description\">Made with ParCAD, parcad.dev</metadata>"), "{model}");
     }
 
     #[test]
