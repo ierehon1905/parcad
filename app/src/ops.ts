@@ -343,7 +343,7 @@ export const OP_GROUPS: OpGroup[] = [
     label: "Hole",
     icon: "hole",
     blurb:
-      "Fastener sizes come from METRIC_FASTENERS. A drill diameter should never be a literal in a part.",
+      "Name the screw, \"M5\" or \"1/4-20\". A drill diameter should never be a literal in a part.",
     ops: [
       {
         name: "holeFor",
@@ -381,7 +381,7 @@ export const OP_GROUPS: OpGroup[] = [
         icon: "countersink",
         signature: "countersink(head, includedAngle)",
         detail:
-          "The frustum a countersink drill leaves, positioned with its wide end at z = 0. 90° is ISO metric; pass 82 for imperial.",
+          "The frustum a countersink drill leaves, positioned with its wide end at z = 0. A named screw brings its angle: 90° metric, 82° inch.",
         snippet: 'countersink("M5")',
       },
       {

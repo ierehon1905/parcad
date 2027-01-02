@@ -4,13 +4,17 @@ import { asset } from "../content";
 import { cn } from "./frame";
 
 type Geometry = BufferGeometry<NormalBufferAttributes>;
-type Viewer = { show(src: string): Promise<void>; pause(paused: boolean): void; dispose(): void };
+type Viewer = { show(src: string): Promise<void>; pause(paused: boolean): void; turn(turning: boolean): void; orbit(around: number, over: number): void; dispose(): void };
+
+/** How far one press of an arrow key turns the camera, around the upright axis and up over the part: the way a drag in that direction does. */
+const STEP = Math.PI / 12;
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [STEP, 0], ArrowRight: [-STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP] };
 
 /**
  * A kernel-exported STL on a turntable. three.js is imported on mount, so the
  * page paints (and prerenders) without it.
  */
-export function PartViewer({ src, paused = false, className }: { src: string; paused?: boolean; className?: string }) {
+export function PartViewer({ src, label, paused = false, turning, className }: { src: string; label: string; paused?: boolean; turning: boolean; className?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Promise<Viewer> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,9 +35,30 @@ export function PartViewer({ src, paused = false, className }: { src: string; pa
     viewer.current?.then((v) => v.pause(paused));
   }, [paused]);
 
+  useEffect(() => {
+    viewer.current?.then((v) => v.turn(turning));
+  }, [turning]);
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const by = ARROWS[e.key];
+    if (!by || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    viewer.current?.then((v) => v.orbit(...by));
+  };
+
   return (
-    <div ref={host} className={cn("absolute inset-0 overflow-hidden cursor-grab touch-pan-y active:cursor-grabbing", className)}>
+    <div
+      ref={host}
+      role="application"
+      aria-label={label}
+      tabIndex={paused ? -1 : 0}
+      onKeyDown={onKeyDown}
+      // A drag does not take the focus, so after one the arrow keys still scroll the page.
+      onMouseDown={(e) => e.preventDefault()}
+      className={cn("absolute inset-0 overflow-hidden cursor-grab touch-pan-y active:cursor-grabbing focus-visible:-outline-offset-2", className)}
+    >
       <span
+        aria-hidden={!loading}
         className={cn(
           "pointer-events-none absolute inset-0 grid place-items-center font-mono text-[11px] tracking-wider text-ink-faint uppercase transition-opacity",
           loading ? "opacity-100" : "opacity-0",
@@ -55,7 +80,8 @@ async function createViewer(el: HTMLDivElement): Promise<Viewer> {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   el.appendChild(renderer.domElement);
-  Object.assign(renderer.domElement.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
+  // Not positioned: it would be drawn over the box's focus ring.
+  Object.assign(renderer.domElement.style, { display: "block", width: "100%", height: "100%" });
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 5000);
@@ -70,7 +96,6 @@ async function createViewer(el: HTMLDivElement): Promise<Viewer> {
   controls.enableZoom = false;
   controls.enablePan = false;
   controls.enableDamping = true;
-  controls.autoRotate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   controls.autoRotateSpeed = 0.9;
 
   const stage = new THREE.Group();
@@ -177,6 +202,15 @@ async function createViewer(el: HTMLDivElement): Promise<Viewer> {
     show,
     pause(p) {
       paused = p;
+    },
+    turn(t) {
+      controls.autoRotate = t;
+    },
+    orbit(around, over) {
+      const at = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+      at.theta += around;
+      at.phi = THREE.MathUtils.clamp(at.phi - over, 0.05, Math.PI - 0.05);
+      camera.position.setFromSpherical(at).add(controls.target);
     },
     dispose() {
       renderer.setAnimationLoop(null);

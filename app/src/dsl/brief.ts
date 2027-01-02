@@ -1,6 +1,6 @@
 import { isObject, list, normalize, spelled, unknownKeys } from "../selectors";
 import { runState } from "./state";
-import { checkHolesSizedBy, fastener, forgetHoles, holeCalibrationOf, nearestMicron, readHoleName, sizeName, standardHole, threadDiameter, type HoleFitEntry, type HoleKind } from "./holes";
+import { checkHolesSizedBy, fastener, forgetHoles, holeCalibrationOf, nearestMicron, readHoleName, standardHole, type HoleFitEntry, type HoleKind } from "./holes";
 import { messageOf } from "./imports";
 import { describeArgument } from "./selections";
 
@@ -164,26 +164,26 @@ function checkHoleFits(fits: unknown): void {
 
 /** Why a drawn diameter cannot work for a kind of hole, or undefined when it can. */
 function holeFitCannotWork(thread: string, kind: HoleKind, d: number): string | undefined {
-  const size = sizeName(thread);
-  const screw = threadDiameter(thread);
   const entry = fastener(thread);
+  const screw = nearestMicron(entry.diameter);
+  const { nominal, standard } = standardHole(thread, kind);
   switch (kind) {
     case "close":
     case "normal":
     case "free":
-      return d <= screw ? `an ${size} screw is Ø${screw}, so it would not pass; a clearance is wider than the screw, ${standardHole(thread, kind).nominal} by ISO 273` : undefined;
+      return d <= screw ? `the ${entry.size} screw is Ø${screw}, so it would not pass; a clearance is wider than the screw, ${nominal} by ${standard}` : undefined;
     case "tap":
     case "self-tap": {
       const least = nearestMicron(SELF_TAP_LEAST_OF_D * screw);
       const widest = nearestMicron(screw + MOST_SHRINK_MM);
-      if (d > widest) return `over ${widest}, the Ø${screw} screw plus the most any printer was measured to take off a hole, so its thread would not bite; a pilot is narrower, ${standardHole(thread, kind).nominal} by ${standardHole(thread, kind).standard}`;
+      if (d > widest) return `over ${widest}, the Ø${screw} screw plus the most any printer was measured to take off a hole, so its thread would not bite; a pilot is narrower, ${nominal} by ${standard}`;
       if (d < least) return `under ${least}, 0.7 × d, the narrowest pilot EJOT's table gives any plastic (PE-LD and PP); the screw may split the plastic`;
       return undefined;
     }
     case "counterbore":
-      return d <= entry.head ? `an ${size} socket head is Ø${entry.head} (ISO 4762), so it would not go in` : undefined;
+      return d <= entry.head ? `the ${entry.size} socket head is Ø${entry.head}, so it would not go in` : undefined;
     case "countersink":
-      return d <= screw ? `an ${size} screw is Ø${screw}, so the countersink would be narrower than its shank` : undefined;
+      return d <= screw ? `the ${entry.size} screw is Ø${screw}, so the countersink would be narrower than its shank` : undefined;
   }
 }
 

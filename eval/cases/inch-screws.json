@@ -1,0 +1,84 @@
+{
+  "name": "inch-screws",
+  "script": "eval/scripts/inch-screws.js",
+  "why": "Inch screws named to the hole helpers, each written the way people do: 1/4\"-20 UNC through with its counterbore, #8 through with its countersink at four corners, 10-32 tapped and blind. Every hole is read off the built part: 7.14 and 4.96 (ASME B18.2.8 normal), 11.11 and 9.12 (B18.3), 4.04 (the #21 drill). The volume holds the countersink's angle, which no diameter does: cut at 82° a corner is pi x 2.3928/3 x (4.56² + 4.56 x 2.48 + 2.48²) + pi x 2.48² x 9.6072 = 281.481 mm³; less the camera screw's 841.812 and the tap's 102.552, 36000 - 4 x 281.481 - 841.812 - 102.552 = 33929.710 mm³ in closed form. At the metric 90° it would be 25.94 mm³ more.",
+  "brep": {
+    "size": [
+      60.0,
+      50.0,
+      12.0
+    ],
+    "volume_mm3": 33929.71,
+    "area_mm2": 9550.531,
+    "triangles": 3248,
+    "bodies": 1,
+    "voids": 0,
+    "stands_on_mm2": 2826.085,
+    "stands_on_patches": 1,
+    "watertight": true,
+    "faces": 19,
+    "edges": 82,
+    "curves": 30,
+    "tangent_curves": 0,
+    "holes": [
+      {
+        "hole": "1/4 counterbore",
+        "count": 1,
+        "measured_mm": 11.11,
+        "drawn_mm": 11.11,
+        "nominal_mm": 11.11,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "1/4 normal",
+        "count": 1,
+        "measured_mm": 7.14,
+        "drawn_mm": 7.14,
+        "nominal_mm": 7.14,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "#8 normal",
+        "count": 4,
+        "measured_mm": 4.96,
+        "drawn_mm": 4.96,
+        "nominal_mm": 4.96,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "#8 countersink",
+        "count": 4,
+        "measured_mm": 9.12,
+        "drawn_mm": 9.12,
+        "nominal_mm": 9.12,
+        "from": "uncalibrated"
+      },
+      {
+        "hole": "#10-32 tap",
+        "count": 1,
+        "measured_mm": 4.04,
+        "drawn_mm": 4.04,
+        "nominal_mm": 4.04,
+        "from": "uncalibrated"
+      }
+    ],
+    "overhang": {
+      "part": {
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "unsupported_mm2": 56.864,
+        "bed_mm2": 2826.085,
+        "faces": 1,
+        "bridges": 1,
+        "hanging_mm2": 33.374,
+        "split_mm2": 0.0,
+        "split_pieces": 2,
+        "split_joint_mm2": 2813.308,
+        "support_mm3": 361.341
+      }
+    }
+  }
+}

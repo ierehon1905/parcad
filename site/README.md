@@ -25,7 +25,23 @@ bun install --frozen-lockfile
 bun run dev          # http://localhost:5173
 bun run build        # build/client, static
 bun run typecheck
+bun run test         # the text colours against their backgrounds; the build runs it too
 ```
+
+## Readable and usable by everyone
+
+The page is held to the numbers of WCAG 2.2 level AA. Say so nowhere on the page:
+no one has gone through it with a real screen reader.
+
+- A text colour has a contrast of at least 4.5 on each background in `app/app.css`,
+  the lightest included. `test/contrast.test.ts` holds that, and the three levels
+  of text apart. Never thin a text colour with an opacity: `text-ink-faint/60` is
+  a fourth, unmeasured grey.
+- What moves by itself has a `PauseButton`, and with reduced motion it waits.
+- What a mouse does, the keyboard does: the arrow keys change the tab and turn the part.
+- A box that scrolls by itself is a `SideScroll`.
+- `scroll-padding-top` in `app/app.css` is what keeps a section, or a link reached
+  by Tab, out from under the fixed header.
 
 ## For models
 

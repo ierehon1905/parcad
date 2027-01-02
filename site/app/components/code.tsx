@@ -1,4 +1,4 @@
-import { cn } from "./frame";
+import { SideScroll, cn } from "./frame";
 
 const TOKEN =
   /(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(\b\d+(?:\.\d+)?\b)|\b(const|let|return|true|false|null|new)\b|(\.?[A-Za-z_$][\w$]*)(?=\s*\()|([A-Za-z_$][\w$]*)|(\s+)|([^\w\s])/g;
@@ -18,14 +18,16 @@ function tokens(src: string, lang: "js" | "json") {
   return out;
 }
 
-export function Code({ source, lang, className }: { source: string; lang: "js" | "json"; className?: string }) {
+export function Code({ source, lang, label, className }: { source: string; lang: "js" | "json"; label: string; className?: string }) {
   const lines = source.split("\n");
   return (
-    <pre className={cn("overflow-x-auto font-mono text-[12px] leading-[1.7] md:text-[12.5px]", className)}>
+    <SideScroll as="pre" label={label} className={cn("font-mono text-[12px] leading-[1.7] md:text-[12.5px]", className)}>
       <code className="grid">
         {lines.map((line, i) => (
           <span key={i} className="grid grid-cols-[2.25rem_1fr]">
-            <span className="pr-3 text-right text-ink-faint/60 select-none">{i + 1}</span>
+            <span aria-hidden className="pr-3 text-right text-ink-faint select-none">
+              {i + 1}
+            </span>
             <span className="whitespace-pre">
               {tokens(line, lang).map((t, j) => (
                 <span key={j} className={t.cls}>
@@ -37,6 +39,6 @@ export function Code({ source, lang, className }: { source: string; lang: "js" |
           </span>
         ))}
       </code>
-    </pre>
+    </SideScroll>
   );
 }
