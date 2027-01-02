@@ -390,7 +390,7 @@ const GRAPH_FEATURES: (Requirement & { uses: (node: GraphNode) => boolean; doc?:
     what: "selector-based piece selection (.piece({ at, in, size, nearest }))",
     uses: (n) => n.op === "select_body",
   },
-  { feature: "outset-sections", after: "0.0.108", what: "outset sections (outset(outline, d))", uses: (n) => entryHas(n, "outset") },
+  { feature: "outset-sections", after: "0.0.109", what: "outset sections (outset(outline, d))", uses: (n) => entryHas(n, "outset") },
 ];
 
 const SURFACE_OPS = [
