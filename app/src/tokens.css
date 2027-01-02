@@ -51,6 +51,9 @@
   /* The frosted panels that float over the viewport. Used with an opacity
      modifier — `bg-glass/86` — so one colour covers every one of them. */
   --color-glass: #0a0b0d;
+  /* A button or a track on that glass, and its edge: lighter than the glass it stands on. */
+  --color-pane-on-glass: rgb(255 255 255 / 0.1);
+  --color-line-on-glass: rgb(255 255 255 / 0.18);
   /* The two backdrops: a well behind a thumbnail, and the error pane. */
   --color-well: #050607;
   --color-bad-bg: #1e1416;

@@ -23,6 +23,37 @@ export function boxCorners(box: THREE.Box3): THREE.Vector3[] {
   return corners;
 }
 
+/** Room left around a part a preset frames, for the controls that sit on the view. */
+const FIT_MARGIN = 1.18;
+
+/**
+ * Where the camera stands to fill the view with `box` seen from `from`: the
+ * nearest distance at which every corner is inside the view, rather than a
+ * sphere around the box, which leaves a flat part small seen square-on.
+ * `covered` is the share of the view's height something lies over at the foot:
+ * the box is framed above it.
+ */
+export function fitting(camera: THREE.PerspectiveCamera, box: THREE.Box3, from: THREE.Vector3, covered = 0): { position: THREE.Vector3; target: THREE.Vector3 } {
+  const target = box.getCenter(new THREE.Vector3());
+  const across = new THREE.Vector3().crossVectors(camera.up, from);
+  if (across.lengthSq() < 1e-9) across.set(1, 0, 0);
+  across.normalize();
+  const up = new THREE.Vector3().crossVectors(from, across);
+  const whole = Math.tan((camera.fov * Math.PI) / 360);
+  const under = Math.min(0.5, covered);
+  const halfHigh = (whole * (1 - under)) / FIT_MARGIN;
+  const halfWide = (whole * camera.aspect) / FIT_MARGIN;
+  let distance = 1e-3;
+  for (const corner of boxCorners(box)) {
+    corner.sub(target);
+    const off = Math.max(Math.abs(corner.dot(across)) / halfWide, Math.abs(corner.dot(up)) / halfHigh);
+    distance = Math.max(distance, corner.dot(from) + off);
+  }
+  // Up by half of what is covered, so the part stands in the middle of what is not.
+  target.addScaledVector(up, -under * whole * distance);
+  return { position: target.clone().addScaledVector(from, distance), target };
+}
+
 /** Round to 1, 2 or 5 times a power of ten. */
 export function niceStep(v: number): number {
   if (!(v > 0) || !Number.isFinite(v)) return 1;

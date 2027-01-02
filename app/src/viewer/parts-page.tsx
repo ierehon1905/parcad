@@ -46,8 +46,6 @@ const listing = computed(() => listingOf(tree.value ?? []));
 const query = signal("");
 /** The folder shown; undefined on the front page. */
 const folder = signal<string | undefined>(undefined);
-/** Pixels the chat's own message field covers at the bottom of the page. */
-const covered = signal(0);
 let chat: Chat;
 
 export function mountParts(root: HTMLElement, around: Chat) {
@@ -63,10 +61,6 @@ export function showListing(entries: ProjectEntry[], notSignedIn = false) {
 }
 
 export const hasListing = () => tree.peek() !== undefined;
-
-export function coverBottom(pixels: number) {
-  covered.value = pixels;
-}
 
 function PartsPage() {
   const scroller = useRef<HTMLDivElement>(null);
@@ -101,7 +95,7 @@ function PartsPage() {
           <Resize />
         </div>
       </header>
-      <div class="mx-auto flex w-full max-w-[64rem] flex-col gap-6 px-4 pt-1" style={{ paddingBottom: `${covered.value + 24}px` }}>
+      <div class="mx-auto flex w-full max-w-[64rem] flex-col gap-6 px-4 pt-1 pb-[calc(var(--covered-bottom,0px)+24px)]">
         {opened && !matches && (
           <div class="-mb-3 flex flex-col items-start gap-1">
             <WayBack to={out === undefined ? words.value.myParts : out === EXAMPLES ? words.value.examples : leafOf(out)} onClick={() => go(out)} />

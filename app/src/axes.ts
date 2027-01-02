@@ -41,7 +41,7 @@ export class AxisTriad {
     this.svg.setAttribute("width", String(SIZE));
     this.svg.setAttribute("height", String(SIZE));
     this.svg.setAttribute("aria-hidden", "true");
-    Object.assign(this.svg.style, { position: "absolute", right: "8px", bottom: "8px", pointerEvents: "none" });
+    Object.assign(this.svg.style, { position: "absolute", right: "8px", bottom: "calc(var(--floor, 0px) + 8px)", pointerEvents: "none" });
     // A dark halo under the arms and letters, in place of a plate behind them: it reads on the
     // window's light backdrop and vanishes on the chat viewer's dark one (Birman, information
     // garbage). Opaque strokes in one group made translucent as a whole, so where two halos

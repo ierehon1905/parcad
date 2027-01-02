@@ -9,7 +9,7 @@
  */
 
 import { batch, computed, effect, signal, useSignal } from "@preact/signals";
-import { render } from "preact";
+import { render, type ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 
 import { treeOf, type Grouped, type GroupNode, type TreeRow } from "../body-tree";
@@ -22,7 +22,7 @@ import { IconButton } from "../ui/components/IconButton";
 import { Popup } from "../ui/components/Popup";
 import { SEGMENT_TROUGH, Toggle } from "../ui/components/Toggle";
 import { ViewBar } from "../ui/components/ViewBar";
-import { MovementRows } from "../ui/movement-rows";
+import { MovementList, MovementRows } from "../ui/movement-rows";
 import { TooltipLayer, tip } from "../ui/tooltip";
 import { PhotoWait } from "../ui/timed-wait";
 import { PhotoDress, type DressOffer, type DressSignals } from "../ui/photo-dress";
@@ -168,6 +168,7 @@ let shownAs = "";
 /** A part to show: every body shown, every mechanism at its drawn pose; `again`, the same part after a save, keeps how it was being looked at. */
 export function showPart(name: string, partBodies: ShownBody[], partMechanisms: Mechanism[], printLayout: PrintLayout | undefined, bounds: Bounds, again = false) {
   const left = again ? undefined : leftAs(name);
+  if (!again) viewPicked = false;
   shownAs = name;
   partBounds.value = bounds;
   layout.value = printLayout;
@@ -208,6 +209,8 @@ export function hidePart() {
 /** To the list of parts, at every size of the view: a button that comes and goes with the size is looked for where it was last seen. */
 export const toList = signal<(() => void) | undefined>(undefined);
 
+/** Whether the page fills its frame: the part then runs to every edge, and what stood under it floats over it. */
+export const filled = signal(false);
 let containerHeightFixed = false;
 let framed: Viewport | undefined;
 /** Update the display-mode controls, and whether the page fills its frame, from the host's reported context. */
@@ -224,8 +227,8 @@ export function setDisplayMode(
   const fill = String(displayMode.value === "fullscreen" || containerHeightFixed);
   if (document.body.dataset.fill === fill) return;
   document.body.dataset.fill = fill;
-  reframeUntil = performance.now() + REFRAME_WINDOW_MS;
-  frameResized();
+  filled.value = fill === "true";
+  reframeSoon();
 }
 
 // A host animates its frame open after a change of mode: the part is framed again once the size settles, or it is cropped.
@@ -233,6 +236,11 @@ const REFRAME_WINDOW_MS = 1500;
 const SETTLED_MS = 150;
 let reframeUntil = 0;
 let reframe: ReturnType<typeof setTimeout> | undefined;
+/** The room for the part has changed: frame it again once that settles. */
+export function reframeSoon() {
+  reframeUntil = performance.now() + REFRAME_WINDOW_MS;
+  frameResized();
+}
 /** Frame the part again when the frame stops changing size, for a while after a change of mode. */
 export function frameResized() {
   if (performance.now() > reframeUntil) return;
@@ -262,7 +270,8 @@ function OnView({
     displayMode.value === "fullscreen" ? words.value.backToChat : displayMode.value === "pip" ? words.value.restore : words.value.expand;
   return (
     <>
-      <div class="pointer-events-none absolute inset-2 flex items-start gap-2">
+      {/* Ends above what floats over the foot of a filled frame, or the last row of a long list would lie under it. */}
+      <div class="pointer-events-none absolute inset-x-2 top-2 bottom-[calc(var(--floor,0px)+8px)] flex items-start gap-2">
         <ViewBar
           layout="h-full flex-1"
           shown={
@@ -274,6 +283,7 @@ function OnView({
               </div>
               <PhotoTools />
               <FloatingBodies />
+              <FloatingMovements />
             </>
           }
           tools={
@@ -312,10 +322,14 @@ function ToList() {
   );
 }
 
+/** Whether Model, Print or Photo was pressed since the part was opened. */
+export let viewPicked = false;
+
 function show(name: View, viewport: Viewport) {
   // Pressed again where there is none, Photo is taken again.
   if (name === "photo" && name === view.value && photoSays.value) partDrawn.value += 1;
   if (name === view.value) return;
+  viewPicked = true;
   const stood = printing.value;
   movements.stop();
   if (name !== "model") section.axis.value = "";
@@ -434,11 +448,28 @@ function MenuRow({ icon, label, on, ...rest }: { icon: IconName; label: string; 
 function FloatingBodies() {
   if (!wide.value || bodies.value.length < 2 || printing.value) return null;
   return (
-    <Glass variant="hud" layout="pointer-events-auto flex min-h-0 w-40 flex-col py-1.5 px-1">
-      <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">{words.value.bodies}</h3>
-      <div class="min-h-0 overflow-y-auto">
-        <BodyRows rows={treeOf(bodies.value)} layout="column" />
-      </div>
+    <SideList title={words.value.bodies} layout="min-h-24">
+      <BodyRows rows={treeOf(bodies.value)} layout="column" />
+    </SideList>
+  );
+}
+
+/** What moves, under the bodies it moves; in a narrow frame it is at the foot of the part (`Panel`). */
+function FloatingMovements() {
+  if (!wide.value || view.value !== "model" || movements.all.value.length === 0) return null;
+  return (
+    <SideList title={words.value.movement} layout="min-h-20">
+      <MovementList movements={movements} />
+    </SideList>
+  );
+}
+
+/** A named list down the side of the part, which scrolls in itself where the side is too short for it. */
+function SideList({ title, layout, children }: { title: string; layout: string; children: ComponentChildren }) {
+  return (
+    <Glass variant="hud" layout={`pointer-events-auto flex w-44 flex-col py-1.5 px-1 ${layout}`}>
+      <h3 class="m-0 px-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-ink-dim">{title}</h3>
+      <div class="min-h-0 overflow-y-auto">{children}</div>
     </Glass>
   );
 }
@@ -479,6 +510,7 @@ function Marks() {
   if (!partShown.value || view.value === "photo") return null;
   const count = markCount.value;
   if (count === 0) {
+    if (filled.value) return null;
     return <span class="truncate text-ink-dim">{howToMark()}</span>;
   }
   const what = wide.value ? words.value.spotsMarked(count) : words.value.marked(count);
@@ -507,9 +539,35 @@ function Panel() {
   // On the bed every printed piece shows, and nothing moves.
   // A small card shows the photo; what it is taken in is picked where the card expands to.
   const dressing = view.value === "photo" && !wide.value && !small.value ? dresses.value : undefined;
-  const moving = view.value === "model" && movements.all.value.length > 0;
-  if (printing.value || (!many && !moving && !dressing)) return null;
+  const moving = view.value === "model" && !wide.value && movements.all.value.length > 0;
+  if (!partShown.value || printing.value || (!many && !moving && !dressing)) return null;
   const rows = treeOf(bodies.value);
+  if (filled.value) {
+    // Each floats by itself, in the row `#floor` lays them in: the slider on a line of its own.
+    return (
+      <>
+        {dressing && (
+          <Glass variant="hud" layout="pointer-events-auto order-1 flex max-w-full flex-col gap-1 p-1 text-ink-dim text-tiny">
+            <PhotoDress dress={dress} offer={dressing} />
+          </Glass>
+        )}
+        {many && (
+          <Glass variant="hud" layout="pointer-events-auto order-1 ml-auto">
+            <FoldedBodies rows={rows} />
+          </Glass>
+        )}
+        {moving && (
+          <div class="order-3 flex w-full justify-center">
+            <div class="pointer-events-auto w-[26rem] max-w-full">
+              <Glass variant="controls" layout="px-2">
+                <MovementRows movements={movements} />
+              </Glass>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
   return (
     <div class="flex flex-col gap-1 border-t border-line bg-panel px-2 py-1.5">
       {dressing && (
@@ -544,7 +602,7 @@ function FoldedBodies({ rows }: { rows: TreeRow<ShownBody>[] }) {
   const shown = all - hidden.value.size;
   return (
     <div ref={host} class="relative">
-      <button type="button" aria-expanded={open.value} class={`${CHIP} ${CHIP_COLOURS.shown} h-8`} onClick={() => (open.value = !open.value)}>
+      <button type="button" aria-expanded={open.value} class={`${CHIP} ${CHIP_COLOURS.shown} ${filled.value ? "h-7" : "h-8"}`} onClick={() => (open.value = !open.value)}>
         <Icon name="eye" class="size-3.5 shrink-0" />
         <span>{shown < all ? words.value.someBodies(shown, all) : words.value.allBodies(all)}</span>
         <Icon name="chevron" class="size-3.5 shrink-0 text-ink-dim" />

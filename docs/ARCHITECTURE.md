@@ -1415,12 +1415,21 @@ The page is the window, in a smaller frame: the window's scene (`WORKBENCH`),
 its Model and Print switch, and its section control, which is one component for
 both (`ui/view-tools-panel.tsx`), so the two cannot drift. Bodies float on glass
 over the part where the frame is 40rem wide, as a CAD program's browser does,
-and sit in a row under it below that. A card of 26rem or less that the chat can
-expand is for looking: the views, the pencil and the section wait in a menu
-(`MoreMenu` in `viewer/controls.tsx`) until one is taken. Expanded, or in a chat with no full
-screen, every control is out. The strips around the part wear the
-chat's own colours from `hostContext.styles` (`wearHostColours` in `main.ts`);
-the scene and the glass over it keep ours, or a light chat would put dark text
+with what moves in a list of its own under them, a slider each. Below that width
+both sit in a row under the part, one slider with a list to pick it from. A card
+of 26rem or less that the chat can expand is for looking: the views, the pencil
+and the section wait in a menu (`MoreMenu` in `viewer/controls.tsx`) until one is
+taken. Expanded, or in a chat with no full screen, every control is out.
+
+A page that fills its frame (`data-fill`) has no strips: the part runs to every
+edge, and what stood under it floats over its foot (`#floor` in `viewer.html`).
+ChatGPT lays its own message field over the foot of an expanded page and names it
+in `openai/occludingRects`. `measureFloor` in `main.ts` lifts `#floor` above that
+field, puts the size in the corner beside it where there is room, and has the
+part framed in what is left uncovered (`Viewport.floorPx`).
+
+In a card the strips around the part wear the chat's own colours from
+`hostContext.styles` (`wearHostColours` in `main.ts`); the scene and the glass over it keep ours, or a light chat would put dark text
 on dark glass.
 
 A click pins the spot under it for the assistant: the exact point, and the

@@ -7,11 +7,14 @@
 import type { ComponentChildren } from "preact";
 import { forwardRef } from "preact/compat";
 
-type Variant = "hud" | "target";
+type Variant = "hud" | "controls" | "target";
 
 const SURFACE: Record<Variant, string> = {
   /** A chip resting on the viewport: measurements, tools, the report. */
   hud: "rounded-lg border border-white/10 bg-glass/65 backdrop-blur-xl backdrop-saturate-150 [--color-ink-dim:var(--color-ink-on-glass)]",
+  /** The same under controls with surfaces of their own, each a lighter pane of it: the panel's near-black is a hole in glass. */
+  controls:
+    "rounded-lg border border-white/10 bg-glass/65 backdrop-blur-xl backdrop-saturate-150 [--color-ink-dim:var(--color-ink-on-glass)] [--color-panel-2:var(--color-pane-on-glass)] [--color-line:var(--color-line-on-glass)]",
   /** The same, marked as the thing the cursor is pointing at. */
   target: "rounded-lg border border-gold-edge bg-glass/65 backdrop-blur-xl backdrop-saturate-150 [--color-ink-dim:var(--color-ink-on-glass)]",
 };

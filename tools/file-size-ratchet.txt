@@ -10,7 +10,7 @@
   2098  crates/parcad-core/src/section.rs
   1750  crates/parcad-occt/src/motion.rs
   1746  crates/parcad-evaluation/src/print.rs
-  1487  app/src/viewport.ts
+  1472  app/src/viewport.ts
   1719  crates/parcad-eval/src/case.rs
   1670  crates/parcad-host/src/http.rs
   1583  crates/parcad-host/src/projects.rs

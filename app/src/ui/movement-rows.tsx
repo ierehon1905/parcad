@@ -39,7 +39,7 @@ export function MovementRows({ movements, most = MOST_ROWS }: { movements: Movem
           </div>
         ))
       ) : (
-        <div class="flex items-center gap-2.5">
+        <div class="flex flex-wrap items-center gap-x-2.5">
           {/* Stretched together: play is as tall as the names, whichever form they are in. */}
           <div class="flex shrink-0 gap-2.5">
             <Choice label={words.value.movement} options={all.map(({ label }) => ({ name: label }))} chosen={chosen} onChoose={(i) => movements.choose(i)} rooms={ROOMS} opens="up" />
@@ -61,22 +61,71 @@ function Play({ movements, label, index }: { movements: Movements; label: string
   );
 }
 
-function MovementRow({ movements, movement, index, named = false }: { movements: Movements; movement: Mechanism; index: number; named?: boolean }) {
+/** Where a movement is, as its slider takes it, and that in words. */
+function sliderOf(movements: Movements, movement: Mechanism, index: number) {
   const [low, high] = movement.drive;
   const drive = movements.drives.value[index] ?? low;
   const along = (d: number) => (d - low) / (high - low);
-  const { label } = movement;
-  // The slider reads in the first moving body's own unit: a lever's degrees, a drawer's mm.
+  // Read in the first moving body's own unit: a lever's degrees, a drawer's mm.
   const lead = movement.moves.find((move) => move.kind !== "rides") ?? movement.moves[0];
   const value = format(lead, valueAt(lead, drive));
+  return {
+    value,
+    at: along(drive),
+    marks: movement.failsAt.map(along),
+    label: movement.label,
+    text: value,
+    onMove: (at: number) => movements.moveTo(index, low + at * (high - low)),
+  };
+}
+
+/** Every movement in a narrow column beside the part, each with its own thin slider. */
+export function MovementList({ movements }: { movements: Movements }) {
   return (
-    <div class="flex min-w-0 flex-1 items-center gap-2.5">
+    <div class="flex flex-col gap-1">
+      {movements.all.value.map((movement, i) => {
+        const { value, ...slider } = sliderOf(movements, movement, i);
+        const playing = movements.playing.value === i;
+        return (
+          <div key={i} class="flex flex-col px-1.5">
+            <div class="flex items-baseline gap-2 pt-1 text-tiny">
+              <span class="min-w-0 flex-1 truncate text-ink">{movement.label}</span>
+              <span class="shrink-0 font-mono tabular-nums text-ink-dim">{value}</span>
+            </div>
+            {/* Beside the track it runs: before the name, a triangle reads as one that unfolds it. */}
+            <div class="-mr-1.5 -ml-1.5 flex items-center">
+              <button
+                type="button"
+                aria-pressed={playing}
+                aria-label={playing ? words.value.stop(movement.label) : words.value.move(movement.label)}
+                class={`flex size-6 shrink-0 cursor-pointer items-center justify-center rounded pointer-coarse:size-11 ${playing ? "text-accent" : "text-ink-dim hover:text-ink"}`}
+                onClick={() => movements.play(i)}
+              >
+                <Icon name={playing ? "pause" : "play"} class="size-3" />
+              </button>
+              <Slider size="fine" {...slider} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function MovementRow({ movements, movement, index, named = false }: { movements: Movements; movement: Mechanism; index: number; named?: boolean }) {
+  const { label } = movement;
+  const { value, ...slider } = sliderOf(movements, movement, index);
+  return (
+    // Beside a list of names in the narrowest panel a track has no length left to drag along: it takes a line of its own.
+    <div class={`flex min-w-0 flex-1 items-center gap-2.5 ${named ? "" : "@max-[19rem]:contents"}`}>
       {/* The value beside its name, where the eye goes after the label, not past the end of the track. */}
       <span class="flex shrink-0 flex-col leading-tight">
         {named && <span class="max-w-20 truncate text-small text-ink-dim">{label}</span>}
         <span class="min-w-[6.5ch] font-mono text-small text-ink">{value}</span>
       </span>
-      <Slider at={along(drive)} marks={movement.failsAt.map(along)} label={label} text={value} onMove={(at) => movements.moveTo(index, low + at * (high - low))} />
+      <div class={`flex min-w-0 flex-1 ${named ? "" : "@max-[19rem]:basis-full"}`}>
+        <Slider {...slider} />
+      </div>
     </div>
   );
 }

@@ -95,7 +95,7 @@ export function ViewToolsPanel({
         })}
       >
         <Icon name="section" class="size-4 shrink-0" />
-        <span class="max-[30rem]:hidden">{words.value.sectionLabel}</span>
+        <span class="max-[30rem]:hidden">{words.value.section}</span>
         <Segments
           value={section.axis.value}
           options={[

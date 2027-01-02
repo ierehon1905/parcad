@@ -4,7 +4,7 @@
  */
 
 import * as THREE from "three";
-import { boxCorners, bufferGeometry, type Eye, gradientTexture, isTranslation, niceStep, reachOf, spanBox, whenTurned } from "./viewport-helpers";
+import { boxCorners, bufferGeometry, type Eye, fitting, gradientTexture, isTranslation, niceStep, reachOf, spanBox, whenTurned } from "./viewport-helpers";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
@@ -1316,7 +1316,8 @@ export class Viewport {
     const box = this.posedBox(true);
     if (this.stage) box.union(this.stage.inView);
     if (box.isEmpty()) return;
-    const goal = this.fitting(box, new THREE.Vector3(...from).normalize());
+    const covered = this.floorPx / Math.max(1, this.container.clientHeight);
+    const goal = fitting(this.camera, box, new THREE.Vector3(...from).normalize(), covered);
     this.flight = {
       startedAt: fly ? performance.now() : -takesMs,
       takesMs,
@@ -1330,32 +1331,13 @@ export class Viewport {
     this.wake();
   }
 
+  /** Pixels at the foot of the view that something lies over: the part is framed above them. */
+  floorPx = 0;
+
   /** Frame what is shown now from the side the camera is already on. */
   lookAgain() {
     const from = this.camera.position.clone().sub(this.controls.target);
     this.look([from.x, from.y, from.z]);
-  }
-
-  /**
-   * Where the camera stands to fill the view with `box` seen from `from`: the
-   * nearest distance at which every corner is inside the view, rather than a
-   * sphere around the box, which leaves a flat part small seen square-on.
-   */
-  private fitting(box: THREE.Box3, from: THREE.Vector3): { position: THREE.Vector3; target: THREE.Vector3 } {
-    const target = box.getCenter(new THREE.Vector3());
-    const across = new THREE.Vector3().crossVectors(this.camera.up, from);
-    if (across.lengthSq() < 1e-9) across.set(1, 0, 0);
-    across.normalize();
-    const up = new THREE.Vector3().crossVectors(from, across);
-    const halfHigh = Math.tan((this.camera.fov * Math.PI) / 360) / FIT_MARGIN;
-    const halfWide = halfHigh * this.camera.aspect;
-    let distance = 1e-3;
-    for (const corner of boxCorners(box)) {
-      corner.sub(target);
-      const off = Math.max(Math.abs(corner.dot(across)) / halfWide, Math.abs(corner.dot(up)) / halfHigh);
-      distance = Math.max(distance, corner.dot(from) + off);
-    }
-    return { position: target.clone().addScaledVector(from, distance), target };
   }
 
   private fly(flight: Flight) {
@@ -1950,8 +1932,6 @@ interface Flight {
 
 /** How long a preset takes to fly to, in ms. */
 const FLIGHT_MS = 420;
-/** Room left around a part a preset frames, for the controls that sit on the view. */
-const FIT_MARGIN = 1.18;
 /** How much of a face's opacity x-ray leaves. */
 const XRAY_OPACITY = 0.28;
 

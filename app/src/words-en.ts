@@ -71,6 +71,7 @@ export const EN = {
   section: "Section",
   sectionText: "Cut the part open on a plane, to see a wall or a pocket from inside. The same section an agent asks for by name through evaluate_part.",
   /** Beside its icon, before the switch. */
+  // Only for a page a chat kept from before 0.0.110, which asks the server for it.
   sectionLabel: "section",
   off: "off",
   noSection: "No section",

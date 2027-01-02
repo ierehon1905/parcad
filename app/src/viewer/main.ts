@@ -22,10 +22,10 @@ import { OutOfFocus } from "../ui/components/OutOfFocus";
 import { EN, measured, said, words as spoken, type Said, type Words } from "../words";
 import { startClock, stopClock } from "./build-clock";
 import type { Drawn } from "./card-drawing";
-import { frameResized, hidePart, mountControls, narrow, type PhotoWaits, setDisplayMode, showPart, toList } from "./controls";
-import { heard, markOn, mountMarks } from "./marks";
+import { filled, frameResized, hidePart, mountControls, narrow, type PhotoWaits, reframeSoon, setDisplayMode, showPart, toList, viewPicked } from "./controls";
+import { heard, markCount, markOn, mountMarks } from "./marks";
 import { MESH_FORMAT, unpacked } from "./packed";
-import { coverBottom, drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
+import { drawing, hasListing, mountParts, pictureOf, showListing } from "./parts-page";
 import type { DressOffer } from "../ui/photo-dress";
 import { card, follow, PHOTO_FORMAT, type Dress, type Following, type PackedPhoto, type Photographer } from "../photo-tracer";
 import { Refused, whole } from "./pieces";
@@ -287,8 +287,8 @@ async function show(key: string, load: () => Promise<Packed | undefined>, projec
   pictured(undefined);
   const finer = reply.finer === true && drawnFrom !== undefined && app.getHostCapabilities()?.serverTools !== undefined;
   const title = hasListing() && partTitle ? `${partTitle} · ` : "";
-  // On a phone the volume would leave no room to say that a tap marks a spot.
-  const words = (language: Words) => `${title}${sizes(language, !narrow.value)}`;
+  // Without the volume where room is short: on a phone, and in the corner of a filled frame.
+  const words = (language: Words) => `${title}${sizes(language, !narrow.value && !filled.value)}`;
   say((language) => {
     if (reply.finer === undefined) return words(language);
     return `${words(language)} · ${finer ? language.addingDetail : language.simplified}`;
@@ -508,6 +508,8 @@ const HOST_COLOURS: [ours: string, theirs: string][] = [
   ["--color-line", "--color-border-primary"],
   ["--color-well", "--color-background-secondary"],
 ];
+/** On glass over the part, where the chat's colours would be dark on dark. */
+const overPart = (strip: HTMLElement) => document.body.dataset.fill === "true" && floor.contains(strip);
 /** Wear the chat's colours where the card meets the chat, so it reads as part of the page around it. */
 function wearHostColours() {
   const theirs = app.getHostContext()?.styles?.variables as Record<string, string | undefined> | undefined;
@@ -516,30 +518,65 @@ function wearHostColours() {
   if (background) document.body.style.backgroundColor = background;
   for (const strip of document.querySelectorAll<HTMLElement>("[data-strip]")) {
     for (const [ours, name] of HOST_COLOURS) {
-      const value = theirs[name];
+      const value = overPart(strip) ? undefined : theirs[name];
       if (value) strip.style.setProperty(ours, value);
+      else strip.style.removeProperty(ours);
     }
   }
 }
 function syncDisplayMode(bumpSeq = true) {
-  wearHostColours();
   if (bumpSeq) modeRequestSeq += 1;
   const ctx = app.getHostContext();
   const current = isDisplayMode(ctx?.displayMode) ? ctx.displayMode : undefined;
   const available = ctx?.availableDisplayModes?.filter(isDisplayMode);
   setDisplayMode(current, available, heightFixed(ctx?.containerDimensions, available));
-  coverBottom(coveredBottom(ctx));
+  covered = coveredBy(ctx);
+  document.body.style.setProperty("--covered-bottom", `${covered.bottom}px`);
+  settleFloor();
 }
-/** How far up from the bottom ChatGPT's own message field lies over the page. */
-function coveredBottom(context: object | undefined): number {
-  const rects = (context as Record<string, unknown> | undefined)?.["openai/occludingRects"];
-  if (!Array.isArray(rects)) return 0;
-  const tops = rects.flatMap((rect: { top?: unknown; y?: unknown }) => {
+/** After any change of mode: a strip that floats now wears our colours, and the part is framed over what floats. */
+function settleFloor() {
+  wearHostColours();
+  measureFloor();
+}
+const floor = document.getElementById("floor")!;
+const marksLine = document.getElementById("marks")!;
+/** What the chat lays over the foot of the page: how far up it comes, and how much is clear on each side of it. */
+let covered = { bottom: 0, left: 0, right: 0 };
+const CORNER_GAP_PX = 16;
+/** What floats over the foot of the part, and the chat's own field under that: the part is framed above it. */
+function measureFloor() {
+  // Out of the page while the list of parts is on it: there is nothing to measure.
+  if (floor.getClientRects().length === 0) return;
+  // The size and the marks go in the corners beside the chat's field where both have room there. With no field the row they stand in is at the foot already.
+  const beside = status.offsetWidth + CORNER_GAP_PX <= covered.left && marksLine.offsetWidth + CORNER_GAP_PX <= covered.right;
+  document.body.dataset.corner = String(filled.value && covered.bottom > 0 && beside);
+  const px = filled.value ? Math.max(0, Math.round(innerHeight - floor.getBoundingClientRect().top)) : 0;
+  if (px === viewport.floorPx) return;
+  viewport.floorPx = px;
+  document.body.style.setProperty("--floor", `${px}px`);
+  // Somebody who has turned the part, marked it or picked how it is shown keeps the view they have: a photo they asked for would begin again.
+  if (!turned && !viewPicked && markCount.peek() === 0) reframeSoon();
+}
+const floorWatch = new ResizeObserver(measureFloor);
+for (const part of [floor, status, marksLine]) floorWatch.observe(part);
+/** From ChatGPT's own message field, or the inset a client names. */
+function coveredBy(context: object | undefined): typeof covered {
+  const { safeAreaInsets, "openai/occludingRects": named } = (context ?? {}) as { safeAreaInsets?: { bottom?: number }; "openai/occludingRects"?: unknown };
+  const inset = Number(safeAreaInsets?.bottom) || 0;
+  const clear = inset ? 0 : innerWidth;
+  let { bottom, left, right } = { bottom: inset, left: clear, right: clear };
+  for (const rect of Array.isArray(named) ? (named as Partial<Record<"top" | "y" | "left" | "x" | "right" | "width", unknown>>[]) : []) {
     const top = Number(rect?.top ?? rect?.y);
     // One over the upper half is the chat's title, which nothing of ours is under.
-    return top > innerHeight / 2 ? [innerHeight - top] : [];
-  });
-  return Math.max(0, ...tops);
+    if (!(top > innerHeight / 2)) continue;
+    bottom = Math.max(bottom, innerHeight - top);
+    const from = Number(rect.left ?? rect.x) || 0;
+    const to = Number(rect.right ?? from + Number(rect.width)) || innerWidth;
+    left = Math.min(left, from);
+    right = Math.min(right, Math.max(0, innerWidth - to));
+  }
+  return { bottom, left, right };
 }
 let pageHeight = 0;
 // A host that says nothing of its frame and has nowhere to expand it to (Antigravity's pane beside the chat) has sized it itself.
@@ -562,6 +599,7 @@ function requestMode(mode: McpUiDisplayMode) {
     .then((result) => {
       if (seq === modeRequestSeq && isDisplayMode(result.mode)) {
         setDisplayMode(result.mode, undefined);
+        settleFloor();
       }
     })
     .catch((err: unknown) => {
@@ -608,7 +646,7 @@ shareThrough({
     throw answer?._meta?.["parcad/refusal"] || answer?._meta?.["parcad/limit"] ? new Error(text && "text" in text ? text.text : "") : undefined;
   },
 });
-mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, document.getElementById("marks")!, requestMode, photograph);
+mountControls(viewport, document.getElementById("on-view")!, document.getElementById("controls")!, marksLine, requestMode, photograph);
 app.addEventListener("hostcontextchanged", (params) => {
   void learnWords();
   syncDisplayMode(params.displayMode !== undefined);
